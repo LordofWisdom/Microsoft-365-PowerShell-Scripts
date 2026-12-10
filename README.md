@@ -207,6 +207,15 @@ This repository has benefited from thoughtful community feedback. Special thanks
 - Highlighting that `12-Get-M365RiskySignInsReport.ps1` was a template and suggesting clarification.
 - Noting formatting issues (extra slashes) in scripts 42-50.
 
+## Development notes
+
+This fork was developed with AI assistance. AI-generated code and documentation were reviewed and are the responsibility of the maintainer.
+
+- **AI coding assistant:** Claude Code (Anthropic); model: `deepseek-v4.1-flash`
+- **Runtime:** Windows PowerShell 5.1 and PowerShell 7+
+- **Microsoft modules used/referenced:** `Microsoft.Graph.*` (Authentication, DeviceManagement), `MicrosoftTeams`, `ExchangeOnlineManagement`, Power Platform administration modules
+- **Version control:** Git / GitHub
+
 ## License
 
 This project is licensed under the terms of the [LICENSE](LICENSE) file included in this repository.
