@@ -2,7 +2,9 @@
 
 A collection of PowerShell scripts and tools, in varying stages of completion, for managing, auditing, and reporting on Microsoft 365 tenants. The collection spans Entra ID (Azure AD), Exchange Online, SharePoint/OneDrive, Teams, Intune, Microsoft Defender, Purview/compliance, and the Power Platform.
 
-This collection is in active development, and the scripts are at different stages of completion. Some are functional reporting tools that query live Microsoft 365 data; some are partially implemented (they retrieve real data for parts of the report and use sample values for others); and some are placeholders whose reporting logic is scaffolded but not yet connected to live data (they currently emit sample output). The **Status** column in the Script Index shows where each script stands.
+This collection is under **active development**. In this fork, all 75 report scripts are connected to a shared HTML/Excel output layer and query live Microsoft 365 data sources, but they have so far been tested with **mock data only** — not yet against a live tenant.
+
+> ⚠️ **Development status: pre-release / not production-tested.** The scripts have not been validated against a real Microsoft 365 tenant. Expect permission, licensing, throttling, and beta-API issues; test each script in a non-production environment before relying on it.
 
 > Scripts are provided as-is. Review and test each one before running in production.
 
@@ -75,6 +77,8 @@ Parameter names may vary per script. Check `-Full` help where available, or the 
 ## Script Index
 
 The repository contains **76 scripts** (`00`-`75`). The **Status** column indicates each script's current stage of completion.
+
+> **Note for this fork:** the status values below come from the upstream project and may lag behind. In this fork, scripts `01`–`75` are all connected to the shared output layer and have been validated with mock data; see [HANDOVER.md](HANDOVER.md) for the detailed, up-to-date status table.
 
 **Status legend:**
 
