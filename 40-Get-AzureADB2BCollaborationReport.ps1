@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 40-Get-AzureADB2BCollaborationReport.ps1
 Description: Azure AD B2B external collaboration settings and guest governance
@@ -27,54 +27,50 @@ param(
     [Parameter(Mandatory=$false)]
     [switch]$DetailedOutput,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\AzureAD_B2B_Collaboration_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Azure AD B2B Collaboration Settings Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "Policy.Read.All", "Directory.Read.All", "User.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("Policy.Read.All", "Directory.Read.All", "User.Read.All")
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Initialize results
@@ -127,7 +123,7 @@ try {
         $obj = [PSCustomObject]@{
             Category = "B2B Authorization Policy"
             Setting = "Email Subscriptions"
-            Value = $allowedToSignUpEmailBasedSubscriptions
+            Value = $allowedToInviteGuests
             Description = "Allow email-based subscriptions"
             Enabled = "N/A"
             Details = "Email subscription setting"
@@ -170,7 +166,10 @@ if ($ShowCrossTenantAccess) {
         
         if ($crossTenantAccess) {
             # Inbound settings
-            $inboundAllowed = $crossTenantAccess.InboundTrust.IsCompliantDeviceAccepted
+            $inboundAllowed = $false
+            if ($crossTenantAccess.InboundTrust) {
+                $inboundAllowed = $crossTenantAccess.InboundTrust.IsCompliantDeviceAccepted
+            }
             $obj = [PSCustomObject]@{
                 Category = "Cross-Tenant Access"
                 Setting = "Inbound - Accept Compliant Devices"
@@ -182,7 +181,10 @@ if ($ShowCrossTenantAccess) {
             $script:Results += $obj
             
             # Outbound settings
-            $outboundAllowed = $crossTenantAccess.B2BCollaborationOutbound.Applications.AccessType
+            $outboundAllowed = $null
+            if ($crossTenantAccess.B2BCollaborationOutbound -and $crossTenantAccess.B2BCollaborationOutbound.Applications) {
+                $outboundAllowed = $crossTenantAccess.B2BCollaborationOutbound.Applications.AccessType
+            }
             $obj = [PSCustomObject]@{
                 Category = "Cross-Tenant Access"
                 Setting = "Outbound Collaboration"
@@ -205,7 +207,7 @@ if ($IncludeGuestUsers) {
     
     try {
         $guestUsers = Get-MgUser -Filter "userType eq 'Guest'" -All -ErrorAction Stop
-        $guestUserCount = $guestUsers.Count
+        $guestUserCount = @($guestUsers).Count
         
         Write-Host "Found $guestUserCount guest user(s).`n" -ForegroundColor Green
         
@@ -218,8 +220,9 @@ if ($IncludeGuestUsers) {
                 
                 # Get last sign-in
                 $lastSignIn = "Never"
-                if ($guest.SignInActivity) {
-                    $lastSignIn = $guest.SignInActivity.LastSignInDateTime
+                $signInActivity = Get-M365PropValue $guest 'SignInActivity'
+                if ($signInActivity) {
+                    $lastSignIn = $signInActivity.LastSignInDateTime
                 }
                 
                 $obj = [PSCustomObject]@{
@@ -229,8 +232,8 @@ if ($IncludeGuestUsers) {
                     Description = "External guest user account"
                     Enabled = $guest.AccountEnabled
                     Details = "Last Sign-In: $lastSignIn"
-                    CreatedDateTime = $guest.CreatedDateTime
-                    ExternalUserState = $guest.ExternalUserState
+                    CreatedDateTime = Get-M365PropValue $guest 'CreatedDateTime'
+                    ExternalUserState = Get-M365PropValue $guest 'ExternalUserState'
                 }
                 $script:Results += $obj
             }
@@ -262,32 +265,39 @@ if ($script:Results.Count -gt 0) {
     
     if ($IncludeGuestUsers) {
         Write-Host "  Total Guest Users: $guestUserCount" -ForegroundColor Yellow
-        Write-Host "  Active Guest Users: $(($guestUsers | Where-Object { $_.AccountEnabled -eq $true }).Count)" -ForegroundColor Green
+        Write-Host "  Active Guest Users: $(@($guestUsers | Where-Object { $_.AccountEnabled -eq $true }).Count)" -ForegroundColor Green
     }
     
     # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY NOTE:" -ForegroundColor Red
-    Write-Host "Review B2B collaboration settings regularly for security compliance.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table Category, Setting, Value, Enabled -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
+    $b2bCols = @(
+        @{ Name='Category'; Label='Kategori' },
+        @{ Name='Setting'; Label='Ayar' },
+        @{ Name='Value'; Label='Değer' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='Enabled'; Label='Etkin' },
+        @{ Name='Details'; Label='Ayrıntı' },
+        @{ Name='ExternalUserState'; Label='Dış kullanıcı durumu' },
+        @{ Name='CreatedDateTime'; Label='Oluşturma' }
+    )
+    $b2bSummary = @(
+        @{ Label='Bulunan ayar'; Value=$script:Results.Count }
+    )
+    if ($IncludeGuestUsers) {
+        $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$guestUserCount; Tone=$(if ($guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
     }
+    $b2bNotes = @('B2B işbirliği ayarlarını güvenlik uyumu için düzenli olarak gözden geçirin.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Azure AD B2B İşbirliği Ayarları Raporu' `
+        -Subtitle 'Dış işbirliği (B2B) yapılandırması ve konuk erişimi' `
+        -BaseName 'AzureAD_B2B_Isbirligi' `
+        -Columns $b2bCols -Summary $b2bSummary -Notes $b2bNotes `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No B2B collaboration settings found." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

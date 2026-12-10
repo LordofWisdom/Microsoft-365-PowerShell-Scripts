@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 39-Get-ExchangeJournalingArchivingReport.ps1
 Description: Exchange Online journaling rules and in-place archiving configuration
@@ -31,52 +31,52 @@ param(
     [ValidateSet("All","Internal","External","Global")]
     [string]$JournalScope = "All",
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\Exchange_Journaling_Archiving_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Exchange Online Journaling and Archiving Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-# Connect to Exchange Online
+# Connect (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Successfully connected to Exchange Online.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Initialize results
@@ -91,7 +91,7 @@ if ($ShowJournalingRules) {
     
     try {
         $journalRules = Get-JournalRule -ErrorAction Stop
-        $journalingRuleCount = $journalRules.Count
+        $journalingRuleCount = @($journalRules).Count
         
         Write-Host "Found $journalingRuleCount journaling rule(s).`n" -ForegroundColor Green
         
@@ -134,13 +134,13 @@ if ($IncludeArchiveMailboxes) {
         # Get mailboxes
         $mailboxes = Get-Mailbox -ResultSize Unlimited -ErrorAction Stop
         
-        Write-Host "Found $($mailboxes.Count) mailbox(es). Checking archive status...`n" -ForegroundColor Green
+        Write-Host "Found $(@($mailboxes).Count) mailbox(es). Checking archive status...`n" -ForegroundColor Green
         
         $progressCounter = 0
         
         foreach ($mailbox in $mailboxes) {
             $progressCounter++
-            Write-Progress -Activity "Processing Mailboxes" -Status "Mailbox $progressCounter of $($mailboxes.Count): $($mailbox.DisplayName)" -PercentComplete (($progressCounter / $mailboxes.Count) * 100)
+            Write-Progress -Activity "Processing Mailboxes" -Status "Mailbox $progressCounter of $(@($mailboxes).Count): $($mailbox.DisplayName)" -PercentComplete (($progressCounter / @($mailboxes).Count) * 100)
             
             $archiveEnabled = $mailbox.ArchiveStatus -ne "None"
             
@@ -218,7 +218,7 @@ if (-not $ShowJournalingRules -and -not $IncludeArchiveMailboxes) {
         $journalRules = Get-JournalRule -ErrorAction SilentlyContinue
         
         if ($journalRules) {
-            $journalingRuleCount = $journalRules.Count
+            $journalingRuleCount = @($journalRules).Count
             
             foreach ($rule in $journalRules) {
                 $obj = [PSCustomObject]@{
@@ -245,39 +245,55 @@ if ($script:Results.Count -gt 0) {
     
     if ($ShowJournalingRules) {
         Write-Host "  Total Journaling Rules: $journalingRuleCount" -ForegroundColor White
-        Write-Host "  Enabled Rules: $(($script:Results | Where-Object { $_.Type -eq 'JournalingRule' -and $_.Enabled -eq $true }).Count)" -ForegroundColor Green
-        Write-Host "  Disabled Rules: $(($script:Results | Where-Object { $_.Type -eq 'JournalingRule' -and $_.Enabled -eq $false }).Count)" -ForegroundColor Yellow
+        Write-Host "  Enabled Rules: $(@($script:Results | Where-Object { $_.Type -eq 'JournalingRule' -and $_.Enabled -eq $true }).Count)" -ForegroundColor Green
+        Write-Host "  Disabled Rules: $(@($script:Results | Where-Object { $_.Type -eq 'JournalingRule' -and $_.Enabled -eq $false }).Count)" -ForegroundColor Yellow
     }
     
     if ($IncludeArchiveMailboxes) {
-        Write-Host "  Total Mailboxes Analyzed: $(($script:Results | Where-Object { $_.Type -eq 'ArchiveMailbox' }).Count)" -ForegroundColor White
+        Write-Host "  Total Mailboxes Analyzed: $(@($script:Results | Where-Object { $_.Type -eq 'ArchiveMailbox' }).Count)" -ForegroundColor White
         Write-Host "  Archive Enabled Mailboxes: $archiveEnabledCount" -ForegroundColor Green
         Write-Host "  Auto-Expanding Archives: $autoExpandingCount" -ForegroundColor Cyan
     }
     
-    # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "COMPLIANCE NOTE:" -ForegroundColor Cyan
-    Write-Host "Journaling and archiving are critical for regulatory compliance.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table Type, Name, Enabled, ArchiveEnabled, AutoExpandingArchive -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $jCols = @(
+        @{ Name='Type'; Label='Tür' },
+        @{ Name='Name'; Label='Ad' },
+        @{ Name='UserPrincipalName'; Label='UPN' },
+        @{ Name='Enabled'; Label='Etkin' },
+        @{ Name='Scope'; Label='Kapsam' },
+        @{ Name='Recipient'; Label='Alıcı' },
+        @{ Name='JournalEmailAddress'; Label='Günlük e-posta adresi' },
+        @{ Name='FullReport'; Label='Tam rapor' },
+        @{ Name='LawfulInterception'; Label='Yasal dinleme' },
+        @{ Name='ExpiryDate'; Label='Sona erme' },
+        @{ Name='ArchiveEnabled'; Label='Arşiv etkin' },
+        @{ Name='ArchiveStatus'; Label='Arşiv durumu' },
+        @{ Name='ArchiveSize'; Label='Arşiv boyutu' },
+        @{ Name='ArchiveQuota'; Label='Arşiv kotası' },
+        @{ Name='ArchiveWarningQuota'; Label='Uyarı kotası' },
+        @{ Name='AutoExpandingArchive'; Label='Otomatik genişleyen arşiv' },
+        @{ Name='MailboxType'; Label='Posta kutusu türü' }
+    )
+    $jSummary = @(
+        @{ Label='Rapordaki kayıt'; Value=$script:Results.Count },
+        @{ Label='Günlükleme kuralı'; Value=$journalingRuleCount; Tone='info' },
+        @{ Label='Arşiv etkin kutu'; Value=$archiveEnabledCount; Tone='ok' },
+        @{ Label='Otomatik genişleyen'; Value=$autoExpandingCount; Tone='info' }
+    )
+    $jNotes = @('Günlükleme ve arşivleme düzenleyici uyumluluk için kritiktir; ayarları düzenli doğrulayın.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Exchange Online Günlükleme ve Arşivleme Raporu' `
+        -Subtitle 'Günlükleme kuralları ve yerinde arşiv yapılandırması' `
+        -BaseName 'Exchange_Gunlukleme_Arsivleme' `
+        -Columns $jCols -Summary $jSummary -Notes $jNotes `
+        -BadgeRules @{ Type = @{ 'JournalingRule' = 'info'; 'ArchiveMailbox' = 'info' }; ArchiveEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No journaling rules or archive mailboxes found." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Exchange Online..." -ForegroundColor Cyan
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

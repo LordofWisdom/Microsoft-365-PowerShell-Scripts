@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 25-Audit-M365AdminActivityReport.ps1
 Description: Administrator Activity and Privileged Actions Audit
@@ -30,39 +30,41 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("AzureActiveDirectory","Exchange","SharePoint","Teams","All")]
     [string]$Workload = "All",
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Admin_Activity_Audit_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Administrator Activity Audit" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Validate dates
@@ -82,12 +84,12 @@ Write-Host "Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('
 # Connect
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Admin operations list
@@ -129,7 +131,7 @@ try {
     
     $auditRecords = Search-UnifiedAuditLog @searchParams
     
-    Write-Host "Found $($auditRecords.Count) audit record(s). Filtering admin activities...`n" -ForegroundColor Green
+    Write-Host "Found $(@($auditRecords).Count) audit record(s). Filtering admin activities...`n" -ForegroundColor Green
     
     foreach ($record in $auditRecords) {
         try {
@@ -144,20 +146,21 @@ try {
                 }
             }
             
-            if (-not $isAdminOp -and $auditData.UserType -ne "Admin") {
+            if (-not $isAdminOp -and (Get-M365PropValue $auditData 'UserType') -ne "Admin") {
                 continue
             }
-            
+
+            $params = Get-M365PropValue $auditData 'Parameters'
             $script:Results += [PSCustomObject]@{
                 TimeStamp = $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
-                Workload = $auditData.Workload
-                TargetObject = $auditData.ObjectId
-                ClientIP = $auditData.ClientIP
-                UserAgent = $auditData.UserAgent
-                ResultStatus = $auditData.ResultStatus
-                Parameters = if ($auditData.Parameters) { ($auditData.Parameters | ConvertTo-Json -Compress) } else { "N/A" }
+                Workload = Get-M365PropValue $auditData 'Workload'
+                TargetObject = Get-M365PropValue $auditData 'ObjectId'
+                ClientIP = Get-M365PropValue $auditData 'ClientIP'
+                UserAgent = Get-M365PropValue $auditData 'UserAgent'
+                ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
+                Parameters = if ($params) { ($params | ConvertTo-Json -Compress) } else { "N/A" }
                 AuditDataJson = $record.AuditData
             }
         }
@@ -168,8 +171,7 @@ try {
 }
 catch {
     Write-Host "Search error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export
@@ -177,8 +179,8 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Admin Activity Summary:" -ForegroundColor Green
     Write-Host "  Total Admin Actions: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Unique Admins: $(($script:Results | Select-Object -Unique AdminUser).Count)" -ForegroundColor White
-    Write-Host "  Unique Operations: $(($script:Results | Select-Object -Unique Operation).Count)" -ForegroundColor White
+    Write-Host "  Unique Admins: $(@($script:Results | Select-Object -Unique AdminUser).Count)" -ForegroundColor White
+    Write-Host "  Unique Operations: $(@($script:Results | Select-Object -Unique Operation).Count)" -ForegroundColor White
     
     Write-Host "`n  Top Admin Operations:" -ForegroundColor Cyan
     $script:Results | Group-Object Operation | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object {
@@ -190,21 +192,34 @@ if ($script:Results.Count -gt 0) {
         Write-Host "    $($_.Name): $($_.Count) actions" -ForegroundColor White
     }
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "`n  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY NOTE:" -ForegroundColor Red
-    Write-Host "Review admin activities regularly for unauthorized changes.`n" -ForegroundColor Yellow
-    
-    $script:Results | Select-Object -First 10 | Format-Table TimeStamp, AdminUser, Operation, Workload, ResultStatus -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+    $admCols = @(
+        @{ Name='TimeStamp'; Label='Zaman' },
+        @{ Name='AdminUser'; Label='Yönetici' },
+        @{ Name='Operation'; Label='İşlem' },
+        @{ Name='Workload'; Label='İş yükü' },
+        @{ Name='TargetObject'; Label='Hedef nesne' },
+        @{ Name='ClientIP'; Label='İstemci IP' },
+        @{ Name='UserAgent'; Label='Tarayıcı/istemci' },
+        @{ Name='ResultStatus'; Label='Sonuç' },
+        @{ Name='Parameters'; Label='Parametreler' }
+    )
+    $admSummary = @(
+        @{ Label='Yönetici işlemi'; Value=$script:Results.Count },
+        @{ Label='Farklı yönetici'; Value=@($script:Results | Select-Object -Unique AdminUser).Count; Tone='info' },
+        @{ Label='Farklı işlem'; Value=@($script:Results | Select-Object -Unique Operation).Count; Tone='info' }
+    )
+    $admNotes = @('Yönetici etkinliklerini yetkisiz değişiklikler açısından düzenli olarak gözden geçirin.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Yönetici Etkinlikleri Denetimi' `
+        -Subtitle "Ayrıcalıklı işlemler — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'M365_Yonetici_Etkinlikleri' `
+        -Columns $admCols -Summary $admSummary -Notes $admNotes `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No admin activities found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

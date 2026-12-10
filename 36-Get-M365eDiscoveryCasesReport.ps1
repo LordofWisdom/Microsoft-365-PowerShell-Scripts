@@ -1,13 +1,7 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
-# This script provides comprehensive reporting capabilities for Microsoft 365
-# Designed for enterprise environments with proper error handling
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 36-Get-M365eDiscoveryCasesReport.ps1
-Description: eDiscovery cases, holds, and search configuration report
+Description: eDiscovery cases, members, searches, and holds report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -27,156 +21,156 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("Active","Closed","All")]
     [string]$CaseStatus = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeHolds,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_eDiscovery_Cases_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
 Set-StrictMode -Version Latest
-
-# Logging function for consistent output
-function Write-Log {
-    param(
-        [string]$Message,
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-}
-
 $ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
 
-# Display script information
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "" -ForegroundColor Cyan
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "M365 eDiscovery Cases Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install module? (Y/N)"
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-    } else { exit }
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
 try {
-    Connect-IPPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Connect-M365Compliance
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 $script:Results = @()
 $activeCount = 0
 $closedCount = 0
+$caseTotal = 0
 
 try {
-    $cases = Get-ComplianceCase -ErrorAction Stop
-    
-    Write-Host "Found $($cases.Count) case(s).`n" -ForegroundColor Green
-    
+    $cases = @(Get-ComplianceCase -ErrorAction Stop)
+    $caseTotal = $cases.Count
+
+    Write-Host "Found $caseTotal case(s).`n" -ForegroundColor Green
+
     foreach ($case in $cases) {
-        $status = $case.Status
-        
+        $status = [string](Get-M365PropValue $case 'Status')
+
         if ($status -eq "Active") { $activeCount++ } else { $closedCount++ }
-        
+
         if ($CaseStatus -ne "All" -and $status -ne $CaseStatus) { continue }
-        
-        $members = Get-ComplianceCaseMember -Case $case.Name -ErrorAction SilentlyContinue
-        $memberCount = if ($members) { $members.Count } else { 0 }
-        
-        $searches = Get-ComplianceSearch -Case $case.Name -ErrorAction SilentlyContinue
-        $searchCount = if ($searches) { $searches.Count } else { 0 }
-        
+
+        $caseName = [string](Get-M365PropValue $case 'Name')
+        $members = @(Get-ComplianceCaseMember -Case $caseName -ErrorAction SilentlyContinue)
+        $searches = @(Get-ComplianceSearch -Case $caseName -ErrorAction SilentlyContinue)
+
         $holds = "Not Retrieved"
         $holdCount = 0
-        
+
         if ($IncludeHolds) {
-            $caseHolds = Get-CaseHoldPolicy -Case $case.Name -ErrorAction SilentlyContinue
-            if ($caseHolds) {
-                $holdCount = $caseHolds.Count
-                $holds = ($caseHolds | ForEach-Object { $_.Name }) -join "; "
-            } else {
-                $holds = "None"
-            }
+            $caseHolds = @(Get-CaseHoldPolicy -Case $caseName -ErrorAction SilentlyContinue)
+            $holdCount = $caseHolds.Count
+            $holds = if ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
         }
-        
+
         $script:Results += [PSCustomObject]@{
-            CaseName = $case.Name
+            CaseName = $caseName
             Status = $status
-            CaseType = $case.CaseType
-            CreatedDateTime = $case.CreatedDateTime
-            ClosedDateTime = $case.ClosedDateTime
-            CreatedBy = $case.CreatedBy
-            MemberCount = $memberCount
-            SearchCount = $searchCount
+            CaseType = Get-M365PropValue $case 'CaseType'
+            CreatedDateTime = Get-M365PropValue $case 'CreatedDateTime'
+            ClosedDateTime = Get-M365PropValue $case 'ClosedDateTime'
+            CreatedBy = Get-M365PropValue $case 'CreatedBy'
+            MemberCount = $members.Count
+            SearchCount = $searches.Count
             HoldCount = $holdCount
             Holds = $holds
-            Description = $case.Description
-            CaseId = $case.Identity
+            Description = Get-M365PropValue $case 'Description'
+            CaseId = Get-M365PropValue $case 'Identity'
         }
     }
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "eDiscovery Summary:" -ForegroundColor Green
-    Write-Host "  Total Cases: $($cases.Count)" -ForegroundColor White
+    Write-Host "  Total Cases: $caseTotal" -ForegroundColor White
     Write-Host "  Active: $activeCount" -ForegroundColor Green
     Write-Host "  Closed: $closedCount" -ForegroundColor Yellow
     Write-Host "  Total Searches: $(($script:Results | Measure-Object -Property SearchCount -Sum).Sum)" -ForegroundColor White
-    
+
     if ($IncludeHolds) {
         Write-Host "  Total Holds: $(($script:Results | Measure-Object -Property HoldCount -Sum).Sum)" -ForegroundColor Cyan
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table CaseName, Status, MemberCount, SearchCount, HoldCount -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
-} else {
+
+    $edCols = @(
+        @{ Name='CaseName'; Label='Dava adı' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='CaseType'; Label='Dava türü' },
+        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
+        @{ Name='ClosedDateTime'; Label='Kapanma' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='MemberCount'; Label='Üye sayısı' },
+        @{ Name='SearchCount'; Label='Arama sayısı' },
+        @{ Name='HoldCount'; Label='Bekletme sayısı' },
+        @{ Name='Holds'; Label='Bekletmeler' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='CaseId'; Label='Dava kimliği' }
+    )
+    $edSummary = @(
+        @{ Label='Dava'; Value=$script:Results.Count },
+        @{ Label='Aktif'; Value=$activeCount; Tone=$(if ($activeCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Kapalı'; Value=$closedCount; Tone='info' },
+        @{ Label='Arama'; Value=($script:Results | Measure-Object -Property SearchCount -Sum).Sum; Tone='info' }
+    )
+    $edNotes = @(
+        'eDiscovery davaları, bekletmeleri ve aramaları yasal/uyumluluk süreçleri için kritiktir; erişimi sınırlı tutun.',
+        'Aktif bekletmeler saklama süresini uzatabilir; kapatılan davalarda gereksiz bekletmeleri kaldırın.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 eDiscovery Davaları Raporu' `
+        -Subtitle 'Davalar, üyeler, aramalar ve isteğe bağlı bekletmeler' `
+        -BaseName 'M365_eDiscovery_Davalari' `
+        -Columns $edCols -Summary $edSummary -Notes $edNotes `
+        -BadgeRules @{ Status = @{ 'Active' = 'warn'; 'Closed' = 'info' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
     Write-Host "No cases found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-
-# Comprehensive cleanup and summary
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

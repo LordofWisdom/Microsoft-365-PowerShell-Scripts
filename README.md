@@ -6,6 +6,8 @@ This collection is in active development, and the scripts are at different stage
 
 > Scripts are provided as-is. Review and test each one before running in production.
 
+> **Fork note:** This fork is maintained by Mustafa Gültekin ([@WisdomLord](https://github.com/WisdomLord)), based on Ryan Adams' original project ([Ryan-Adams57/Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts)). It adds a shared HTML/Excel output layer that writes reports to the signed-in user's Desktop and connects all 75 report scripts to live Microsoft 365 data sources. See [HANDOVER.md](HANDOVER.md) for details.
+
 ## Table of Contents
 
 - [Overview](#overview)

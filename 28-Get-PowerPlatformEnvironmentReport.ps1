@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 28-Get-PowerPlatformEnvironmentReport.ps1
 Description: Power Platform environments and resource inventory report
@@ -21,61 +21,57 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("Production","Sandbox","Trial","Default","All")]
     [string]$EnvironmentType = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeResourceCounts,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$ShowDLPPolicies,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\PowerPlatform_Environment_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Power Platform Environment Report Generator" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.PowerApps.Administration.PowerShell")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
-}
-
-# Connect to Power Platform
-Write-Host "Connecting to Power Platform..." -ForegroundColor Cyan
-
 try {
-    Add-PowerAppsAccount -ErrorAction Stop | Out-Null
-    Write-Host "Successfully connected to Power Platform.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.PowerApps.Administration.PowerShell")
 }
 catch {
-    Write-Host "Failed to connect to Power Platform. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect to Power Platform (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Power Platform..." -ForegroundColor Cyan
+try {
+    Connect-M365PowerPlatform
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect to Power Platform: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Retrieve environments
@@ -86,91 +82,95 @@ $sandboxCount = 0
 $trialCount = 0
 
 try {
-    $environments = Get-AdminPowerAppEnvironment
-    
-    Write-Host "Found $($environments.Count) environment(s). Analyzing...`n" -ForegroundColor Green
-    
+    $environments = @(Get-AdminPowerAppEnvironment)
+    $environmentTotal = $environments.Count
+
+    Write-Host "Found $environmentTotal environment(s). Analyzing...`n" -ForegroundColor Green
+
     $progressCounter = 0
-    
-    foreach ($env in $environments) {
+
+    foreach ($environment in $environments) {
         $progressCounter++
-        Write-Progress -Activity "Processing Environments" -Status "Environment $progressCounter of $($environments.Count): $($env.DisplayName)" -PercentComplete (($progressCounter / $environments.Count) * 100)
-        
-        $envType = $env.EnvironmentType
-        
+        Write-Progress -Activity "Processing Environments" -Status "Environment $progressCounter of $environmentTotal`: $($environment.DisplayName)" -PercentComplete (($progressCounter / $environmentTotal) * 100)
+
+        $envType = [string](Get-M365PropValue $environment 'EnvironmentType')
+
         # Count by type
         switch ($envType) {
             "Production" { $productionCount++ }
             "Sandbox" { $sandboxCount++ }
             "Trial" { $trialCount++ }
         }
-        
+
         # Filter by type
         if ($EnvironmentType -ne "All" -and $envType -ne $EnvironmentType) {
             continue
         }
-        
+
         # Get resource counts if requested
         $appCount = 0
         $flowCount = 0
         $connectorCount = 0
-        
+
         if ($IncludeResourceCounts) {
             try {
-                $apps = Get-AdminPowerApp -EnvironmentName $env.EnvironmentName -ErrorAction SilentlyContinue
-                $flows = Get-AdminFlow -EnvironmentName $env.EnvironmentName -ErrorAction SilentlyContinue
-                $connectors = Get-AdminPowerAppConnector -EnvironmentName $env.EnvironmentName -ErrorAction SilentlyContinue
-                
-                $appCount = if ($apps) { $apps.Count } else { 0 }
-                $flowCount = if ($flows) { $flows.Count } else { 0 }
-                $connectorCount = if ($connectors) { $connectors.Count } else { 0 }
+                $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
+                $apps = @(Get-AdminPowerApp -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $flows = @(Get-AdminFlow -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $connectors = @(Get-AdminPowerAppConnector -EnvironmentName $envId -ErrorAction SilentlyContinue)
+
+                $appCount = $apps.Count
+                $flowCount = $flows.Count
+                $connectorCount = $connectors.Count
             }
             catch {
-                Write-Warning "Could not retrieve resource counts for $($env.DisplayName)"
+                Write-Warning "Could not retrieve resource counts for $($environment.DisplayName)"
             }
         }
-        
+
         # Get DLP policies if requested
         $dlpPolicies = "Not Retrieved"
         if ($ShowDLPPolicies) {
             try {
-                $policies = Get-AdminDlpPolicy -EnvironmentName $env.EnvironmentName -ErrorAction SilentlyContinue
-                $dlpPolicies = if ($policies) { ($policies | ForEach-Object { $_.DisplayName }) -join "; " } else { "None" }
+                $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
+                $policies = @(Get-AdminDlpPolicy -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $dlpPolicies = if ($policies.Count -gt 0) { ($policies | ForEach-Object { Get-M365PropValue $_ 'DisplayName' }) -join "; " } else { "None" }
             }
             catch {
                 $dlpPolicies = "Error Retrieving"
             }
         }
-        
+
         # Parse security settings
-        $securityGroup = if ($env.SecurityGroupId) { $env.SecurityGroupId } else { "None" }
-        
+        $securityGroup = Get-M365PropValue $environment 'SecurityGroupId'
+        if (-not $securityGroup) { $securityGroup = "None" }
+
         $obj = [PSCustomObject]@{
-            EnvironmentName = $env.DisplayName
-            EnvironmentId = $env.EnvironmentName
+            EnvironmentName = Get-M365PropValue $environment 'DisplayName'
+            EnvironmentId = Get-M365PropValue $environment 'EnvironmentName'
             Type = $envType
-            Region = $env.Location.Name
-            CreatedTime = $env.CreatedTime
-            CreatedBy = $env.CreatedBy.DisplayName
-            IsDefault = $env.IsDefault
+            Region = Get-M365PropPath $environment 'Location.Name'
+            CreatedTime = Get-M365PropValue $environment 'CreatedTime'
+            CreatedBy = Get-M365PropPath $environment 'CreatedBy.DisplayName'
+            IsDefault = Get-M365PropValue $environment 'IsDefault'
             SecurityGroupId = $securityGroup
             PowerAppsCount = $appCount
             FlowsCount = $flowCount
             ConnectorsCount = $connectorCount
             DLPPolicies = $dlpPolicies
-            InternalState = $env.States.Management.Id
-            RuntimeState = $env.States.Runtime.Id
-            LinkedEnvironmentUrl = $env.LinkedEnvironmentMetadata.InstanceUrl
+            InternalState = Get-M365PropPath $environment 'States.Management.Id'
+            RuntimeState = Get-M365PropPath $environment 'States.Runtime.Id'
+            LinkedEnvironmentUrl = Get-M365PropPath $environment 'LinkedEnvironmentMetadata.InstanceUrl'
         }
-        
+
         $script:Results += $obj
     }
-    
+
     Write-Progress -Activity "Processing Environments" -Completed
 }
 catch {
-    Write-Host "Error retrieving environments: $_" -ForegroundColor Red
-    exit
+    Write-Host "Error retrieving environments: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Export and display results
@@ -181,33 +181,54 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Production Environments: $productionCount" -ForegroundColor Green
     Write-Host "  Sandbox Environments: $sandboxCount" -ForegroundColor Yellow
     Write-Host "  Trial Environments: $trialCount" -ForegroundColor Cyan
-    
+
     if ($IncludeResourceCounts) {
         Write-Host "`n  Total Resources:" -ForegroundColor Cyan
         Write-Host "    Power Apps: $(($script:Results | Measure-Object -Property PowerAppsCount -Sum).Sum)" -ForegroundColor White
         Write-Host "    Flows: $(($script:Results | Measure-Object -Property FlowsCount -Sum).Sum)" -ForegroundColor White
         Write-Host "    Connectors: $(($script:Results | Measure-Object -Property ConnectorsCount -Sum).Sum)" -ForegroundColor White
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
+
+    $ppCols = @(
+        @{ Name='EnvironmentName'; Label='Ortam adı' },
+        @{ Name='EnvironmentId'; Label='Ortam kimliği' },
+        @{ Name='Type'; Label='Tür' },
+        @{ Name='Region'; Label='Bölge' },
+        @{ Name='CreatedTime'; Label='Oluşturulma' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='IsDefault'; Label='Varsayılan' },
+        @{ Name='SecurityGroupId'; Label='Güvenlik grubu' },
+        @{ Name='PowerAppsCount'; Label='Uygulama sayısı' },
+        @{ Name='FlowsCount'; Label='Akış sayısı' },
+        @{ Name='ConnectorsCount'; Label='Bağlayıcı sayısı' },
+        @{ Name='DLPPolicies'; Label='DLP ilkeleri' },
+        @{ Name='InternalState'; Label='Yönetim durumu' },
+        @{ Name='RuntimeState'; Label='Çalışma durumu' },
+        @{ Name='LinkedEnvironmentUrl'; Label='Bağlı ortam URL' }
+    )
+    $ppSummary = @(
+        @{ Label='Ortam'; Value=$script:Results.Count },
+        @{ Label='Production'; Value=$productionCount; Tone='ok' },
+        @{ Label='Sandbox'; Value=$sandboxCount; Tone='info' },
+        @{ Label='Trial'; Value=$trialCount; Tone=$(if ($trialCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $ppNotes = @('Ortamları düzenli gözden geçirin; gereksiz Trial/Sandbox ortamlarını kapatın ve güvenlik gruplarını doğrulayın.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Power Platform Ortam Raporu' `
+        -Subtitle 'Ortamlar, kaynak sayıları ve DLP ilkeleri' `
+        -BaseName 'PowerPlatform_Ortamlar' `
+        -Columns $ppCols -Summary $ppSummary -Notes $ppNotes `
+        -BadgeRules @{ Type = @{ 'Production' = 'ok'; 'Sandbox' = 'info'; 'Trial' = 'warn'; 'Default' = 'info' }; IsDefault = @{ 'True' = 'warn'; 'False' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+
     Write-Host "GOVERNANCE NOTE:" -ForegroundColor Cyan
     Write-Host "Review environments regularly for compliance and security best practices.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table EnvironmentName, Type, Region, PowerAppsCount, FlowsCount -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
 }
 else {
     Write-Host "No Power Platform environments found matching the specified criteria." -ForegroundColor Yellow
 }
 
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

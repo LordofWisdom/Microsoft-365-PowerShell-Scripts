@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 15-Get-M365ConditionalAccessPoliciesReport.ps1
 Description: Production-ready M365 reporting script
@@ -28,52 +28,50 @@ param(
     
     [Parameter(Mandatory=$false)]
     [switch]$EnabledOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Conditional_Access_Policies_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Conditional Access Policies Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Identity.SignIns"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "Policy.Read.All", "Directory.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("Policy.Read.All", "Directory.Read.All")
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Retrieve Conditional Access policies
@@ -87,16 +85,16 @@ try {
     $policies = Get-MgIdentityConditionalAccessPolicy -All
     
     if ($PolicyName) {
-        $policies = $policies | Where-Object { $_.DisplayName -like "*$PolicyName*" }
+        $policies = @($policies | Where-Object { $_.DisplayName -like "*$PolicyName*" })
     }
     
-    Write-Host "Found $($policies.Count) Conditional Access policy/policies. Analyzing configurations...`n" -ForegroundColor Green
+    Write-Host "Found $(@($policies).Count) Conditional Access policy/policies. Analyzing configurations...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($policy in $policies) {
         $progressCounter++
-        Write-Progress -Activity "Processing Conditional Access Policies" -Status "Policy $progressCounter of $($policies.Count): $($policy.DisplayName)" -PercentComplete (($progressCounter / $policies.Count) * 100)
+        Write-Progress -Activity "Processing Conditional Access Policies" -Status "Policy $progressCounter of $(@($policies).Count): $($policy.DisplayName)" -PercentComplete (($progressCounter / @($policies).Count) * 100)
         
         # Filter by state if specified
         if ($EnabledOnly -and $policy.State -ne "enabled") {
@@ -220,29 +218,49 @@ if ($results.Count -gt 0) {
     Write-Host "  Report-Only Policies: $reportOnlyCount" -ForegroundColor Yellow
     Write-Host "  Disabled Policies: $disabledCount" -ForegroundColor Red
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "RECOMMENDATION:" -ForegroundColor Cyan
-    Write-Host "Review policy assignments to ensure proper coverage and avoid conflicts.`n" -ForegroundColor White
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table PolicyName, State, GrantControls, CreatedDateTime -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $caCols = @(
+        @{ Name='PolicyName'; Label='İlke adı' },
+        @{ Name='State'; Label='Durum' },
+        @{ Name='CreatedDateTime'; Label='Oluşturma' },
+        @{ Name='ModifiedDateTime'; Label='Son değişiklik' },
+        @{ Name='IncludedUsers'; Label='Dahil kullanıcılar' },
+        @{ Name='ExcludedUsers'; Label='Hariç kullanıcılar' },
+        @{ Name='IncludedGroups'; Label='Dahil gruplar' },
+        @{ Name='ExcludedGroups'; Label='Hariç gruplar' },
+        @{ Name='IncludedRoles'; Label='Dahil roller' },
+        @{ Name='ExcludedRoles'; Label='Hariç roller' },
+        @{ Name='IncludedApplications'; Label='Dahil uygulamalar' },
+        @{ Name='ExcludedApplications'; Label='Hariç uygulamalar' },
+        @{ Name='IncludedPlatforms'; Label='Dahil platformlar' },
+        @{ Name='ClientAppTypes'; Label='İstemci uygulama türleri' },
+        @{ Name='SignInRiskLevels'; Label='Oturum risk düzeyleri' },
+        @{ Name='UserRiskLevels'; Label='Kullanıcı risk düzeyleri' },
+        @{ Name='GrantControls'; Label='Erişim denetimleri' },
+        @{ Name='GrantOperator'; Label='Denetim operatörü' },
+        @{ Name='SessionControls'; Label='Oturum denetimleri' }
+    )
+    $caSummary = @(
+        @{ Label='Toplam ilke'; Value=$results.Count },
+        @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
+        @{ Label='Yalnızca rapor'; Value=$reportOnlyCount; Tone=$(if ($reportOnlyCount -gt 0) { 'warn' } else { 'info' }) },
+        @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $caNotes = @('İlke atamalarını gözden geçirerek kapsamı ve çakışmaları kontrol edin.')
+    if ($disabledCount -gt 0) { $caNotes += "$disabledCount devre dışı ilke var; gerekiyorsa etkinleştirin ya da silin." }
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Koşullu Erişim İlkeleri Raporu' `
+        -Subtitle 'Entra ID Conditional Access ilkeleri ve yapılandırma özeti' `
+        -BaseName 'M365_Kosullu_Erisim' `
+        -Columns $caCols -Summary $caSummary -Notes $caNotes `
+        -BadgeRules @{ State = @{ 'enabled' = 'ok'; 'disabled' = 'bad'; 'enabledForReportingButNotEnforced' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No Conditional Access policies found matching the specified criteria." -ForegroundColor Yellow
     Write-Host "Note: Requires Azure AD Premium P1 or P2 licensing.`n" -ForegroundColor Cyan
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

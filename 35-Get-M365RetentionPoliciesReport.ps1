@@ -1,10 +1,4 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
-# This script provides comprehensive reporting capabilities for Microsoft 365
-# Designed for enterprise environments with proper error handling
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 35-Get-M365RetentionPoliciesReport.ps1
 Description: Retention policies and retention labels configuration report
@@ -27,165 +21,189 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("Exchange","SharePoint","OneDrive","Teams","All")]
     [string]$Workload = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeLabels,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$EnabledOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Retention_Policies_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
 Set-StrictMode -Version Latest
-
-# Logging function for consistent output
-function Write-Log {
-    param(
-        [string]$Message,
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-}
-
 $ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
 
-# Display script information
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "" -ForegroundColor Cyan
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "M365 Retention Policies and Labels Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-    } else { exit }
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Security & Compliance Center..." -ForegroundColor Cyan
 try {
-    Connect-IPPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Connect-M365Compliance
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+function Test-M365RetentionLocation {
+    param($Policy, [string]$Name)
+    $value = Get-M365PropValue $Policy $Name
+    if ($null -eq $value) { return $false }
+    if ($value -is [string]) { return -not [string]::IsNullOrWhiteSpace($value) }
+    return (@($value).Count -gt 0)
 }
 
 $script:Results = @()
+$policyCount = 0
+$labelCount = 0
+$enabledCount = 0
+$disabledCount = 0
 
 try {
-    $policies = Get-RetentionCompliancePolicy -ErrorAction Stop
-    
+    $policies = @(Get-RetentionCompliancePolicy -ErrorAction Stop)
+    $policyTotal = $policies.Count
+    Write-Host "Found $policyTotal retention policy/policies.`n" -ForegroundColor Green
+
     foreach ($policy in $policies) {
-        if ($EnabledOnly -and -not $policy.Enabled) { continue }
-        
+        $isEnabled = [bool](Get-M365PropValue $policy 'Enabled')
+
+        if ($EnabledOnly -and -not $isEnabled) { continue }
+        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
+
         $locations = @()
-        if ($policy.ExchangeLocation) { $locations += "Exchange" }
-        if ($policy.SharePointLocation) { $locations += "SharePoint" }
-        if ($policy.OneDriveLocation) { $locations += "OneDrive" }
-        if ($policy.TeamsChannelLocation) { $locations += "Teams" }
-        
+        if (Test-M365RetentionLocation $policy 'ExchangeLocation') { $locations += "Exchange" }
+        if (Test-M365RetentionLocation $policy 'SharePointLocation') { $locations += "SharePoint" }
+        if (Test-M365RetentionLocation $policy 'OneDriveLocation') { $locations += "OneDrive" }
+        if (Test-M365RetentionLocation $policy 'TeamsChannelLocation') { $locations += "Teams" }
+
         $locationsStr = $locations -join ", "
-        
+
         if ($Workload -ne "All" -and -not ($locations -contains $Workload)) { continue }
-        
-        $rules = Get-RetentionComplianceRule -Policy $policy.Name -ErrorAction SilentlyContinue
-        
-        $retentionDuration = "Not Set"
-        $retentionAction = "Not Set"
-        
-        if ($rules) {
-            $retentionDuration = $rules[0].RetentionDuration
-            $retentionAction = $rules[0].RetentionComplianceAction
-        }
-        
+
+        $policyName = [string](Get-M365PropValue $policy 'Name')
+        $rules = @(Get-RetentionComplianceRule -Policy $policyName -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        $firstRule = if ($rules.Count -gt 0) { $rules[0] } else { $null }
+
+        $retentionDuration = if ($firstRule) { Get-M365PropValue $firstRule 'RetentionDuration' } else { $null }
+        $retentionAction = if ($firstRule) { Get-M365PropValue $firstRule 'RetentionComplianceAction' } else { $null }
+
         $script:Results += [PSCustomObject]@{
-            PolicyName = $policy.Name
-            Enabled = $policy.Enabled
-            Mode = $policy.Mode
+            PolicyName = $policyName
+            RecordType = "Policy"
+            Enabled = $isEnabled
+            Mode = Get-M365PropValue $policy 'Mode'
             Workloads = $locationsStr
-            RetentionDuration = $retentionDuration
-            RetentionAction = $retentionAction
-            IsAdaptive = $policy.IsAdaptiveScope
-            CreatedBy = $policy.CreatedBy
-            WhenCreated = $policy.WhenCreatedUTC
-            WhenChanged = $policy.WhenChangedUTC
+            RetentionDuration = if ($null -ne $retentionDuration) { $retentionDuration } else { "Not Set" }
+            RetentionAction = if ($retentionAction) { $retentionAction } else { "Not Set" }
+            IsAdaptive = Get-M365PropValue $policy 'IsAdaptiveScope'
+            CreatedBy = Get-M365PropValue $policy 'CreatedBy'
+            WhenCreated = Get-M365PropValue $policy 'WhenCreatedUTC'
+            WhenChanged = Get-M365PropValue $policy 'WhenChangedUTC'
         }
+        $policyCount++
     }
-    
+
     if ($IncludeLabels) {
-        $labels = Get-ComplianceTag -ErrorAction SilentlyContinue
-        
+        $labels = @(Get-ComplianceTag -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        Write-Host "Found $($labels.Count) retention label(s).`n" -ForegroundColor Green
+
         foreach ($label in $labels) {
             $script:Results += [PSCustomObject]@{
-                PolicyName = $label.Name
+                PolicyName = Get-M365PropValue $label 'Name'
+                RecordType = "Label"
                 Enabled = "N/A"
                 Mode = "Label"
                 Workloads = "Label"
-                RetentionDuration = $label.RetentionDuration
-                RetentionAction = $label.RetentionAction
+                RetentionDuration = Get-M365PropValue $label 'RetentionDuration'
+                RetentionAction = Get-M365PropValue $label 'RetentionAction'
                 IsAdaptive = $false
-                CreatedBy = $label.CreatedBy
-                WhenCreated = $label.WhenCreatedUTC
-                WhenChanged = $label.WhenChangedUTC
+                CreatedBy = Get-M365PropValue $label 'CreatedBy'
+                WhenCreated = Get-M365PropValue $label 'WhenCreatedUTC'
+                WhenChanged = Get-M365PropValue $label 'WhenChangedUTC'
             }
+            $labelCount++
         }
     }
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Retention Summary:" -ForegroundColor Green
-    Write-Host "  Total Policies: $(($script:Results | Where-Object { $_.Mode -ne 'Label' }).Count)" -ForegroundColor White
+    Write-Host "  Total Policies: $policyCount" -ForegroundColor White
+    Write-Host "  Enabled Policies: $enabledCount" -ForegroundColor Green
+    Write-Host "  Disabled Policies: $disabledCount" -ForegroundColor Yellow
     if ($IncludeLabels) {
-        Write-Host "  Total Labels: $(($script:Results | Where-Object { $_.Mode -eq 'Label' }).Count)" -ForegroundColor White
+        Write-Host "  Total Labels: $labelCount" -ForegroundColor White
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table PolicyName, Enabled, Workloads, RetentionDuration -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
-} else {
+
+    $retCols = @(
+        @{ Name='PolicyName'; Label='İlke / etiket adı' },
+        @{ Name='RecordType'; Label='Tür' },
+        @{ Name='Enabled'; Label='Etkin' },
+        @{ Name='Mode'; Label='Mod' },
+        @{ Name='Workloads'; Label='İş yükleri' },
+        @{ Name='RetentionDuration'; Label='Saklama süresi' },
+        @{ Name='RetentionAction'; Label='Saklama eylemi' },
+        @{ Name='IsAdaptive'; Label='Uyarlanabilir' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='WhenCreated'; Label='Oluşturulma' },
+        @{ Name='WhenChanged'; Label='Son değişiklik' }
+    )
+    $retSummary = @(
+        @{ Label='İlke'; Value=$policyCount },
+        @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
+        @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    if ($IncludeLabels) { $retSummary += @{ Label='Etiket'; Value=$labelCount; Tone='info' } }
+    $retNotes = @(
+        'Saklama ilkelerinin kapsamını ve sürelerini kurumsal uyumluluk gereksinimlerine göre düzenli doğrulayın.',
+        'Uyarlanabilir (adaptive) ilkeler dinamik kapsam kullanır; kapsam sorgularını ayrıca inceleyin.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Saklama İlkeleri ve Etiketleri Raporu' `
+        -Subtitle 'Saklama ilkeleri, kurallar ve isteğe bağlı saklama etiketleri' `
+        -BaseName 'M365_Saklama_Ilkeleri' `
+        -Columns $retCols -Summary $retSummary -Notes $retNotes `
+        -BadgeRules @{ RecordType = @{ 'Policy' = 'info'; 'Label' = 'info' }; Enabled = @{ 'True' = 'ok'; 'False' = 'warn'; 'N/A' = 'info' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
     Write-Host "No retention policies found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-
-# Comprehensive cleanup and summary
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

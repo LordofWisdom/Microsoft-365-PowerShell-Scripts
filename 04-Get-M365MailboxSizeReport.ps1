@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 4-Get-M365MailboxSizeReport.ps1
 Description: Comprehensive mailbox size, quota, and item count report
@@ -45,11 +45,25 @@ param(
     [Parameter(Mandatory=$false)]
     [int]$WarningPercentage = 90,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Mailbox_Size_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
@@ -62,42 +76,26 @@ Write-Host "`n==================================================================
 Write-Host "Microsoft 365 Mailbox Size and Usage Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to Exchange Online
-Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    # UseRPSSession avoids authentication broker issues
-    Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
-    Write-Host "Successfully connected to Exchange Online.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online. Error: $_" -ForegroundColor Red
-    Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
+
+# Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
+try {
+    Connect-M365ExchangeOnline
+}
+catch {
+    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Tip: ExchangeOnlineManagement modulunu guncelleyin." -ForegroundColor Yellow
+    exit 1
+}
+
 
 # Helper function to convert size to GB
 function Convert-MailboxSize {
@@ -241,25 +239,49 @@ if ($results.Count -gt 0) {
     Write-Host "  Average Mailbox Size: $([math]::Round(($totalSizeGB / $results.Count), 2)) GB" -ForegroundColor White
     Write-Host "  Largest Mailbox: $(($results | Sort-Object TotalItemSizeGB -Descending | Select-Object -First 1).TotalItemSizeGB) GB" -ForegroundColor White
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
     
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
     # Display sample results
     Write-Host "Top 10 Largest Mailboxes:" -ForegroundColor Yellow
     $results | Sort-Object TotalItemSizeGB -Descending | Select-Object -First 10 | Format-Table DisplayName, PrimarySmtpAddress, TotalItemSizeGB, PercentUsed, QuotaStatus -AutoSize
     
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $mailboxCols = @(
+        @{ Name = 'DisplayName';        Label = 'Ad' },
+        @{ Name = 'PrimarySmtpAddress'; Label = 'E-posta adresi' },
+        @{ Name = 'MailboxType';        Label = 'Posta kutusu türü' },
+        @{ Name = 'TotalItemSizeGB';    Label = 'Boyut (GB)' },
+        @{ Name = 'ItemCount';          Label = 'Öğe sayısı' },
+        @{ Name = 'DeletedItemSizeGB';  Label = 'Silinmiş öğe (GB)' },
+        @{ Name = 'DeletedItemCount';   Label = 'Silinmiş öğe sayısı' },
+        @{ Name = 'MailboxQuotaGB';     Label = 'Kota (GB)' },
+        @{ Name = 'PercentUsed';        Label = 'Kota kullanımı (%)' },
+        @{ Name = 'QuotaStatus';        Label = 'Kota durumu' },
+        @{ Name = 'LastLogonTime';      Label = 'Son oturum' },
+        @{ Name = 'LastUserActionTime'; Label = 'Son kullanıcı işlemi' },
+        @{ Name = 'Database';           Label = 'Veritabanı' }
+    )
+    $mailboxSummary = @(
+        @{ Label = 'Analiz edilen posta kutusu'; Value = $results.Count },
+        @{ Label = 'Toplam boyut (GB)';          Value = [math]::Round($totalSizeGB, 2) },
+        @{ Label = 'Ortalama boyut (GB)';        Value = [math]::Round(($totalSizeGB / $results.Count), 2) },
+        @{ Label = 'Kota uyarısı olan';          Value = $quotaWarnings; Tone = $(if ($quotaWarnings -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $null = Export-M365Report -Data @($results | Sort-Object TotalItemSizeGB -Descending) `
+        -Title 'Exchange Online Posta Kutusu Boyut Raporu' `
+        -Subtitle 'Posta kutuları büyükten küçüğe sıralıdır' `
+        -BaseName 'M365_Posta_Kutusu_Boyutlari' `
+        -Columns $mailboxCols -Summary $mailboxSummary `
+        -BadgeRules @{ QuotaStatus = @{ 'OK' = 'ok'; 'Warning' = 'warn'; 'Critical' = 'bad' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+
 }
 else {
     Write-Host "No mailboxes found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Exchange Online..." -ForegroundColor Cyan
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Write-Host ""
+Close-M365Session -Disconnect:$Disconnect
+
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

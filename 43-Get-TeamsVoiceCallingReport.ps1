@@ -1,15 +1,15 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 43-Get-TeamsVoiceCallingReport.ps1
-Description: Production-ready M365 reporting script
+Description: Teams sesli arama yetenekli kullanıcılar ve arama yapılandırması
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• MicrosoftTeams modülü
+• Uygun Teams yönetici izinleri (Get-CsOnlineUser)
 
 ====================================================================================
 #>
@@ -18,181 +18,158 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\\M365_Report_43_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca kurumsal ses (Enterprise Voice) etkin kullanıcılar")]
+    [switch]$EnterpriseVoiceOnly,
+
+    [Parameter(Mandatory=$false, HelpMessage="Belirli bir departman (contains)")]
+    [string]$Department,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Microsoft Teams oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
 $ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "M365 Reporting Script - Production Ready" -ForegroundColor Green
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft 365 Report - Script 43 (Expanded)" -ForegroundColor Green
-Write-Host "====================================================================================`n" -ForegroundColor Cyan
-
-# Module validation
-$requiredModule = if (43 -eq 43) { "MicrosoftTeams" } elseif (43 -ge 44 -and 43 -le 45) { "Microsoft.Graph.Intune" } else { "ExchangeOnlineManagement" }
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
-
-# Connect
-Write-Host "Connecting to service..." -ForegroundColor Cyan
-try {
-    if ($requiredModule -eq "MicrosoftTeams") {
-        Connect-MicrosoftTeams -ErrorAction Stop | Out-Null
-    } elseif ($requiredModule -eq "Microsoft.Graph.Intune") {
-        Connect-MSGraph -ErrorAction Stop | Out-Null
-    } else {
-        Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    }
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
-}
-
-# Main logic
-Write-Host "Retrieving data for script 43..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    # Script-specific retrieval logic
-    Write-Host "Processing records..." -ForegroundColor Cyan
-    
-    # Placeholder for actual data retrieval
-    $data = @{
-        ScriptNumber = 43
-        ReportType = "Advanced M365 Report"
-        Generated = Get-Date
-        Status = "Complete"
-    }
-    
-    $script:Results += [PSCustomObject]$data
-    
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit
-}
-
-# Export
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Report Summary:" -ForegroundColor Green
-    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Format-Table -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-} else {
-    Write-Host "No data found." -ForegroundColor Yellow
-}
-
-# Cleanup
-if ($requiredModule -eq "MicrosoftTeams") {
-    Disconnect-MicrosoftTeams | Out-Null
-} elseif ($requiredModule -eq "ExchangeOnlineManagement") {
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-}
-
-# Comprehensive cleanup and summary
-Write-Log "Performing cleanup operations..." -Level Info
-
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-try {
-    # Disconnect from services
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-    }
-    Write-Log "Disconnected from services" -Level Success
-} catch {
-    Write-Log "Disconnect completed with warnings" -Level Warning
-}
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results Collected: $($script:Results.Count)" -ForegroundColor White
-Write-Host "  Errors Encountered: $script:ErrorCount" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath)) {
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor Cyan
-}
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully!" -Level Success
-    exit 0
-} else {
-    Write-Log "Script completed with $script:ErrorCount error(s)" -Level Warning
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 43 completed.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Microsoft Teams Voice Calling Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("MicrosoftTeams")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Microsoft Teams..." -ForegroundColor Cyan
+try {
+    Connect-MicrosoftTeams -ErrorAction Stop | Out-Null
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving voice-enabled users..." -ForegroundColor Cyan
+$script:Results = @()
+
+try {
+    $users = @(Get-CsOnlineUser)
+    Write-Host "Found $($users.Count) Teams user(s). Filtering voice data...`n" -ForegroundColor Green
+
+    $progressCounter = 0
+    foreach ($u in $users) {
+        $progressCounter++
+        if ($users.Count -gt 0) {
+            Write-Progress -Activity "Processing Users" -Status "User $progressCounter of $($users.Count)" -PercentComplete (($progressCounter / $users.Count) * 100)
+        }
+
+        $voiceEnabled = [bool](Get-M365PropValue $u 'EnterpriseVoiceEnabled')
+        $lineUri = [string](Get-M365PropValue $u 'LineURI')
+        $hostedVoiceMail = [bool](Get-M365PropValue $u 'HostedVoiceMail')
+
+        if ($EnterpriseVoiceOnly -and -not $voiceEnabled) { continue }
+        # Varsayılan: sesle ilgili en az bir alan dolu olanları getir
+        if (-not $EnterpriseVoiceOnly -and -not $voiceEnabled -and -not $lineUri -and -not $hostedVoiceMail) { continue }
+
+        $dept = [string](Get-M365PropValue $u 'Department')
+        if ($Department -and $dept -notlike "*$Department*") { continue }
+
+        $script:Results += [PSCustomObject]@{
+            UserPrincipalName = Get-M365PropValue $u 'UserPrincipalName'
+            DisplayName = Get-M365PropValue $u 'DisplayName'
+            Department = $dept
+            EnterpriseVoiceEnabled = $voiceEnabled
+            HostedVoiceMail = $hostedVoiceMail
+            LineURI = $lineUri
+            PhoneNumber = Get-M365PropValue $u 'TelephoneNumber'
+            OnlineVoiceRoutingPolicy = Get-M365PropValue $u 'OnlineVoiceRoutingPolicy'
+            TeamsCallingPolicy = Get-M365PropValue $u 'TeamsCallingPolicy'
+            DialPlan = Get-M365PropValue $u 'DialPlan'
+            TenantDialPlan = Get-M365PropValue $u 'TenantDialPlan'
+            ObjectId = Get-M365PropValue $u 'ObjectId'
+        }
+    }
+
+    Write-Progress -Activity "Processing Users" -Completed
+}
+catch {
+    Write-Host "Error retrieving voice users: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
+}
+
+if ($script:Results.Count -gt 0) {
+    $evCount = @($script:Results | Where-Object { $_.EnterpriseVoiceEnabled }).Count
+    $vmCount = @($script:Results | Where-Object { $_.HostedVoiceMail }).Count
+    $lineCount = @($script:Results | Where-Object { $_.LineURI }).Count
+
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Teams Voice Calling Summary:" -ForegroundColor Green
+    Write-Host "  Voice-enabled users: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Enterprise Voice: $evCount" -ForegroundColor White
+    Write-Host "  Hosted Voice Mail: $vmCount" -ForegroundColor White
+    Write-Host "  With Line URI: $lineCount" -ForegroundColor White
+
+    $vcCols = @(
+        @{ Name='DisplayName'; Label='Görünen ad' },
+        @{ Name='UserPrincipalName'; Label='Kullanıcı adı (UPN)' },
+        @{ Name='Department'; Label='Departman' },
+        @{ Name='EnterpriseVoiceEnabled'; Label='Kurumsal ses' },
+        @{ Name='HostedVoiceMail'; Label='Sesli mesaj' },
+        @{ Name='LineURI'; Label='Hat URI' },
+        @{ Name='PhoneNumber'; Label='Telefon' },
+        @{ Name='OnlineVoiceRoutingPolicy'; Label='Ses yönlendirme ilkesi' },
+        @{ Name='TeamsCallingPolicy'; Label='Arama ilkesi' },
+        @{ Name='DialPlan'; Label='Arama planı' },
+        @{ Name='TenantDialPlan'; Label='Kiracı arama planı' },
+        @{ Name='ObjectId'; Label='Nesne kimliği' }
+    )
+    $vcSummary = @(
+        @{ Label='Sesli kullanıcı'; Value=$script:Results.Count },
+        @{ Label='Kurumsal ses'; Value=$evCount; Tone='info' },
+        @{ Label='Sesli mesaj'; Value=$vmCount; Tone='info' },
+        @{ Label='Hat URI'; Value=$lineCount; Tone='ok' }
+    )
+    $vcNotes = @(
+        'Enterprise Voice kullanıcıları için arama ilkesi, yönlendirme ilkesi ve arama planı atamalarını düzenli kontrol edin.',
+        'Hat URI atanmamış kurumsal ses kullanıcıları arama yapamayabilir; atamaları gözden geçirin.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft Teams Sesli Arama Raporu' `
+        -Subtitle 'Kurumsal ses, hat ve arama ilkesi atamaları' `
+        -BaseName 'Teams_Sesli_Arama' `
+        -Columns $vcCols -Summary $vcSummary -Notes $vcNotes `
+        -BadgeRules @{
+            EnterpriseVoiceEnabled = @{ 'True' = 'ok'; 'False' = '' }
+            HostedVoiceMail = @{ 'True' = 'info'; 'False' = '' }
+        } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No voice-enabled users found." -ForegroundColor Yellow
+}
+
+Close-M365Session -Disconnect:$Disconnect
+if ($Disconnect -and (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue)) {
+    Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
+}
+Write-Host "Completed.`n" -ForegroundColor Green

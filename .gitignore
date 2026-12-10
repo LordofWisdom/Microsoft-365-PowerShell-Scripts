@@ -1,0 +1,14 @@
+# Rapor çıktıları (test/çalıştırma)
+*.xlsx
+*.html
+*.htm
+*.csv
+*.log
+
+# Yerel ayarlar
+ayarlar.json
+
+# Geçici dosyalar
+*.tmp
+Thumbs.db
+.DS_Store

@@ -1,15 +1,15 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 45-Get-MobileDeviceManagementReport.ps1
-Description: Production-ready M365 reporting script
+Description: Intune/MDM cihaz sahipliği, kayıt türü ve yönetim aracısı raporu
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• Microsoft.Graph.DeviceManagement modülü
+• Graph izni: DeviceManagementManagedDevices.Read.All
 
 ====================================================================================
 #>
@@ -18,181 +18,184 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\\M365_Report_45_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Cihaz sahipliği filtresi")]
+    [ValidateSet("All","company","personal")]
+    [string]$OwnerType = "All",
+
+    [Parameter(Mandatory=$false, HelpMessage="Yönetim aracısı filtresi")]
+    [ValidateSet("All","mdm","eas")]
+    [string]$ManagementAgent = "All",
+
+    [Parameter(Mandatory=$false, HelpMessage="Bu günden uzun süredir eşitlenmeyenleri hareketsiz say")]
+    [ValidateRange(1, 365)]
+    [int]$StaleDays = 30,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
 $ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "M365 Reporting Script - Production Ready" -ForegroundColor Green
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft 365 Report - Script 45 (Expanded)" -ForegroundColor Green
-Write-Host "====================================================================================`n" -ForegroundColor Cyan
-
-# Module validation
-$requiredModule = if (45 -eq 43) { "MicrosoftTeams" } elseif (45 -ge 44 -and 45 -le 45) { "Microsoft.Graph.Intune" } else { "ExchangeOnlineManagement" }
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
-
-# Connect
-Write-Host "Connecting to service..." -ForegroundColor Cyan
-try {
-    if ($requiredModule -eq "MicrosoftTeams") {
-        Connect-MicrosoftTeams -ErrorAction Stop | Out-Null
-    } elseif ($requiredModule -eq "Microsoft.Graph.Intune") {
-        Connect-MSGraph -ErrorAction Stop | Out-Null
-    } else {
-        Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    }
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
-}
-
-# Main logic
-Write-Host "Retrieving data for script 45..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    # Script-specific retrieval logic
-    Write-Host "Processing records..." -ForegroundColor Cyan
-    
-    # Placeholder for actual data retrieval
-    $data = @{
-        ScriptNumber = 45
-        ReportType = "Advanced M365 Report"
-        Generated = Get-Date
-        Status = "Complete"
-    }
-    
-    $script:Results += [PSCustomObject]$data
-    
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit
-}
-
-# Export
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Report Summary:" -ForegroundColor Green
-    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Format-Table -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-} else {
-    Write-Host "No data found." -ForegroundColor Yellow
-}
-
-# Cleanup
-if ($requiredModule -eq "MicrosoftTeams") {
-    Disconnect-MicrosoftTeams | Out-Null
-} elseif ($requiredModule -eq "ExchangeOnlineManagement") {
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-}
-
-# Comprehensive cleanup and summary
-Write-Log "Performing cleanup operations..." -Level Info
-
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-try {
-    # Disconnect from services
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-    }
-    Write-Log "Disconnected from services" -Level Success
-} catch {
-    Write-Log "Disconnect completed with warnings" -Level Warning
-}
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results Collected: $($script:Results.Count)" -ForegroundColor White
-Write-Host "  Errors Encountered: $script:ErrorCount" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath)) {
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor Cyan
-}
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully!" -Level Success
-    exit 0
-} else {
-    Write-Log "Script completed with $script:ErrorCount error(s)" -Level Warning
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 45 completed.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Mobile Device Management (MDM) Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Microsoft Graph (Intune)..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving managed devices..." -ForegroundColor Cyan
+$script:Results = @()
+$staleDate = (Get-Date).AddDays(-$StaleDays)
+
+try {
+    $devices = @(Get-MgDeviceManagementManagedDevice -All)
+    Write-Host "Found $($devices.Count) managed device(s).`n" -ForegroundColor Green
+
+    $progressCounter = 0
+    foreach ($device in $devices) {
+        $progressCounter++
+        if ($devices.Count -gt 0) {
+            Write-Progress -Activity "Processing Devices" -Status "Device $progressCounter of $($devices.Count)" -PercentComplete (($progressCounter / $devices.Count) * 100)
+        }
+
+        $owner = [string](Get-M365PropValue $device 'ManagedDeviceOwnerType')
+        $agent = [string](Get-M365PropValue $device 'ManagementAgent')
+
+        if ($OwnerType -ne "All" -and $owner -ne $OwnerType) { continue }
+        if ($ManagementAgent -ne "All" -and $agent -ne $ManagementAgent) { continue }
+
+        $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
+        $daysSinceSync = 999
+        if ($lastSync) {
+            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = 999 }
+        }
+        $isStale = ($lastSync -and ([datetime]$lastSync -lt $staleDate))
+
+        $script:Results += [PSCustomObject]@{
+            DeviceName = Get-M365PropValue $device 'DeviceName'
+            UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
+            OperatingSystem = Get-M365PropValue $device 'OperatingSystem'
+            OSVersion = Get-M365PropValue $device 'OsVersion'
+            OwnerType = $owner
+            EnrollmentType = Get-M365PropValue $device 'DeviceEnrollmentType'
+            ManagementAgent = $agent
+            ComplianceState = Get-M365PropValue $device 'ComplianceState'
+            IsEncrypted = Get-M365PropValue $device 'IsEncrypted'
+            IsSupervised = Get-M365PropValue $device 'IsSupervised'
+            JailBroken = Get-M365PropValue $device 'JailBroken'
+            EnrolledDateTime = Get-M365PropValue $device 'EnrolledDateTime'
+            LastSyncDateTime = $lastSync
+            DaysSinceSync = $daysSinceSync
+            IsStale = $isStale
+            Model = Get-M365PropValue $device 'Model'
+            Manufacturer = Get-M365PropValue $device 'Manufacturer'
+            SerialNumber = Get-M365PropValue $device 'SerialNumber'
+            DeviceId = Get-M365PropValue $device 'Id'
+        }
+    }
+
+    Write-Progress -Activity "Processing Devices" -Completed
+}
+catch {
+    Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
+}
+
+if ($script:Results.Count -gt 0) {
+    $companyCount = @($script:Results | Where-Object { $_.OwnerType -eq 'company' }).Count
+    $personalCount = @($script:Results | Where-Object { $_.OwnerType -eq 'personal' }).Count
+    $staleCount = @($script:Results | Where-Object { $_.IsStale -eq $true }).Count
+    $unencrypted = @($script:Results | Where-Object { $_.IsEncrypted -eq $false }).Count
+
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "MDM Summary:" -ForegroundColor Green
+    Write-Host "  Total Devices: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Company-owned: $companyCount" -ForegroundColor White
+    Write-Host "  Personal: $personalCount" -ForegroundColor Yellow
+    Write-Host "  Stale (>$StaleDays days): $staleCount" -ForegroundColor Yellow
+    Write-Host "  Unencrypted: $unencrypted" -ForegroundColor Red
+
+    $mdmCols = @(
+        @{ Name='DeviceName'; Label='Cihaz adı' },
+        @{ Name='UserPrincipalName'; Label='Kullanıcı' },
+        @{ Name='OperatingSystem'; Label='İşletim sistemi' },
+        @{ Name='OSVersion'; Label='Sürüm' },
+        @{ Name='OwnerType'; Label='Sahiplik' },
+        @{ Name='EnrollmentType'; Label='Kayıt türü' },
+        @{ Name='ManagementAgent'; Label='Yönetim aracısı' },
+        @{ Name='ComplianceState'; Label='Uyumluluk' },
+        @{ Name='IsEncrypted'; Label='Şifreli' },
+        @{ Name='IsSupervised'; Label='Denetimli' },
+        @{ Name='JailBroken'; Label='Jailbreak' },
+        @{ Name='EnrolledDateTime'; Label='Kayıt tarihi' },
+        @{ Name='LastSyncDateTime'; Label='Son eşitleme' },
+        @{ Name='DaysSinceSync'; Label='Eşitlemeden gün' },
+        @{ Name='IsStale'; Label='Hareketsiz' },
+        @{ Name='Model'; Label='Model' },
+        @{ Name='Manufacturer'; Label='Üretici' },
+        @{ Name='SerialNumber'; Label='Seri no' },
+        @{ Name='DeviceId'; Label='Cihaz kimliği' }
+    )
+    $mdmSummary = @(
+        @{ Label='Cihaz'; Value=$script:Results.Count },
+        @{ Label='Kurumsal'; Value=$companyCount; Tone='ok' },
+        @{ Label='Kişisel'; Value=$personalCount; Tone='warn' },
+        @{ Label='Hareketsiz'; Value=$staleCount; Tone='warn' },
+        @{ Label='Şifresiz'; Value=$unencrypted; Tone=$(if ($unencrypted -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $mdmNotes = @(
+        'Kişisel (BYOD) cihazlarda şirket verisi için uygulama koruma ilkeleri uygulayın.',
+        "Hareketsiz cihazlar ($StaleDays günden uzun eşitlenmeyen) kayıttan düşürülmeyi veya kullanıcıyla iletişimi gerektirebilir.",
+        'Şifrelenmemiş cihazlar uyumluluk ihlali sayılır; BitLocker/FileVault ilkeleriyle zorunlu kılın.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Mobil Cihaz Yönetimi (MDM) Raporu' `
+        -Subtitle 'Sahiplik, kayıt türü, uyumluluk ve eşitleme durumu' `
+        -BaseName 'MDM_Cihaz_Raporu' `
+        -Columns $mdmCols -Summary $mdmSummary -Notes $mdmNotes `
+        -BadgeRules @{
+            OwnerType = @{ 'company' = 'ok'; 'personal' = 'warn' }
+            ComplianceState = @{ 'compliant' = 'ok'; 'noncompliant' = 'bad'; 'inGracePeriod' = 'warn' }
+            IsEncrypted = @{ 'True' = 'ok'; 'False' = 'bad' }
+            IsStale = @{ 'True' = 'warn'; 'False' = 'ok' }
+        } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No managed devices found." -ForegroundColor Yellow
+}
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

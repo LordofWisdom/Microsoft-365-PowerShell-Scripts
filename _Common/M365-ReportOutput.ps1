@@ -1,0 +1,1032 @@
+﻿<#
+====================================================================================
+Dosya      : _Common\M365-ReportOutput.ps1
+Amac       : Tum M365 rapor scriptleri icin ORTAK cikti katmani.
+             Veriyi okunabilir HTML + Excel (.xlsx) olarak, dogru kullanicinin
+             Masaüstüne (veya secilen baska bir konuma) yazar.
+
+KULLANIM (rapor scriptinin icinden):
+    . (Join-Path (Split-Path $PSScriptRoot -Parent) '_Common\M365-ReportOutput.ps1')   # script kokundeyse: Join-Path $PSScriptRoot '_Common\...'
+    Export-M365Report -Data $results -Title '...' -BaseName '...' -Columns ... -Summary ...
+
+OZELLIKLER:
+  * Admin yetkisiyle / baska kullanici kimligiyle calistirilsa bile, oturumu ACIK olan
+    (explorer.exe sahibi) kullanicinin Masaüstü bulunur. OneDrive'a tasinmis Masaüstü da desteklenir.
+  * Kaydetme yeri sorulur (Enter = Masaüstü). Kisayollar: Belgeler, İndirilenler, C:\IT-Raporlar,
+    NAS/ag paylaşımi (UNC), ozel yol, son kullanılan yer.
+  * Harici modul GEREKTIRMEZ (ImportExcel / Excel kurulumu gerekmez). PowerShell 5.1 ve 7+ uyumlu.
+  * Parametreler: -OutputDirectory (sormadan), -NoPrompt (sormadan Masaüstü), env: M365_REPORT_DIR
+====================================================================================
+#>
+
+# Not: Set-StrictMode burada bilerek kullanilmaz (cagiran scriptin kapsamini degistirmesin). Fonksiyonlar strict-uyumlu yazildi.
+
+try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { }
+
+$script:M365InvariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
+$script:M365SettingsDir  = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'M365Reports'
+$script:M365SettingsFile = Join-Path $script:M365SettingsDir 'ayarlar.json'
+
+# --------------------------------------------------------------------------------
+# Ayarlar (son kullanılan klasör, kayitli NAS yolu)
+# --------------------------------------------------------------------------------
+function Get-M365ReportSettings {
+    $s = @{ LastDirectory = ''; NasPath = '' }
+    try {
+        if (Test-Path -LiteralPath $script:M365SettingsFile) {
+            $j = Get-Content -LiteralPath $script:M365SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($k in @('LastDirectory', 'NasPath')) {
+                $p = $j.PSObject.Properties[$k]
+                if ($p -and $p.Value) { $s[$k] = [string]$p.Value }
+            }
+        }
+    } catch { }
+    return $s
+}
+
+function Save-M365ReportSettings {
+    param([hashtable]$Settings)
+    try {
+        if (-not (Test-Path -LiteralPath $script:M365SettingsDir)) {
+            $null = New-Item -ItemType Directory -Path $script:M365SettingsDir -Force
+        }
+        $Settings | ConvertTo-Json | Set-Content -LiteralPath $script:M365SettingsFile -Encoding UTF8
+    } catch { }
+}
+
+# --------------------------------------------------------------------------------
+# Oturumu acik kullanici + Masaüstü / Belgeler / İndirilenler
+# Admin ile "farkli kullanici olarak calistir" yapilsa bile explorer.exe sahibini bulur.
+# --------------------------------------------------------------------------------
+function Expand-M365UserPath {
+    # Kullanicinin KENDI ortam degiskenleriyle %VAR% genisletir (admin'in ortamiyla degil).
+    # OneDrive'a tasinmis Masaustu/Belgeler icin dogru yolu verir.
+    param([string]$Sid, [string]$Path, [string]$ProfilePath)
+    if (-not $Path) { return $Path }
+    $p = [string]$Path
+    if ($ProfilePath) {
+        $p = [regex]::Replace($p, '%USERPROFILE%', $ProfilePath.Replace('$', '$$'), 'IgnoreCase')
+    }
+    $vars = @{}
+    try {
+        $envKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$Sid\Environment")
+        if ($envKey) {
+            try {
+                foreach ($name in $envKey.GetValueNames()) {
+                    $val = $envKey.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    if ($null -ne $val) { $vars[$name] = [string]$val }
+                }
+            } finally { $envKey.Close() }
+        }
+    } catch { }
+    foreach ($k in @($vars.Keys)) {
+        $p = [regex]::Replace($p, ('%' + [regex]::Escape($k) + '%'), $vars[$k].Replace('$', '$$'), 'IgnoreCase')
+    }
+    if ($p -match '%') {
+        try { $p = [System.Environment]::ExpandEnvironmentVariables($p) } catch { }
+    }
+    return $p
+}
+
+function Get-M365RawShellFolder {
+    param([string]$Sid, [string]$ValueName, [string]$ProfilePath)
+    try {
+        $key = [Microsoft.Win32.Registry]::Users.OpenSubKey("$Sid\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
+        if (-not $key) { return $null }
+        try {
+            $raw = $key.GetValue($ValueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        } finally { $key.Close() }
+        if (-not $raw) { return $null }
+        $path = Expand-M365UserPath -Sid $Sid -Path ([string]$raw) -ProfilePath $ProfilePath
+        if ($path -and (Test-Path -LiteralPath $path)) { return $path }
+    } catch { }
+    return $null
+}
+
+function Get-M365InteractiveUser {
+    [CmdletBinding()]
+    param()
+
+    $fallbackDesktop = [Environment]::GetFolderPath('Desktop')
+    $fallbackDocs    = [Environment]::GetFolderPath('MyDocuments')
+    $info = [ordered]@{
+        Name        = [Environment]::UserName
+        Sid         = ''
+        ProfilePath = [Environment]::GetFolderPath('UserProfile')
+        Desktop     = $fallbackDesktop
+        Documents   = $fallbackDocs
+        Downloads   = (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads')
+        Source      = 'Mevcut islem kullanicisi (yedek)'
+    }
+    if ($env:OS -ne 'Windows_NT') { return [pscustomobject]$info }
+
+    $sid = $null
+    try {
+        $mySession  = (Get-Process -Id $PID).SessionId
+        $explorers  = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop)
+        $sameSess   = @($explorers | Where-Object { $_.SessionId -eq $mySession })
+        $candidates = if ($sameSess.Count -gt 0) { $sameSess } else { $explorers }
+        foreach ($p in $candidates) {
+            $r = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+            if ($r -and $r.Sid) { $sid = [string]$r.Sid; $info.Source = 'explorer.exe sahibi'; break }
+        }
+    } catch { }
+
+    if (-not $sid) {
+        try {
+            $cu = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).UserName
+            if ($cu) {
+                $sid = ([System.Security.Principal.NTAccount]$cu).Translate([System.Security.Principal.SecurityIdentifier]).Value
+                $info.Source = 'Win32_ComputerSystem.UserName'
+            }
+        } catch { }
+    }
+    if (-not $sid) { return [pscustomobject]$info }
+
+    $info.Sid = $sid
+    try {
+        $info.Name = ([System.Security.Principal.SecurityIdentifier]$sid).Translate([System.Security.Principal.NTAccount]).Value
+    } catch { }
+
+    $profilePath = $null
+    try {
+        $pl = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop
+        $pp = $pl.PSObject.Properties['ProfileImagePath']
+        if ($pp -and $pp.Value) { $profilePath = [Environment]::ExpandEnvironmentVariables([string]$pp.Value) }
+    } catch { }
+    if (-not $profilePath -or -not (Test-Path -LiteralPath $profilePath)) { return [pscustomobject]$info }
+
+    $info.ProfilePath = $profilePath
+    $desk = Get-M365RawShellFolder -Sid $sid -ValueName 'Desktop' -ProfilePath $profilePath
+    $docs = Get-M365RawShellFolder -Sid $sid -ValueName 'Personal' -ProfilePath $profilePath
+    $down = Get-M365RawShellFolder -Sid $sid -ValueName '{374DE290-123F-4565-9164-39C4925E467B}' -ProfilePath $profilePath
+    $info.Desktop   = if ($desk) { $desk } else { Join-Path $profilePath 'Desktop' }
+    $info.Documents = if ($docs) { $docs } else { Join-Path $profilePath 'Documents' }
+    $info.Downloads = if ($down) { $down } else { Join-Path $profilePath 'Downloads' }
+    return [pscustomobject]$info
+}
+
+# --------------------------------------------------------------------------------
+# Klasör dogrulama (olustur + yazma testi)
+# --------------------------------------------------------------------------------
+function Test-M365WritableDirectory {
+    param([string]$Path)
+    try {
+        if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+        if (-not (Test-Path -LiteralPath $Path)) { $null = New-Item -ItemType Directory -Path $Path -Force -ErrorAction Stop }
+        $probe = Join-Path $Path ('.yazma-testi-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        [System.IO.File]::WriteAllText($probe, 'x')
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+        return $true
+    } catch { return $false }
+}
+
+# --------------------------------------------------------------------------------
+# Kaydetme konumu: parametre > env > (NoPrompt) > menu
+# --------------------------------------------------------------------------------
+function Resolve-M365OutputDirectory {
+    [CmdletBinding()]
+    param(
+        [string]$OutputDirectory,
+        [switch]$NoPrompt
+    )
+
+    $user     = Get-M365InteractiveUser
+    $settings = Get-M365ReportSettings
+    $desktop  = $user.Desktop
+
+    $explicit = if ($OutputDirectory) { $OutputDirectory } elseif ($env:M365_REPORT_DIR) { $env:M365_REPORT_DIR } else { '' }
+    if ($explicit) {
+        $explicit = [Environment]::ExpandEnvironmentVariables($explicit)
+        if (Test-M365WritableDirectory $explicit) { return [pscustomobject]@{ Path = $explicit; User = $user } }
+        Write-Host "  Uyarı: '$explicit' konumuna yazılamadı. Masaüstü kullanılacak." -ForegroundColor Yellow
+        return [pscustomobject]@{ Path = $desktop; User = $user }
+    }
+
+    $interactive = [Environment]::UserInteractive -and -not $NoPrompt
+    if (-not $interactive) { return [pscustomobject]@{ Path = $desktop; User = $user } }
+
+    $items = New-Object System.Collections.ArrayList
+    $null = $items.Add(@{ Key = '1'; Label = "Masaüstü  ($($user.Name))  [varsayılan]"; Path = $desktop })
+    $null = $items.Add(@{ Key = '2'; Label = 'Belgeler'; Path = $user.Documents })
+    $null = $items.Add(@{ Key = '3'; Label = 'İndirilenler'; Path = $user.Downloads })
+    $null = $items.Add(@{ Key = '4'; Label = 'C:\IT-Raporlar  (yerel ortak klasör)'; Path = 'C:\IT-Raporlar' })
+    $nasLabel = if ($settings.NasPath) { "NAS / ag paylaşımi  [$($settings.NasPath)]" } else { 'NAS / ag paylaşımi  (UNC yolu girilir: \\sunucu\paylaşım)' }
+    $null = $items.Add(@{ Key = '5'; Label = $nasLabel; Path = 'NAS' })
+    $null = $items.Add(@{ Key = '6'; Label = 'Özel klasör yolu gir'; Path = 'CUSTOM' })
+    if ($settings.LastDirectory -and ($settings.LastDirectory -ne $desktop)) {
+        $null = $items.Add(@{ Key = '7'; Label = "Son kullanılan  [$($settings.LastDirectory)]"; Path = $settings.LastDirectory })
+    }
+
+    Write-Host ''
+    Write-Host 'Rapor nereye kaydedilsin?' -ForegroundColor Cyan
+    foreach ($i in $items) { Write-Host ("  [{0}] {1}" -f $i.Key, $i.Label) }
+    Write-Host ''
+    $answer = Read-Host 'Seçiminiz (Enter = Masaüstü)'
+    if ([string]::IsNullOrWhiteSpace($answer)) { $answer = '1' }
+    $pick = $items | Where-Object { $_.Key -eq $answer.Trim() } | Select-Object -First 1
+    if (-not $pick) { Write-Host '  Geçersiz seçim, Masaüstü kullanılacak.' -ForegroundColor Yellow; $pick = $items[0] }
+
+    $target = $pick.Path
+    if ($target -eq 'NAS') {
+        if ($settings.NasPath) {
+            $t = Read-Host "NAS yolu (Enter = $($settings.NasPath))"
+            $target = if ([string]::IsNullOrWhiteSpace($t)) { $settings.NasPath } else { $t.Trim().Trim('"') }
+        } else {
+            $target = (Read-Host 'NAS / ag yolu (örnek: \\nas01\raporlar)').Trim().Trim('"')
+        }
+        if ($target) { $settings.NasPath = $target }
+    }
+    elseif ($target -eq 'CUSTOM') {
+        $target = (Read-Host 'Klasör yolu').Trim().Trim('"')
+    }
+
+    if ($target) { $target = [Environment]::ExpandEnvironmentVariables($target) }
+    if (-not (Test-M365WritableDirectory $target)) {
+        Write-Host "  Uyarı: '$target' konumuna yazılamadı (yol/izin kontrol edin). Masaüstü kullanılacak." -ForegroundColor Yellow
+        $target = $desktop
+        if (-not (Test-M365WritableDirectory $target)) { $target = [Environment]::GetFolderPath('Desktop') }
+    }
+
+    $settings.LastDirectory = $target
+    Save-M365ReportSettings -Settings $settings
+    return [pscustomobject]@{ Path = $target; User = $user }
+}
+
+# --------------------------------------------------------------------------------
+# Hucre degeri donusumu
+#   Kind: s = metin, n = sayi, d = tarih
+# --------------------------------------------------------------------------------
+function ConvertTo-M365Cell {
+    param($Value)
+    $cell = @{ Kind = 's'; Text = ''; Num = 0.0; Sort = ''; Raw = '' }
+    if ($null -eq $Value -or $Value -is [System.DBNull]) { return $cell }
+    if ($Value -is [System.DateTimeOffset]) { $Value = $Value.LocalDateTime }
+    $cell.Raw = [string]$Value
+
+    if ($Value -is [bool]) {
+        $cell.Text = if ($Value) { 'Evet' } else { 'Hayır' }
+        $cell.Sort = $cell.Text
+    }
+    elseif ($Value -is [datetime]) {
+        $cell.Kind = 'd'
+        $cell.Num  = $Value.ToOADate()
+        $cell.Text = $Value.ToString('yyyy-MM-dd HH:mm')
+        $cell.Sort = $Value.ToString('yyyyMMddHHmmss')
+    }
+    elseif ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte] -or
+            $Value -is [uint32] -or $Value -is [uint64] -or $Value -is [double] -or $Value -is [single] -or $Value -is [decimal]) {
+        $cell.Kind = 'n'
+        $d = [double]$Value
+        $cell.Num  = $d
+        $cell.Text = if ($d -eq [math]::Floor($d) -and [math]::Abs($d) -lt 1e15) { $d.ToString('N0') } else { $d.ToString('0.##') }
+        $cell.Sort = $d.ToString('R', $script:M365InvariantCulture)
+    }
+    elseif ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        $cell.Text = (@($Value | ForEach-Object { [string]$_ }) -join '; ')
+        $cell.Sort = $cell.Text
+    }
+    else {
+        $cell.Text = [string]$Value
+        $cell.Sort = $cell.Text
+    }
+    return $cell
+}
+
+function Get-M365Tone {
+    param($BadgeRules, [string]$ColumnName, $Cell)
+    if (-not $BadgeRules -or -not $BadgeRules.ContainsKey($ColumnName)) { return '' }
+    $rules = $BadgeRules[$ColumnName]
+    foreach ($k in @($Cell.Raw, $Cell.Text)) {
+        if ($k -and $rules.ContainsKey($k)) { return [string]$rules[$k] }
+    }
+    return ''
+}
+
+function ConvertTo-M365ColumnList {
+    param($Columns, $Data)
+    $list = New-Object System.Collections.ArrayList
+    if ($Columns) {
+        foreach ($c in @($Columns)) {
+            if ($c -is [string]) { $null = $list.Add(@{ Name = $c; Label = $c }) }
+            else {
+                $n = [string]$c['Name']
+                $l = if ($c.ContainsKey('Label') -and $c['Label']) { [string]$c['Label'] } else { $n }
+                $null = $list.Add(@{ Name = $n; Label = $l })
+            }
+        }
+    }
+    elseif (@($Data).Count -gt 0) {
+        foreach ($p in @($Data)[0].PSObject.Properties) { $null = $list.Add(@{ Name = $p.Name; Label = $p.Name }) }
+    }
+    if ($list.Count -eq 0) { $null = $list.Add(@{ Name = 'Bilgi'; Label = 'Bilgi' }) }
+    return ,$list
+}
+
+function Get-M365PropValue {
+    param($Row, [string]$Name)
+    if ($null -eq $Row) { return $null }
+    $p = $Row.PSObject.Properties[$Name]
+    if ($p) { return $p.Value }
+    return $null
+}
+
+# Noktali yoldan guvenli ozellik okuma: 'Internal.properties.creator.displayName'
+# Eksik ara nesne / dizi indeksi StrictMode'da hata vermez, $null doner.
+function Get-M365PropPath {
+    param($Row, [string]$Path)
+    $cur = $Row
+    foreach ($seg in ($Path -split '\.')) {
+        if ($null -eq $cur) { return $null }
+        if ($seg -match '^\d+$') {
+            $arr = @($cur)
+            $i = [int]$seg
+            if ($i -ge $arr.Count) { return $null }
+            $cur = $arr[$i]
+            continue
+        }
+        if ($cur -is [System.Collections.IList]) {
+            $arr = @($cur)
+            if ($arr.Count -eq 0) { return $null }
+            $cur = $arr[0]
+        }
+        $p = $null
+        try { $p = $cur.PSObject.Properties[$seg] } catch { }
+        if (-not $p) { return $null }
+        $cur = $p.Value
+    }
+    return $cur
+}
+
+# Graph REST uzerinden tum sayfalari (nextLink) dolasarak okur.
+# Cmdlet'i olmayan uclarda (or. deviceAppManagement) kullanilir.
+function Get-M365GraphAll {
+    param([Parameter(Mandatory = $true)][string]$Uri)
+    $items = New-Object System.Collections.ArrayList
+    $next = $Uri
+    while ($next) {
+        $resp = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType PSObject -ErrorAction Stop
+        $vals = Get-M365PropValue $resp 'value'
+        foreach ($v in @($vals)) { if ($null -ne $v) { $null = $items.Add($v) } }
+        $next = Get-M365PropValue $resp '@odata.nextLink'
+    }
+    return @($items)
+}
+
+function Get-M365ReportMeta {
+    param($User, [string]$TenantInfo)
+    $meta = New-Object System.Collections.ArrayList
+    $null = $meta.Add(@('Rapor tarihi', (Get-Date).ToString('dd.MM.yyyy HH:mm')))
+    $null = $meta.Add(@('Raporu çalıştıran', "$([Environment]::UserDomainName)\$([Environment]::UserName)"))
+    if ($User -and $User.Name -and ($User.Name -ne "$([Environment]::UserDomainName)\$([Environment]::UserName)")) {
+        $null = $meta.Add(@('Rapor sahibi (oturum açık kullanıcı)', $User.Name))
+    }
+    $null = $meta.Add(@('Bilgisayar', [Environment]::MachineName))
+    if ($TenantInfo) { $null = $meta.Add(@('Kiracı / hesap', $TenantInfo)) }
+    return $meta
+}
+
+function Get-M365TenantInfo {
+    try {
+        if (Get-Command -Name Get-MgContext -ErrorAction SilentlyContinue) {
+            $ctx = Get-MgContext -ErrorAction SilentlyContinue
+            if ($ctx) {
+                $acc = Get-M365PropValue $ctx 'Account'
+                $ten = Get-M365PropValue $ctx 'TenantId'
+                return (@($acc, $ten) | Where-Object { $_ }) -join '  |  '
+            }
+        }
+    } catch { }
+    return ''
+}
+
+# --------------------------------------------------------------------------------
+# HTML
+# --------------------------------------------------------------------------------
+function Write-M365HtmlReport {
+    param(
+        [string]$Path, [string]$Title, [string]$Subtitle, $Columns, $Data,
+        $Summary, $BadgeRules, $Meta, $Notes
+    )
+    $enc = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
+    $sb = New-Object System.Text.StringBuilder 65536
+
+    $css = @'
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1b2430;--muted:#5d6b7e;--line:#dfe5ee;--brand:#1f3a5f;--brand2:#2f6fb3;
+--ok-bg:#e3f6ea;--ok-fg:#0b6b2e;--warn-bg:#fff2d1;--warn-fg:#8a5a00;--bad-bg:#fde4e4;--bad-fg:#a11b1b;--info-bg:#e5effb;--info-fg:#1d4f8f;--row:#f8fafd}
+@media (prefers-color-scheme:dark){:root{--bg:#10151c;--card:#171e28;--ink:#e6ebf2;--muted:#97a4b8;--line:#2a3442;--brand:#8fb6ea;--brand2:#6aa0e6;
+--ok-bg:#12351f;--ok-fg:#7fe0a2;--warn-bg:#3b2f0e;--warn-fg:#f2c75c;--bad-bg:#3d1717;--bad-fg:#ff9a9a;--info-bg:#162a44;--info-fg:#9cc4f5;--row:#1b2430}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:28px 24px 48px}
+header.top{border-left:6px solid var(--brand2);padding:4px 0 4px 16px;margin-bottom:22px}
+h1{margin:0;font-size:26px;color:var(--brand);letter-spacing:.2px}
+header.top p{margin:4px 0 0;color:var(--muted)}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:30px 0 10px}
+dl.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:0}
+dl.cards div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;border-top:4px solid var(--brand2)}
+dl.cards div.ok{border-top-color:var(--ok-fg)}dl.cards div.warn{border-top-color:var(--warn-fg)}dl.cards div.bad{border-top-color:var(--bad-fg)}
+dl.cards dt{font-size:12.5px;color:var(--muted);margin:0 0 4px}
+dl.cards dd{margin:0;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+dl.cards .ok dd{color:var(--ok-fg)}dl.cards .warn dd{color:var(--warn-fg)}dl.cards .bad dd{color:var(--bad-fg)}
+dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:4px 18px;margin:0;font-size:13.5px}
+dl.meta dt{color:var(--muted)}dl.meta dd{margin:0}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.notes{margin:0;padding-left:18px;color:var(--muted);font-size:13.5px}
+.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.tools input{flex:1;min-width:220px;max-width:420px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+.tools output{color:var(--muted);font-size:13.5px}
+.tablewrap{overflow:auto;max-height:78vh;background:var(--card);border:1px solid var(--line);border-radius:12px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13.5px}
+thead th{position:sticky;top:0;background:var(--brand);color:#fff;text-align:left;padding:0;white-space:nowrap;z-index:1}
+@media (prefers-color-scheme:dark){thead th{color:#0d1520}}
+thead th button{all:unset;display:block;box-sizing:border-box;width:100%;padding:10px 12px;cursor:pointer;font-weight:600}
+thead th button:hover,thead th button:focus-visible{background:rgba(255,255,255,.15)}
+thead th[aria-sort="ascending"] button::after{content:" ▲";font-size:10px}
+thead th[aria-sort="descending"] button::after{content:" ▼";font-size:10px}
+tbody td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top;max-width:420px;overflow-wrap:anywhere}
+tbody tr:nth-child(even){background:var(--row)}tbody tr:hover{background:var(--info-bg)}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.badge.ok{background:var(--ok-bg);color:var(--ok-fg)}.badge.warn{background:var(--warn-bg);color:var(--warn-fg)}
+.badge.bad{background:var(--bad-bg);color:var(--bad-fg)}.badge.info{background:var(--info-bg);color:var(--info-fg)}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+footer{margin-top:26px;color:var(--muted);font-size:12.5px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media print{body{background:#fff;color:#000}.tools{display:none}.tablewrap{max-height:none;overflow:visible;border:0}
+thead th{position:static;background:#1f3a5f!important;color:#fff!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.wrap{padding:0}tbody tr{break-inside:avoid}}
+'@
+
+    $js = @'
+(function(){var t=document.getElementById('veri');if(!t)return;
+var tb=t.tBodies[0],rows=Array.prototype.slice.call(tb.rows),q=document.getElementById('ara'),c=document.getElementById('sayac');
+function f(){var s=q.value.toLocaleLowerCase('tr'),n=0;rows.forEach(function(r){var ok=!s||r.textContent.toLocaleLowerCase('tr').indexOf(s)>-1;r.hidden=!ok;if(ok)n++});c.textContent=n+' / '+rows.length+' kayıt'}
+q.addEventListener('input',f);f();
+Array.prototype.forEach.call(t.tHead.rows[0].cells,function(th,i){var b=th.querySelector('button');if(!b)return;
+b.addEventListener('click',function(){var asc=th.getAttribute('aria-sort')!=='ascending',num=th.dataset.type==='n';
+Array.prototype.forEach.call(t.tHead.rows[0].cells,function(x){x.removeAttribute('aria-sort')});th.setAttribute('aria-sort',asc?'ascending':'descending');
+rows.sort(function(a,b2){var x=a.cells[i].getAttribute('data-v')||'',y=b2.cells[i].getAttribute('data-v')||'',r;
+if(num){x=parseFloat(x);y=parseFloat(y);x=isNaN(x)?-Infinity:x;y=isNaN(y)?-Infinity:y;r=x-y}else{r=x.localeCompare(y,'tr',{numeric:true})}
+return asc?r:-r});rows.forEach(function(r){tb.appendChild(r)})})});})();
+'@
+
+    $null = $sb.AppendLine('<!DOCTYPE html>')
+    $null = $sb.AppendLine('<html lang="tr"><head><meta charset="utf-8">')
+    $null = $sb.AppendLine('<meta name="viewport" content="width=device-width, initial-scale=1">')
+    $null = $sb.AppendLine('<meta name="color-scheme" content="light dark">')
+    $null = $sb.AppendLine("<title>$(& $enc $Title)</title>")
+    $null = $sb.AppendLine("<style>$css</style></head>")
+    $null = $sb.AppendLine('<body><div class="wrap">')
+    $null = $sb.AppendLine('<header class="top">')
+    $null = $sb.AppendLine("<h1>$(& $enc $Title)</h1>")
+    if ($Subtitle) { $null = $sb.AppendLine("<p>$(& $enc $Subtitle)</p>") }
+    $null = $sb.AppendLine('</header><main>')
+
+    if ($Summary -and @($Summary).Count -gt 0) {
+        $null = $sb.AppendLine('<section aria-labelledby="h-ozet"><h2 id="h-ozet">Özet</h2><dl class="cards">')
+        foreach ($s in @($Summary)) {
+            $tone = if ($s.ContainsKey('Tone') -and $s['Tone']) { [string]$s['Tone'] } else { '' }
+            $v = (ConvertTo-M365Cell $s['Value']).Text
+            $null = $sb.AppendLine("<div class=""$tone""><dt>$(& $enc $s['Label'])</dt><dd>$(& $enc $v)</dd></div>")
+        }
+        $null = $sb.AppendLine('</dl></section>')
+    }
+
+    $null = $sb.AppendLine('<section aria-labelledby="h-veri"><h2 id="h-veri">Ayrıntılar</h2>')
+    $rowsArr = @($Data)
+    if ($rowsArr.Count -eq 0) {
+        $null = $sb.AppendLine('<p class="panel empty">Kriterlere uyan kayıt bulunamadı.</p>')
+    }
+    else {
+        $null = $sb.AppendLine('<div class="tools"><label class="sr-only" for="ara">Raporda ara</label>')
+        $null = $sb.AppendLine('<input id="ara" type="search" placeholder="Raporda ara (ad, e-posta, durum...)" autocomplete="off"><output id="sayac" aria-live="polite"></output></div>')
+        $null = $sb.AppendLine('<div class="tablewrap"><table id="veri"><caption class="sr-only">' + (& $enc $Title) + '</caption><thead><tr>')
+        $types = @{}
+        $firstRow = $rowsArr[0]
+        foreach ($c in $Columns) {
+            $probe = ConvertTo-M365Cell (Get-M365PropValue $firstRow $c['Name'])
+            $types[$c['Name']] = $probe.Kind
+        }
+        foreach ($c in $Columns) {
+            $dt = if ($types[$c['Name']] -eq 'n') { 'n' } else { 's' }
+            $null = $sb.Append("<th scope=""col"" data-type=""$dt""><button type=""button"">$(& $enc $c['Label'])</button></th>")
+        }
+        $null = $sb.AppendLine('</tr></thead><tbody>')
+        foreach ($row in $rowsArr) {
+            $null = $sb.Append('<tr>')
+            foreach ($c in $Columns) {
+                $cell = ConvertTo-M365Cell (Get-M365PropValue $row $c['Name'])
+                $tone = Get-M365Tone -BadgeRules $BadgeRules -ColumnName $c['Name'] -Cell $cell
+                $cls  = if ($cell.Kind -eq 'n') { ' class="n"' } else { '' }
+                $inner = & $enc $cell.Text
+                if ($tone) { $inner = "<span class=""badge $tone"">$inner</span>" }
+                $null = $sb.Append("<td$cls data-v=""$(& $enc $cell.Sort)"">$inner</td>")
+            }
+            $null = $sb.AppendLine('</tr>')
+        }
+        $null = $sb.AppendLine('</tbody></table></div>')
+    }
+    $null = $sb.AppendLine('</section>')
+
+    if ($Notes -and @($Notes).Count -gt 0) {
+        $null = $sb.AppendLine('<section aria-labelledby="h-not"><h2 id="h-not">Notlar ve öneriler</h2><div class="panel"><ul class="notes">')
+        foreach ($n in @($Notes)) { $null = $sb.AppendLine("<li>$(& $enc $n)</li>") }
+        $null = $sb.AppendLine('</ul></div></section>')
+    }
+
+    $null = $sb.AppendLine('<section aria-labelledby="h-bilgi"><h2 id="h-bilgi">Rapor bilgisi</h2><div class="panel"><dl class="meta">')
+    foreach ($m in @($Meta)) { $null = $sb.AppendLine("<dt>$(& $enc $m[0])</dt><dd>$(& $enc $m[1])</dd>") }
+    $null = $sb.AppendLine('</dl></div></section></main>')
+    $null = $sb.AppendLine('<footer>Bu rapor otomatik oluşturulmuştur. Tablo başlıklarına tıklayarak sıralayabilir, arama kutusuyla filtreleyebilirsiniz.</footer>')
+    $null = $sb.AppendLine("</div><script>$js</script></body></html>")
+
+    [System.IO.File]::WriteAllText($Path, $sb.ToString(), (New-Object System.Text.UTF8Encoding($true)))
+}
+
+# --------------------------------------------------------------------------------
+# XLSX (harici modul / Excel gerektirmez; dogrudan OpenXML)
+# --------------------------------------------------------------------------------
+function ConvertTo-M365ColLetter {
+    param([int]$Index)
+    $s = ''
+    while ($Index -gt 0) {
+        $m = ($Index - 1) % 26
+        $s = "$([char](65 + $m))$s"
+        $Index = [int][math]::Floor(($Index - 1) / 26)
+    }
+    return $s
+}
+
+function ConvertTo-M365XmlText {
+    param([string]$Text)
+    if ($null -eq $Text) { return '' }
+    if ($Text.Length -gt 32000) { $Text = $Text.Substring(0, 32000) + '…' }
+    $Text = [regex]::Replace($Text, '[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]', '')
+    return [System.Security.SecurityElement]::Escape($Text)
+}
+
+function Get-M365XlsxStyleIndex {
+    param([string]$Tone, [string]$Kind)
+    switch ($Tone) { 'ok' { return 5 } 'warn' { return 6 } 'bad' { return 7 } 'info' { return 11 } }
+    if ($Kind -eq 'd') { return 4 }
+    if ($Kind -eq 'n') { return 3 }
+    return 2
+}
+
+function New-M365XlsxCellXml {
+    param([string]$Ref, $Cell, [int]$Style)
+    if ($Cell.Kind -eq 'n' -or $Cell.Kind -eq 'd') {
+        $v = ([double]$Cell.Num).ToString('R', $script:M365InvariantCulture)
+        return "<c r=""$Ref"" s=""$Style""><v>$v</v></c>"
+    }
+    if ([string]::IsNullOrEmpty($Cell.Text)) { return "<c r=""$Ref"" s=""$Style""/>" }
+    return "<c r=""$Ref"" s=""$Style"" t=""inlineStr""><is><t xml:space=""preserve"">$(ConvertTo-M365XmlText $Cell.Text)</t></is></c>"
+}
+
+function Write-M365XlsxReport {
+    param(
+        [string]$Path, [string]$Title, [string]$Subtitle, $Columns, $Data,
+        $Summary, $BadgeRules, $Meta, $Notes, [string]$SheetName = 'Rapor'
+    )
+    $rowsArr = @($Data)
+    $colCount = @($Columns).Count
+    $inv = $script:M365InvariantCulture
+
+    # ---- Rapor sayfasi (veri) ----
+    $widths = New-Object 'int[]' $colCount
+    for ($i = 0; $i -lt $colCount; $i++) { $widths[$i] = ([string]$Columns[$i]['Label']).Length + 3 }
+
+    $data = New-Object System.Text.StringBuilder 65536
+    $null = $data.Append('<row r="1" ht="24" customHeight="1">')
+    for ($i = 0; $i -lt $colCount; $i++) {
+        $ref = (ConvertTo-M365ColLetter ($i + 1)) + '1'
+        $null = $data.Append("<c r=""$ref"" s=""1"" t=""inlineStr""><is><t xml:space=""preserve"">$(ConvertTo-M365XmlText ([string]$Columns[$i]['Label']))</t></is></c>")
+    }
+    $null = $data.Append('</row>')
+
+    $r = 1
+    foreach ($row in $rowsArr) {
+        $r++
+        $null = $data.Append("<row r=""$r"">")
+        for ($i = 0; $i -lt $colCount; $i++) {
+            $name = [string]$Columns[$i]['Name']
+            $cell = ConvertTo-M365Cell (Get-M365PropValue $row $name)
+            $tone = Get-M365Tone -BadgeRules $BadgeRules -ColumnName $name -Cell $cell
+            $style = Get-M365XlsxStyleIndex -Tone $tone -Kind $cell.Kind
+            $ref = (ConvertTo-M365ColLetter ($i + 1)) + $r
+            $null = $data.Append((New-M365XlsxCellXml -Ref $ref -Cell $cell -Style $style))
+            if ($r -le 500) {
+                $longest = 0
+                foreach ($ln in ($cell.Text -split "`n")) { if ($ln.Length -gt $longest) { $longest = $ln.Length } }
+                if (($longest + 2) -gt $widths[$i]) { $widths[$i] = $longest + 2 }
+            }
+        }
+        $null = $data.Append('</row>')
+    }
+    $lastRow = [math]::Max($r, 1)
+    $lastCol = ConvertTo-M365ColLetter ([math]::Max($colCount, 1))
+
+    $cols = New-Object System.Text.StringBuilder
+    $null = $cols.Append('<cols>')
+    for ($i = 0; $i -lt $colCount; $i++) {
+        $w = [math]::Min([math]::Max($widths[$i], 10), 60)
+        $null = $cols.Append("<col min=""$($i + 1)"" max=""$($i + 1)"" width=""$($w.ToString($inv))"" customWidth=""1""/>")
+    }
+    $null = $cols.Append('</cols>')
+
+    $sheetData = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:$lastCol$lastRow"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>$($cols.ToString())<sheetData>$($data.ToString())</sheetData><autoFilter ref="A1:$lastCol$lastRow"/><pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>
+"@
+
+    # ---- Ozet sayfasi ----
+    $o = New-Object System.Text.StringBuilder
+    $rr = 0
+    $addRow = {
+        param([string]$A, [string]$B, [int]$StyleA, [int]$StyleB, [int]$Height = 0)
+        $script:__rr++
+        $n = $script:__rr
+        $h = if ($Height -gt 0) { " ht=""$Height"" customHeight=""1""" } else { '' }
+        $x = "<row r=""$n""$h>"
+        if ($A -ne '' -or $StyleA -ne 0) { $x += "<c r=""A$n"" s=""$StyleA"" t=""inlineStr""><is><t xml:space=""preserve"">$(ConvertTo-M365XmlText $A)</t></is></c>" }
+        if ($B -ne '' -or $StyleB -ne 0) { $x += "<c r=""B$n"" s=""$StyleB"" t=""inlineStr""><is><t xml:space=""preserve"">$(ConvertTo-M365XmlText $B)</t></is></c>" }
+        $x + '</row>'
+    }
+    $script:__rr = 0
+    $null = $o.Append((& $addRow $Title '' 8 0 28))
+    if ($Subtitle) { $null = $o.Append((& $addRow $Subtitle '' 10 0)) }
+    $null = $o.Append((& $addRow '' '' 0 0))
+    foreach ($m in @($Meta)) { $null = $o.Append((& $addRow ([string]$m[0]) ([string]$m[1]) 9 2)) }
+    if ($Summary -and @($Summary).Count -gt 0) {
+        $null = $o.Append((& $addRow '' '' 0 0))
+        $null = $o.Append((& $addRow 'ÖZET' '' 1 1 22))
+        foreach ($s in @($Summary)) {
+            $tone = if ($s.ContainsKey('Tone') -and $s['Tone']) { [string]$s['Tone'] } else { '' }
+            $st = switch ($tone) { 'ok' { 5 } 'warn' { 6 } 'bad' { 7 } default { 2 } }
+            $null = $o.Append((& $addRow ([string]$s['Label']) ((ConvertTo-M365Cell $s['Value']).Text) 9 $st))
+        }
+    }
+    if ($Notes -and @($Notes).Count -gt 0) {
+        $null = $o.Append((& $addRow '' '' 0 0))
+        $null = $o.Append((& $addRow 'NOTLAR VE ÖNERİLER' '' 1 1 22))
+        foreach ($n in @($Notes)) { $null = $o.Append((& $addRow '•' ([string]$n) 2 2)) }
+    }
+    $sumLast = $script:__rr
+    $summaryXml = @"
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B$sumLast"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" tabSelected="1"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/></cols><sheetData>$($o.ToString())</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/></worksheet>
+"@
+
+    $safeSheet = ($SheetName -replace '[\[\]\:\*\?\/\\]', '_')
+    if ($safeSheet.Length -gt 31) { $safeSheet = $safeSheet.Substring(0, 31) }
+
+    $styles = @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\-mm\-dd\ hh:mm"/></numFmts>
+<fonts count="9">
+<font><sz val="11"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><color rgb="FF0B6B2E"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><color rgb="FF8A5A00"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><color rgb="FFA11B1B"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="18"/><color rgb="FF1F3A5F"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><name val="Calibri"/><family val="2"/></font>
+<font><i/><sz val="11"/><color rgb="FF5D6B7E"/><name val="Calibri"/><family val="2"/></font>
+<font><b/><sz val="11"/><color rgb="FF1D4F8F"/><name val="Calibri"/><family val="2"/></font>
+</fonts>
+<fills count="8">
+<fill><patternFill patternType="none"/></fill>
+<fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFE3F6EA"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2D1"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFDE4E4"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFF1F4F9"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFE5EFFB"/><bgColor indexed="64"/></patternFill></fill>
+</fills>
+<borders count="2">
+<border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color rgb="FFDFE5EE"/></left><right style="thin"><color rgb="FFDFE5EE"/></right><top style="thin"><color rgb="FFDFE5EE"/></top><bottom style="thin"><color rgb="FFDFE5EE"/></bottom><diagonal/></border>
+</borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="12">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="8" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>
+'@
+
+    $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'
+    $rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+    $wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'
+    $sheetXml = ConvertTo-M365XmlText $safeSheet
+    $filterRef = "'$sheetXml'!`$A`$1:`$$lastCol`$$lastRow"
+    $workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="Özet" sheetId="1" r:id="rId1"/><sheet name="' + $sheetXml + '" sheetId="2" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">' + $filterRef + '</definedName></definedNames></workbook>'
+
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+    $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Create, [System.IO.FileAccess]::ReadWrite)
+    try {
+        $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+        try {
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            $parts = [ordered]@{
+                '[Content_Types].xml'        = $contentTypes
+                '_rels/.rels'                = $rootRels
+                'xl/workbook.xml'            = $workbook
+                'xl/_rels/workbook.xml.rels' = $wbRels
+                'xl/styles.xml'              = $styles
+                'xl/worksheets/sheet1.xml'   = $summaryXml
+                'xl/worksheets/sheet2.xml'   = $sheetData
+            }
+            foreach ($name in $parts.Keys) {
+                $entry  = $zip.CreateEntry($name, [System.IO.Compression.CompressionLevel]::Optimal)
+                $stream = $entry.Open()
+                try { $bytes = $utf8.GetBytes([string]$parts[$name]); $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $fs.Dispose() }
+}
+
+# --------------------------------------------------------------------------------
+# Modul dogrulama / otomatik kurulum
+#   Admin farkli bir hesapla "yönetici olarak çalıştır" ile acildiginda, moduller
+#   o hesapta kurulu olmayabilir. Eksik modul sessizce o an kurulur.
+# --------------------------------------------------------------------------------
+function Assert-M365Modules {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Modules,
+        [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
+        [switch]$NoAutoInstall
+    )
+    $missing = New-Object System.Collections.ArrayList
+    foreach ($m in @($Modules)) {
+        $installed = $null
+        try { $installed = Get-Module -ListAvailable -Name $m | Sort-Object Version -Descending | Select-Object -First 1 } catch { }
+        if ($installed) {
+            Write-Host "  ok  $m (v$($installed.Version))" -ForegroundColor Green
+        }
+        else {
+            Write-Host "  eksik  $m" -ForegroundColor Yellow
+            $null = $missing.Add($m)
+        }
+    }
+    if ($missing.Count -eq 0) { return }
+    if ($NoAutoInstall) {
+        throw ("Gerekli moduller kurulu degil: " + ($missing -join ', ') + ". Once 00-Install-M365Modules.ps1 calistirin.")
+    }
+    foreach ($m in $missing) {
+        Write-Host "  kuruluyor: $m  (-Scope $Scope)..." -ForegroundColor Cyan
+        try {
+            Install-Module -Name $m -Scope $Scope -Repository PSGallery -Force -AllowClobber -ErrorAction Stop
+            Write-Host "  ok  $m kuruldu" -ForegroundColor Green
+        }
+        catch {
+            $msg = $_.Exception.Message
+            Write-Host "  HATA: $m kurulamadi: $msg" -ForegroundColor Red
+            Write-Host "  Ipucu: NuGet saglayicisi ve PSGallery guveni gerekebilir. Elle: Install-Module $m -Scope $Scope -Force" -ForegroundColor Yellow
+            throw ("Gerekli modul kurulamadi: $m. Detay: $msg")
+        }
+    }
+}
+
+# --------------------------------------------------------------------------------
+# Baglanti: Microsoft Graph / Exchange Online
+#   Mevcut oturum varsa YENIDEN kullanilir (tekrar giris istenmez).
+# --------------------------------------------------------------------------------
+function Connect-M365GraphService {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Scopes
+    )
+    $ctx = $null
+    try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { }
+
+    if ($ctx) {
+        $have = @()
+        try {
+            $p = $ctx.PSObject.Properties['Scopes']
+            if ($p -and $p.Value) { $have = @($p.Value) }
+        } catch { }
+        $missing = @()
+        if ($have.Count -gt 0) {
+            foreach ($s in @($Scopes)) {
+                if (-not (@($have) -icontains $s)) { $missing += $s }
+            }
+        }
+        if ($missing.Count -eq 0) {
+            Write-Host "  Mevcut Microsoft Graph oturumu kullaniliyor ($($ctx.Account))." -ForegroundColor Green
+            return $ctx
+        }
+        Write-Host "  Mevcut oturumda eksik izin(ler): $($missing -join ', ') - yeniden yetkilendiriliyor." -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "  Microsoft Graph oturumu aciliyor..." -ForegroundColor Cyan
+    }
+    Connect-MgGraph -Scopes $Scopes -NoWelcome -ErrorAction Stop
+    return (Get-MgContext)
+}
+
+function Connect-M365ExchangeOnline {
+    [CmdletBinding()]
+    param()
+    $existing = @()
+    try {
+        if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
+            $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' })
+        }
+    } catch { }
+    if ($existing.Count -gt 0) {
+        Write-Host "  Mevcut Exchange Online oturumu kullaniliyor." -ForegroundColor Green
+        return
+    }
+    Write-Host "  Exchange Online oturumu aciliyor..." -ForegroundColor Cyan
+    Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
+}
+
+function Connect-M365PowerPlatform {
+    [CmdletBinding()]
+    param()
+    $connected = $false
+    try {
+        $null = Get-AdminPowerAppEnvironment -ErrorAction Stop
+        $connected = $true
+    } catch { }
+    if ($connected) {
+        Write-Host "  Mevcut Power Platform oturumu kullaniliyor." -ForegroundColor Green
+        return
+    }
+    Write-Host "  Power Platform oturumu aciliyor (tarayici/cihaz kodu ile giris)..." -ForegroundColor Cyan
+    Add-PowerAppsAccount -ErrorAction Stop | Out-Null
+}
+
+function Connect-M365PowerBI {
+    [CmdletBinding()]
+    param()
+    $connected = $false
+    try {
+        $null = Get-PowerBIWorkspace -Scope Organization -ErrorAction Stop
+        $connected = $true
+    } catch { }
+    if ($connected) {
+        Write-Host "  Mevcut Power BI oturumu kullaniliyor." -ForegroundColor Green
+        return
+    }
+    Write-Host "  Power BI oturumu aciliyor (tarayici ile giris)..." -ForegroundColor Cyan
+    Connect-PowerBIServiceAccount -ErrorAction Stop | Out-Null
+}
+
+function Connect-M365Compliance {
+    [CmdletBinding()]
+    param()
+    $existing = @()
+    try {
+        if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
+            $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue |
+                Where-Object { $_.State -eq 'Connected' -and "$($_.ConnectionUri)" -like '*compliance*' })
+        }
+    } catch { }
+    if ($existing.Count -gt 0) {
+        Write-Host "  Mevcut Security & Compliance oturumu kullaniliyor." -ForegroundColor Green
+        return
+    }
+    Write-Host "  Security & Compliance oturumu aciliyor..." -ForegroundColor Cyan
+    Connect-IPPSSession -ShowBanner:$false -ErrorAction Stop
+}
+
+function Connect-M365SharePoint {
+    [CmdletBinding()]
+    param([string]$AdminUrl)
+    if (-not $AdminUrl) {
+        # Ayni oturumda zaten bagli mi?
+        try {
+            $null = Get-SPOSite -Limit 1 -ErrorAction Stop
+            Write-Host "  Mevcut SharePoint Online oturumu kullaniliyor." -ForegroundColor Green
+            return
+        } catch { }
+
+        # Graph'ten kiracinin ilk domaini -> admin URL
+        try {
+            $null = Connect-M365GraphService -Scopes @('Organization.Read.All')
+            $org = @(Get-MgOrganization -ErrorAction SilentlyContinue) | Select-Object -First 1
+            $initial = Get-M365PropValue $org 'InitialDomain'
+            if ($initial) { $AdminUrl = "https://$($initial.Split('.')[0])-admin.sharepoint.com" }
+        } catch { }
+    }
+    if (-not $AdminUrl) {
+        Write-Host "  SharePoint yonetici URL'si gerekli (or. https://contoso-admin.sharepoint.com)" -ForegroundColor Yellow
+        $AdminUrl = Read-Host "  Admin URL"
+    }
+    $AdminUrl = $AdminUrl.TrimEnd('/')
+    if ($AdminUrl -notmatch '^https://[^/]+-admin\.sharepoint\.com$') {
+        throw "Gecersiz SharePoint yonetici URL'si: $AdminUrl"
+    }
+    Write-Host "  SharePoint Online oturumu aciliyor ($AdminUrl)..." -ForegroundColor Cyan
+    Connect-SPOService -Url $AdminUrl -ErrorAction Stop
+}
+
+# --------------------------------------------------------------------------------
+# Oturum kapatma: varsayilan olarak BAGLI BIRAKIR; sadece -Disconnect ile kapatir.
+# --------------------------------------------------------------------------------
+function Close-M365Session {
+    [CmdletBinding()]
+    param([switch]$Disconnect)
+    if (-not $Disconnect) {
+        Write-Host "  Baglantilar acik birakildi (sonraki raporlar icin yeniden giris gerekmez)." -ForegroundColor DarkGray
+        return
+    }
+    Write-Host "  Baglantilar kapatiliyor..." -ForegroundColor Cyan
+    try { if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Remove-PowerAppsAccount -ErrorAction SilentlyContinue) { Remove-PowerAppsAccount -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue) { Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) { Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) { Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) { Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    Write-Host "  Baglantilar kapatildi." -ForegroundColor Green
+}
+
+# --------------------------------------------------------------------------------
+# ANA FONKSIYON
+# --------------------------------------------------------------------------------
+function Export-M365Report {
+    <#
+    .SYNOPSIS
+        Rapor verisini okunabilir HTML + Excel dosyasi olarak kaydeder.
+    .PARAMETER Columns
+        @(@{Name='DisplayName';Label='Ad Soyad'}, ...)  - verilmezse tum ozellikler kullanilir.
+    .PARAMETER Summary
+        @(@{Label='Toplam';Value=12;Tone='ok|warn|bad'}, ...)
+    .PARAMETER BadgeRules
+        @{ MFAStatus = @{ 'Registered'='ok'; 'Not Registered'='bad' } }  - renkli etiket kurallari.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][AllowNull()][object[]]$Data,
+        [Parameter(Mandatory = $true)][string]$Title,
+        [string]$Subtitle = '',
+        [Parameter(Mandatory = $true)][string]$BaseName,
+        $Columns,
+        $Summary,
+        [hashtable]$BadgeRules,
+        [string[]]$Notes,
+        [string]$OutputDirectory,
+        [switch]$NoPrompt,
+        [switch]$NoOpen,
+        [ValidateSet('Html', 'Xlsx', 'Csv')][string[]]$Formats = @('Html', 'Xlsx')
+    )
+
+    $dest = Resolve-M365OutputDirectory -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+    $dir  = $dest.Path
+    if (-not (Test-M365WritableDirectory $dir)) {
+        throw "Rapor klasörüne yazılamadı: $dir"
+    }
+
+    $cols = ConvertTo-M365ColumnList -Columns $Columns -Data $Data
+    $meta = Get-M365ReportMeta -User $dest.User -TenantInfo (Get-M365TenantInfo)
+    $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+    $stem  = ($BaseName -replace '[\\/:*?"<>|\s]', '_')
+    $result = [ordered]@{ Directory = $dir; Html = $null; Xlsx = $null; Csv = $null }
+
+    if ($Formats -contains 'Html') {
+        $p = Join-Path $dir "$stem`_$stamp.html"
+        Write-M365HtmlReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
+        $result.Html = $p
+    }
+    if ($Formats -contains 'Xlsx') {
+        $p = Join-Path $dir "$stem`_$stamp.xlsx"
+        Write-M365XlsxReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
+        $result.Xlsx = $p
+    }
+    if ($Formats -contains 'Csv') {
+        $p = Join-Path $dir "$stem`_$stamp.csv"
+        @($Data) | Select-Object -Property ($cols | ForEach-Object { $_['Name'] }) | Export-Csv -LiteralPath $p -NoTypeInformation -Encoding UTF8
+        $result.Csv = $p
+    }
+
+    Write-Host ''
+    Write-Host '  Rapor dosyaları oluşturuldu:' -ForegroundColor Green
+    Write-Host "    Klasör : $dir" -ForegroundColor White
+    foreach ($k in @('Html', 'Xlsx', 'Csv')) { if ($result[$k]) { Write-Host ("    {0,-6} : {1}" -f $k.ToUpper(), (Split-Path $result[$k] -Leaf)) -ForegroundColor White } }
+
+    if (-not $NoOpen -and -not $NoPrompt -and [Environment]::UserInteractive -and $result.Html) {
+        $a = Read-Host '  HTML raporu şimdi açılsın mı? (E/H, Enter = Evet)'
+        if ([string]::IsNullOrWhiteSpace($a) -or $a -match '^[EeYy]') {
+            try { Start-Process -FilePath $result.Html } catch { Write-Host "  Dosya açılamadı: $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
+    }
+    return [pscustomobject]$result
+}

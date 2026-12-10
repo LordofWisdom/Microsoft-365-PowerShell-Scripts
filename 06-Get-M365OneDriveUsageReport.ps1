@@ -1,253 +1,256 @@
-<#
+﻿<#
 ====================================================================================
-Script Name: Get-M365OneDriveUsageReport.ps1
-Description: Comprehensive OneDrive for Business storage and usage analysis
+Script Name: 06-Get-M365OneDriveUsageReport.ps1
+Description: OneDrive for Business storage and usage analysis
+Version: 2.0 - Production Ready
+Last Updated: 2026-07-15
 ====================================================================================
 
-SCRIPT HIGHLIGHTS:
-• Retrieves OneDrive site storage usage for all users
-• Shows total storage allocated and consumed
-• Identifies inactive OneDrive sites
-• Calculates storage utilization percentages
-• Highlights users approaching storage limits
-• Supports filtering by storage size or activity
-• Generates capacity planning insights
-• MFA-compatible SharePoint Online authentication
+REQUIREMENTS:
+• PowerShell 5.1 or higher
+• Appropriate M365 administrator permissions
+• Required modules (validated at runtime)
 
 ====================================================================================
 #>
 
+#Requires -Version 5.1
+
+[CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
     [string]$UserPrincipalName,
-    
+
     [Parameter(Mandatory=$false)]
     [int]$MinimumStorageGB,
-    
+
     [Parameter(Mandatory=$false)]
     [int]$InactiveDays = 90,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$InactiveSitesOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$OverQuotaOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_OneDrive_Usage_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="SharePoint yönetici URL'si (or. https://contoso-admin.sharepoint.com). Boşsa otomatik bulunur.")]
+    [string]$AdminUrl,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
-# Module validation and installation
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 OneDrive Usage Report Generator" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Users")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell","Microsoft.Graph.Users","Microsoft.Graph.Authentication")
 }
-
-# Get tenant admin URL
-Write-Host "Please enter your SharePoint Admin URL (e.g., https://contoso-admin.sharepoint.com):" -ForegroundColor Cyan
-$adminUrl = Read-Host
-
-while ([string]::IsNullOrWhiteSpace($adminUrl) -or $adminUrl -notmatch '^https://.*-admin\.sharepoint\.com$') {
-    Write-Host "Invalid URL format. Please enter a valid SharePoint Admin URL:" -ForegroundColor Yellow
-    $adminUrl = Read-Host
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Connect to SharePoint Online
-Write-Host "`nConnecting to SharePoint Online..." -ForegroundColor Cyan
-
+Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
 try {
-    Connect-SPOService -Url $adminUrl -ErrorAction Stop
-    Write-Host "Successfully connected to SharePoint Online.`n" -ForegroundColor Green
+    Connect-M365SharePoint -AdminUrl $AdminUrl
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to SharePoint Online. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Also connect to Microsoft Graph for user details
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
 try {
-    Connect-MgGraph -Scopes "User.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    $null = Connect-M365GraphService -Scopes @('User.Read.All')
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    Disconnect-SPOService
-    exit
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Retrieve OneDrive sites
 Write-Host "Retrieving OneDrive for Business sites..." -ForegroundColor Cyan
 $results = @()
 $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
+$totalStorageGB = 0
+$totalUsedGB = 0
+$inactiveCount = 0
+$overQuotaCount = 0
 
 try {
     if ($UserPrincipalName) {
-        $sites = Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Owner -eq '$UserPrincipalName' -and Template -eq 'SPSPERS#10'"
+        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Owner -eq '$UserPrincipalName' -and Template -eq 'SPSPERS#10'")
     }
     else {
-        $sites = Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'"
+        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'")
     }
-    
-    Write-Host "Found $($sites.Count) OneDrive site(s). Analyzing storage usage...`n" -ForegroundColor Green
-    
+
+    $siteTotal = $sites.Count
+    Write-Host "Found $siteTotal OneDrive site(s). Analyzing storage usage...`n" -ForegroundColor Green
+
     $progressCounter = 0
-    $totalStorageGB = 0
-    $totalUsedGB = 0
-    $inactiveCount = 0
-    $overQuotaCount = 0
-    
+
     foreach ($site in $sites) {
         $progressCounter++
-        Write-Progress -Activity "Analyzing OneDrive Sites" -Status "Site $progressCounter of $($sites.Count): $($site.Owner)" -PercentComplete (($progressCounter / $sites.Count) * 100)
-        
+        if ($siteTotal -gt 0) {
+            Write-Progress -Activity "Analyzing OneDrive Sites" -Status "Site $progressCounter of $siteTotal`: $(Get-M365PropValue $site 'Owner')" -PercentComplete (($progressCounter / $siteTotal) * 100)
+        }
+
         try {
             # Calculate storage metrics
-            $storageUsedGB = [math]::Round($site.StorageUsageCurrent / 1024, 2)
-            $storageQuotaGB = [math]::Round($site.StorageQuota / 1024, 2)
+            $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
+            $storageQuotaMB = [double](Get-M365PropValue $site 'StorageQuota')
+            $storageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
+            $storageQuotaGB = [math]::Round($storageQuotaMB / 1024, 2)
             $percentUsed = if ($storageQuotaGB -gt 0) { [math]::Round(($storageUsedGB / $storageQuotaGB) * 100, 2) } else { 0 }
-            
+
             # Determine activity status
-            $daysSinceModified = if ($site.LastContentModifiedDate) {
-                (New-TimeSpan -Start $site.LastContentModifiedDate -End (Get-Date)).Days
+            $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+            $daysSinceModified = if ($lastModifiedRaw) {
+                (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
             } else {
                 999
             }
-            
+
             $isInactive = ($daysSinceModified -gt $InactiveDays)
             $isOverQuota = ($percentUsed -gt 100)
-            
+
             if ($isInactive) { $inactiveCount++ }
             if ($isOverQuota) { $overQuotaCount++ }
-            
+
             # Apply filters
             $includeSite = $true
-            
-            if ($InactiveSitesOnly -and -not $isInactive) {
-                $includeSite = $false
-            }
-            
-            if ($OverQuotaOnly -and -not $isOverQuota) {
-                $includeSite = $false
-            }
-            
-            if ($MinimumStorageGB -and $storageUsedGB -lt $MinimumStorageGB) {
-                $includeSite = $false
-            }
-            
+            if ($InactiveSitesOnly -and -not $isInactive) { $includeSite = $false }
+            if ($OverQuotaOnly -and -not $isOverQuota) { $includeSite = $false }
+            if ($MinimumStorageGB -and $storageUsedGB -lt $MinimumStorageGB) { $includeSite = $false }
+
             if ($includeSite) {
                 $totalStorageGB += $storageQuotaGB
                 $totalUsedGB += $storageUsedGB
-                
+
                 # Get user details from Graph
                 $userDisplayName = "Unknown"
                 $userEnabled = "Unknown"
-                
+
                 try {
-                    $owner = $site.Owner
+                    $owner = Get-M365PropValue $site 'Owner'
                     if ($owner) {
                         $mgUser = Get-MgUser -UserId $owner -Property DisplayName, AccountEnabled -ErrorAction SilentlyContinue
                         if ($mgUser) {
-                            $userDisplayName = $mgUser.DisplayName
-                            $userEnabled = $mgUser.AccountEnabled
+                            $userDisplayName = Get-M365PropValue $mgUser 'DisplayName'
+                            $userEnabled = Get-M365PropValue $mgUser 'AccountEnabled'
                         }
                     }
                 }
                 catch {
                     # Continue with Unknown values
                 }
-                
-                $obj = [PSCustomObject]@{
+
+                $results += [PSCustomObject]@{
                     DisplayName = $userDisplayName
-                    Owner = $site.Owner
+                    Owner = Get-M365PropValue $site 'Owner'
                     AccountEnabled = $userEnabled
-                    SiteUrl = $site.Url
+                    SiteUrl = Get-M365PropValue $site 'Url'
                     StorageUsedGB = $storageUsedGB
                     StorageQuotaGB = $storageQuotaGB
                     PercentUsed = $percentUsed
-                    LastModifiedDate = if ($site.LastContentModifiedDate) { $site.LastContentModifiedDate.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
+                    LastModifiedDate = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
                     DaysSinceModified = $daysSinceModified
                     IsInactive = $isInactive
                     IsOverQuota = $isOverQuota
                     Status = if ($isOverQuota) { "Over Quota" } elseif ($isInactive) { "Inactive" } else { "Active" }
-                    FileCount = $site.StorageUsageCurrent
-                    SharingCapability = $site.SharingCapability
-                    CreatedDate = $site.Template
+                    SharingCapability = Get-M365PropValue $site 'SharingCapability'
                 }
-                
-                $results += $obj
             }
         }
         catch {
-            Write-Warning "Error processing site $($site.Url): $_"
+            Write-Warning "Error processing site $(Get-M365PropValue $site 'Url'): $($_.Exception.Message)"
         }
     }
-    
+
     Write-Progress -Activity "Analyzing OneDrive Sites" -Completed
 }
 catch {
-    Write-Host "Error retrieving OneDrive sites: $_" -ForegroundColor Red
-    Disconnect-SPOService
-    Disconnect-MgGraph | Out-Null
-    exit
+    Write-Host "Error retrieving OneDrive sites: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Export and display results
 if ($results.Count -gt 0) {
+    $avgStorage = if ($results.Count -gt 0) { [math]::Round(($totalUsedGB / $results.Count), 2) } else { 0 }
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "OneDrive Usage Analysis Summary:" -ForegroundColor Green
     Write-Host "  Total OneDrive Sites: $($results.Count)" -ForegroundColor White
     Write-Host "  Total Storage Allocated: $([math]::Round($totalStorageGB, 2)) GB" -ForegroundColor White
     Write-Host "  Total Storage Used: $([math]::Round($totalUsedGB, 2)) GB" -ForegroundColor White
-    Write-Host "  Average Storage Per Site: $([math]::Round(($totalUsedGB / $results.Count), 2)) GB" -ForegroundColor White
+    Write-Host "  Average Storage Per Site: $avgStorage GB" -ForegroundColor White
     Write-Host "  Inactive Sites (>$InactiveDays days): $inactiveCount" -ForegroundColor Yellow
     Write-Host "  Sites Over Quota: $overQuotaCount" -ForegroundColor Red
-    
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display sample results
-    Write-Host "Top 10 Largest OneDrive Sites:" -ForegroundColor Yellow
-    $results | Sort-Object StorageUsedGB -Descending | Select-Object -First 10 | Format-Table DisplayName, Owner, StorageUsedGB, PercentUsed, Status -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+
+    $odCols = @(
+        @{ Name='DisplayName'; Label='Görünen ad' },
+        @{ Name='Owner'; Label='Sahip (UPN)' },
+        @{ Name='AccountEnabled'; Label='Hesap etkin' },
+        @{ Name='SiteUrl'; Label='OneDrive URL' },
+        @{ Name='StorageUsedGB'; Label='Kullanılan (GB)' },
+        @{ Name='StorageQuotaGB'; Label='Kota (GB)' },
+        @{ Name='PercentUsed'; Label='Kullanım %' },
+        @{ Name='LastModifiedDate'; Label='Son değişiklik' },
+        @{ Name='DaysSinceModified'; Label='Değişiklikten gün' },
+        @{ Name='IsInactive'; Label='Hareketsiz' },
+        @{ Name='IsOverQuota'; Label='Kota aşımı' },
+        @{ Name='SharingCapability'; Label='Paylaşım yeteneği' },
+        @{ Name='Status'; Label='Durum' }
+    )
+    $odSummary = @(
+        @{ Label='OneDrive'; Value=$results.Count },
+        @{ Label='Kullanılan (GB)'; Value=[math]::Round($totalUsedGB, 2); Tone='info' },
+        @{ Label='Hareketsiz'; Value=$inactiveCount; Tone=$(if ($inactiveCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Kota aşımı'; Value=$overQuotaCount; Tone=$(if ($overQuotaCount -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $odNotes = @(
+        "Son $InactiveDays günden uzun süredir değişmeyen OneDrive alanları hareketsiz sayılır.",
+        'Kullanıcı ayrıldıysa OneDrive içeriğini yöneticiye devredin; kota aşımı olan alanları büyütün veya temizleyin.'
+    )
+
+    $null = Export-M365Report -Data $results `
+        -Title 'OneDrive Kullanım ve Depolama Raporu' `
+        -Subtitle "OneDrive alanları, kota kullanımı ve hareketsizlik (>$InactiveDays gün)" `
+        -BaseName 'OneDrive_Kullanim' `
+        -Columns $odCols -Summary $odSummary -Notes $odNotes `
+        -BadgeRules @{ Status = @{ 'Active' = 'ok'; 'Inactive' = 'warn'; 'Over Quota' = 'bad' }; IsInactive = @{ 'True' = 'warn'; 'False' = 'ok' }; IsOverQuota = @{ 'True' = 'bad'; 'False' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No OneDrive sites found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from services..." -ForegroundColor Cyan
-Disconnect-SPOService
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

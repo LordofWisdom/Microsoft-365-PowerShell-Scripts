@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 51-Get-DefenderEndpointDeviceReport.ps1
-Description: Microsoft Defender for Endpoint device security and threat report
+Description: Microsoft Defender for Endpoint device security report (via Intune managed devices)
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -21,75 +21,64 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("High","Medium","Low","None","All")]
     [string]$RiskLevel = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [ValidateSet("Windows","Linux","macOS","All")]
     [string]$Platform = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$ActiveThreatsOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeVulnerabilities,
-    
+
     [Parameter(Mandatory=$false)]
     [int]$InactiveDays = 30,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\Defender_Endpoint_Device_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Defender for Endpoint Device Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.DeviceManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Connect to Microsoft Graph
 Write-Host "Connecting to Microsoft Graph (Defender for Endpoint)..." -ForegroundColor Cyan
-
 try {
-    # Use correct scopes for device management
-    Connect-MgGraph -Scopes "DeviceManagementManagedDevices.Read.All", "DeviceManagementConfiguration.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All','DeviceManagementConfiguration.Read.All')
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    Write-Host "Trying device code authentication..." -ForegroundColor Yellow
-    try {
-        Connect-MgGraph -Scopes "DeviceManagementManagedDevices.Read.All" -UseDeviceAuthentication -NoWelcome -ErrorAction Stop
-        Write-Host "Successfully connected using device code.`n" -ForegroundColor Green
-    }
-    catch {
-        Write-Host "Authentication failed. Error: $_" -ForegroundColor Red
-        exit
-    }
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Initialize results
@@ -99,119 +88,116 @@ $mediumRiskCount = 0
 $lowRiskCount = 0
 $activeThreatsCount = 0
 
-# Retrieve Defender for Endpoint devices
+# Retrieve devices
 Write-Host "Retrieving Defender for Endpoint devices..." -ForegroundColor Cyan
-Write-Host "Note: This requires Microsoft Defender for Endpoint licensing.`n" -ForegroundColor Yellow
+Write-Host "Note: Risk data requires Microsoft Defender for Endpoint integration.`n" -ForegroundColor Yellow
 
 try {
-    # Get managed devices
-    $devices = Get-MgDeviceManagementManagedDevice -All -ErrorAction Stop
-    
-    if ($devices.Count -eq 0) {
+    $devices = @(Get-MgDeviceManagementManagedDevice -All -ErrorAction Stop)
+    $deviceTotal = $devices.Count
+
+    if ($deviceTotal -eq 0) {
         Write-Host "No managed devices found.`n" -ForegroundColor Yellow
     }
     else {
-        Write-Host "Found $($devices.Count) managed device(s). Processing...`n" -ForegroundColor Green
-        
+        Write-Host "Found $deviceTotal managed device(s). Processing...`n" -ForegroundColor Green
+
         $progressCounter = 0
-        $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
-        
+
         foreach ($device in $devices) {
             $progressCounter++
-            Write-Progress -Activity "Processing Devices" -Status "Device $progressCounter of $($devices.Count)" -PercentComplete (($progressCounter / $devices.Count) * 100)
-            
-            # Determine risk level (simulated for managed devices)
-            $deviceRisk = "None"
-            if ($device.ComplianceState -eq "noncompliant") {
-                $deviceRisk = "High"
-                $highRiskCount++
+            if ($deviceTotal -gt 0) {
+                Write-Progress -Activity "Processing Devices" -Status "Device $progressCounter of $deviceTotal" -PercentComplete (($progressCounter / $deviceTotal) * 100)
             }
-            elseif ($device.ComplianceState -eq "inGracePeriod") {
-                $deviceRisk = "Medium"
-                $mediumRiskCount++
+
+            $complianceState = [string](Get-M365PropValue $device 'ComplianceState')
+            $operatingSystem = [string](Get-M365PropValue $device 'OperatingSystem')
+
+            # Use real risk level from Defender integration when available
+            $deviceRisk = [string](Get-M365PropValue $device 'RiskLevel')
+            if ([string]::IsNullOrWhiteSpace($deviceRisk) -or $deviceRisk -eq 'unknown') {
+                if ($complianceState -eq "noncompliant") { $deviceRisk = "High" }
+                elseif ($complianceState -eq "inGracePeriod") { $deviceRisk = "Medium" }
+                else { $deviceRisk = "Low" }
             }
-            else {
-                $lowRiskCount++
+
+            switch ($deviceRisk) {
+                "High" { $highRiskCount++ }
+                "Medium" { $mediumRiskCount++ }
+                "Low" { $lowRiskCount++ }
             }
-            
+
             # Filter by risk level
-            if ($RiskLevel -ne "All" -and $deviceRisk -ne $RiskLevel) {
-                continue
-            }
-            
+            if ($RiskLevel -ne "All" -and $deviceRisk -ne $RiskLevel) { continue }
+
             # Filter by platform
             if ($Platform -ne "All") {
-                $platformMatch = $false
-                if ($Platform -eq "Windows" -and $device.OperatingSystem -like "Windows*") { $platformMatch = $true }
-                elseif ($Platform -eq "Linux" -and $device.OperatingSystem -like "Linux*") { $platformMatch = $true }
-                elseif ($Platform -eq "macOS" -and $device.OperatingSystem -like "macOS*") { $platformMatch = $true }
-                
-                if (-not $platformMatch) { continue }
+                if (-not ($operatingSystem -like "$Platform*")) { continue }
             }
-            
-            # Check for active threats (simulated)
-            $hasActiveThreats = $false
-            if ($device.ComplianceState -eq "noncompliant") {
-                $hasActiveThreats = $true
-                $activeThreatsCount++
+
+            # Real detected malware state when requested (Windows only)
+            $threatCount = 0
+            $criticalThreats = 0
+            if ($IncludeVulnerabilities -and $operatingSystem -eq 'Windows') {
+                try {
+                    $deviceId = [string](Get-M365PropValue $device 'Id')
+                    $threats = @(Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId -ErrorAction SilentlyContinue)
+                    $threatCount = $threats.Count
+                    foreach ($threat in $threats) {
+                        $severity = [string](Get-M365PropValue $threat 'Severity')
+                        if ($severity -in @('high','severe','critical')) { $criticalThreats++ }
+                    }
+                }
+                catch {
+                    $threatCount = 0
+                    $criticalThreats = 0
+                }
             }
-            
-            if ($ActiveThreatsOnly -and -not $hasActiveThreats) {
-                continue
-            }
-            
+
+            $hasActiveThreats = ($threatCount -gt 0)
+            if ($hasActiveThreats) { $activeThreatsCount++ }
+
+            if ($ActiveThreatsOnly -and -not $hasActiveThreats) { continue }
+
             # Calculate days since last sync
-            $daysSinceLastSeen = if ($device.LastSyncDateTime) {
-                (New-TimeSpan -Start $device.LastSyncDateTime -End (Get-Date)).Days
+            $lastSyncRaw = Get-M365PropValue $device 'LastSyncDateTime'
+            $daysSinceLastSeen = if ($lastSyncRaw) {
+                (New-TimeSpan -Start $lastSyncRaw -End (Get-Date)).Days
             } else {
                 999
             }
-            
+
             $isInactive = ($daysSinceLastSeen -gt $InactiveDays)
-            
-            # Get vulnerability info if requested
-            $vulnerabilityCount = 0
-            $criticalVulnerabilities = 0
-            
-            if ($IncludeVulnerabilities) {
-                # Simulated vulnerability data
-                if ($device.ComplianceState -eq "noncompliant") {
-                    $vulnerabilityCount = 5
-                    $criticalVulnerabilities = 2
-                }
-            }
-            
-            $obj = [PSCustomObject]@{
-                DeviceName = $device.DeviceName
-                DeviceId = $device.Id
+
+            $script:Results += [PSCustomObject]@{
+                DeviceName = Get-M365PropValue $device 'DeviceName'
+                DeviceId = Get-M365PropValue $device 'Id'
                 RiskScore = $deviceRisk
-                ComplianceState = $device.ComplianceState
-                OSPlatform = $device.OperatingSystem
-                OSVersion = $device.OSVersion
-                LastSyncDateTime = $device.LastSyncDateTime
+                ComplianceState = $complianceState
+                OSPlatform = $operatingSystem
+                OSVersion = Get-M365PropValue $device 'OsVersion'
+                LastSyncDateTime = $lastSyncRaw
                 DaysSinceLastSeen = $daysSinceLastSeen
                 IsInactive = $isInactive
-                ManagementState = $device.ManagementState
+                ManagementState = Get-M365PropValue $device 'ManagementState'
                 HasActiveThreats = $hasActiveThreats
-                VulnerabilityCount = $vulnerabilityCount
-                CriticalVulnerabilities = $criticalVulnerabilities
-                UserPrincipalName = $device.UserPrincipalName
-                Manufacturer = $device.Manufacturer
-                Model = $device.Model
-                SerialNumber = $device.SerialNumber
+                ThreatCount = $threatCount
+                CriticalThreats = $criticalThreats
+                UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
+                Manufacturer = Get-M365PropValue $device 'Manufacturer'
+                Model = Get-M365PropValue $device 'Model'
+                SerialNumber = Get-M365PropValue $device 'SerialNumber'
             }
-            
-            $script:Results += $obj
         }
-        
+
         Write-Progress -Activity "Processing Devices" -Completed
     }
 }
 catch {
-    Write-Host "Error retrieving devices: $_" -ForegroundColor Red
+    Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Note: Ensure you have appropriate permissions and licensing.`n" -ForegroundColor Yellow
-    Disconnect-MgGraph | Out-Null
-    exit
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Export and display results
@@ -223,38 +209,51 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Medium Risk Devices: $mediumRiskCount" -ForegroundColor Yellow
     Write-Host "  Low Risk Devices: $lowRiskCount" -ForegroundColor Green
     Write-Host "  Devices with Active Threats: $activeThreatsCount" -ForegroundColor Red
-    Write-Host "  Inactive Devices (>$InactiveDays days): $(($script:Results | Where-Object { $_.IsInactive -eq $true }).Count)" -ForegroundColor Yellow
-    
-    # Platform distribution
-    Write-Host "`n  Devices by Platform:" -ForegroundColor Cyan
-    $script:Results | Group-Object OSPlatform | Sort-Object Count -Descending | ForEach-Object {
-        Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
-    }
-    
-    # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY ALERT:" -ForegroundColor Red
-    Write-Host "Review high-risk devices and active threats immediately.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table DeviceName, RiskScore, ComplianceState, OSPlatform, DaysSinceLastSeen -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    Write-Host "  Inactive Devices (>$InactiveDays days): $(@($script:Results | Where-Object { $_.IsInactive -eq $true }).Count)" -ForegroundColor Yellow
+
+    $defCols = @(
+        @{ Name='DeviceName'; Label='Cihaz adı' },
+        @{ Name='DeviceId'; Label='Cihaz kimliği' },
+        @{ Name='RiskScore'; Label='Risk düzeyi' },
+        @{ Name='ComplianceState'; Label='Uyumluluk' },
+        @{ Name='OSPlatform'; Label='Platform' },
+        @{ Name='OSVersion'; Label='Sürüm' },
+        @{ Name='LastSyncDateTime'; Label='Son eşitleme' },
+        @{ Name='DaysSinceLastSeen'; Label='Görülmeyen gün' },
+        @{ Name='IsInactive'; Label='Hareketsiz' },
+        @{ Name='ManagementState'; Label='Yönetim durumu' },
+        @{ Name='HasActiveThreats'; Label='Aktif tehdit' },
+        @{ Name='ThreatCount'; Label='Tehdit sayısı' },
+        @{ Name='CriticalThreats'; Label='Kritik tehdit' },
+        @{ Name='UserPrincipalName'; Label='Kullanıcı' },
+        @{ Name='Manufacturer'; Label='Üretici' },
+        @{ Name='Model'; Label='Model' },
+        @{ Name='SerialNumber'; Label='Seri no' }
+    )
+    $defSummary = @(
+        @{ Label='Cihaz'; Value=$script:Results.Count },
+        @{ Label='Yüksek risk'; Value=$highRiskCount; Tone=$(if ($highRiskCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Aktif tehdit'; Value=$activeThreatsCount; Tone=$(if ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $defNotes = @(
+        'Risk düzeyi Defender for Endpoint entegrasyonu varsa gerçek risk derecesinden, yoksa uyumluluk durumundan türetilir.',
+        'Tehdit verileri yalnızca -IncludeVulnerabilities ile Windows cihazlar için alınır; Defender lisansı gerekir.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft Defender for Endpoint Cihaz Raporu' `
+        -Subtitle 'Yönetilen cihazlar, risk düzeyleri ve algılanan tehditler' `
+        -BaseName 'Defender_Endpoint_Cihazlar' `
+        -Columns $defCols -Summary $defSummary -Notes $defNotes `
+        -BadgeRules @{ RiskScore = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok'; 'None' = 'info' }; HasActiveThreats = @{ 'True' = 'bad'; 'False' = 'ok' }; IsInactive = @{ 'True' = 'warn'; 'False' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No devices found matching the specified criteria." -ForegroundColor Yellow
     Write-Host "Note: This feature requires appropriate licensing and device enrollment.`n" -ForegroundColor Cyan
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
-Write-Host "Script completed successfully.`n" -ForegroundColor Green
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

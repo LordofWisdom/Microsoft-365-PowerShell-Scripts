@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 24-Audit-M365FileDeletionReport.ps1
 Description: File and Document Deletion Audit Report
@@ -29,9 +29,15 @@ param(
     
     [Parameter(Mandatory=$false)]
     [string]$SiteUrl,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_File_Deletion_Audit_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
@@ -50,30 +56,26 @@ Write-Host "" -ForegroundColor Cyan
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 File Deletion Audit Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Validate dates
@@ -93,12 +95,12 @@ Write-Host "Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('
 # Connect
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Search
@@ -124,7 +126,7 @@ try {
     
     $auditRecords = Search-UnifiedAuditLog @searchParams
     
-    Write-Host "Found $($auditRecords.Count) deletion record(s).`n" -ForegroundColor Green
+    Write-Host "Found $(@($auditRecords).Count) deletion record(s).`n" -ForegroundColor Green
     
     foreach ($record in $auditRecords) {
         try {
@@ -134,14 +136,14 @@ try {
                 TimeStamp = $record.CreationDate
                 User = $record.UserIds
                 Operation = $record.Operations
-                FileName = $auditData.SourceFileName
-                FileExtension = $auditData.SourceFileExtension
-                SiteUrl = $auditData.SiteUrl
-                SourceRelativeUrl = $auditData.SourceRelativeUrl
-                ItemType = $auditData.ItemType
-                ClientIP = $auditData.ClientIP
-                UserAgent = $auditData.UserAgent
-                Workload = $auditData.Workload
+                FileName = Get-M365PropValue $auditData 'SourceFileName'
+                FileExtension = Get-M365PropValue $auditData 'SourceFileExtension'
+                SiteUrl = Get-M365PropValue $auditData 'SiteUrl'
+                SourceRelativeUrl = Get-M365PropValue $auditData 'SourceRelativeUrl'
+                ItemType = Get-M365PropValue $auditData 'ItemType'
+                ClientIP = Get-M365PropValue $auditData 'ClientIP'
+                UserAgent = Get-M365PropValue $auditData 'UserAgent'
+                Workload = Get-M365PropValue $auditData 'Workload'
             }
         }
         catch {
@@ -151,8 +153,7 @@ try {
 }
 catch {
     Write-Host "Search error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export
@@ -160,28 +161,45 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Deletion Audit Summary:" -ForegroundColor Green
     Write-Host "  Total Deletions: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Unique Users: $(($script:Results | Select-Object -Unique User).Count)" -ForegroundColor White
-    Write-Host "  Unique Sites: $(($script:Results | Select-Object -Unique SiteUrl).Count)" -ForegroundColor White
+    Write-Host "  Unique Users: $(@($script:Results | Select-Object -Unique User).Count)" -ForegroundColor White
+    Write-Host "  Unique Sites: $(@($script:Results | Select-Object -Unique SiteUrl).Count)" -ForegroundColor White
     
     Write-Host "`n  Top Deleters:" -ForegroundColor Cyan
     $script:Results | Group-Object User | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object {
         Write-Host "    $($_.Name): $($_.Count) files" -ForegroundColor White
     }
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "`n  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table TimeStamp, User, FileName, SiteUrl -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+    $delCols = @(
+        @{ Name='TimeStamp'; Label='Zaman' },
+        @{ Name='User'; Label='Kullanıcı' },
+        @{ Name='Operation'; Label='İşlem' },
+        @{ Name='FileName'; Label='Dosya' },
+        @{ Name='FileExtension'; Label='Uzantı' },
+        @{ Name='SiteUrl'; Label='Site URL' },
+        @{ Name='SourceRelativeUrl'; Label='Göreli yol' },
+        @{ Name='ItemType'; Label='Öğe türü' },
+        @{ Name='ClientIP'; Label='İstemci IP' },
+        @{ Name='UserAgent'; Label='Tarayıcı/istemci' },
+        @{ Name='Workload'; Label='İş yükü' }
+    )
+    $delSummary = @(
+        @{ Label='Toplam silme'; Value=$script:Results.Count },
+        @{ Label='Farklı kullanıcı'; Value=@($script:Results | Select-Object -Unique User).Count; Tone='info' },
+        @{ Label='Farklı site'; Value=@($script:Results | Select-Object -Unique SiteUrl).Count; Tone='info' }
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Dosya Silme Denetim Raporu' `
+        -Subtitle "Dosya silme/geri dönüşüm olayları — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'M365_Dosya_Silme_Denetimi' `
+        -Columns $delCols -Summary $delSummary `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No file deletions found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

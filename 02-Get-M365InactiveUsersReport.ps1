@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 2-Get-M365InactiveUsersReport.ps1
 Description: Identifies inactive Microsoft 365 users based on last sign-in activity
@@ -47,11 +47,25 @@ param(
     [Parameter(Mandatory=$false, HelpMessage="Include users who never signed in")]
     [switch]$IncludeNeverSignedIn,
     
-    [Parameter(Mandatory=$false, HelpMessage="Export CSV path")]
-    [string]$ExportPath = ".\M365_Inactive_Users_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
@@ -65,52 +79,22 @@ Write-Host "Microsoft 365 Inactive Users Report Generator" -ForegroundColor Gree
 Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-# Module validation
-$requiredModules = @(
-    "Microsoft.Graph.Users",
-    "Microsoft.Graph.Reports",
-    "Microsoft.Graph.Identity.DirectoryManagement"
-)
-
+# Module validation (eksikse otomatik kurulur)
 Write-Host "Validating required modules..." -ForegroundColor Cyan
-
-foreach ($module in $requiredModules) {
-    try {
-        if (-not (Get-Module -ListAvailable -Name $module)) {
-            Write-Host "ERROR: Required module '$module' is not installed." -ForegroundColor Red
-            Write-Host "Please run: Install-Module -Name $module -Scope CurrentUser" -ForegroundColor Yellow
-            exit 1
-        }
-        else {
-            $moduleInfo = Get-Module -ListAvailable -Name $module | 
-                Sort-Object Version -Descending | 
-                Select-Object -First 1
-            Write-Host "  ✓ $module (v$($moduleInfo.Version))" -ForegroundColor Green
-        }
-    }
-    catch {
-        Write-Host "ERROR validating module '$module': $($_.Exception.Message)" -ForegroundColor Red
-        exit 1
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Users", "Microsoft.Graph.Reports", "Microsoft.Graph.Identity.DirectoryManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host ""
 
-# Connect to Microsoft Graph
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
 try {
-    $context = Get-MgContext -ErrorAction SilentlyContinue
-    
-    if (-not $context) {
-        Connect-MgGraph -Scopes "User.Read.All", "AuditLog.Read.All", "Directory.Read.All" -NoWelcome -ErrorAction Stop
-        Write-Host "Successfully connected to Microsoft Graph." -ForegroundColor Green
-    }
-    else {
-        Write-Host "Already connected to Microsoft Graph as $($context.Account)" -ForegroundColor Green
-    }
-    
-    $context = Get-MgContext
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }
@@ -171,11 +155,12 @@ try {
     
     $users = Get-MgUser -Filter $filter `
         -ConsistencyLevel eventual `
+        -CountVariable userCount `
         -All `
         -Property $properties `
         -ErrorAction Stop
     
-    Write-Host "Retrieved $($users.Count) user account(s)." -ForegroundColor Green
+    Write-Host "Retrieved $(@($users).Count) user account(s)." -ForegroundColor Green
     Write-Host "Analyzing activity...`n" -ForegroundColor Cyan
     
     $progressCounter = 0
@@ -183,8 +168,8 @@ try {
     foreach ($user in $users) {
         $progressCounter++
         Write-Progress -Activity "Analyzing User Activity" `
-            -Status "User $progressCounter of $($users.Count): $($user.UserPrincipalName)" `
-            -PercentComplete (($progressCounter / $users.Count) * 100)
+            -Status "User $progressCounter of $(@($users).Count): $($user.UserPrincipalName)" `
+            -PercentComplete (($progressCounter / @($users).Count) * 100)
         
         $lastSignIn = $null
         $lastNonInteractiveSignIn = $null
@@ -271,7 +256,7 @@ try {
 catch {
     Write-Host "Error retrieving or analyzing users: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Analyzing User Activity" -Completed
-    try { Disconnect-MgGraph -ErrorAction SilentlyContinue } catch {}
+    # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
     exit 1
 }
 
@@ -281,17 +266,9 @@ if ($script:Results.Count -gt 0) {
     Write-Host "Inactive User Analysis Summary:" -ForegroundColor Green
     Write-Host "  Total Inactive Users: $script:InactiveCount" -ForegroundColor White
     Write-Host "  Users Never Signed In: $script:NeverSignedInCount" -ForegroundColor White
-    Write-Host "  Licensed Inactive Users: $(($script:Results | Where-Object { $_.LicenseCount -gt 0 }).Count)" -ForegroundColor Yellow
+    Write-Host "  Licensed Inactive Users: $(@($script:Results | Where-Object { $_.LicenseCount -gt 0 }).Count)" -ForegroundColor Yellow
     Write-Host "  Total Results Exported: $($script:Results.Count)" -ForegroundColor White
     
-    try {
-        $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
-        Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-        Write-Host "  Report exported successfully." -ForegroundColor Green
-    }
-    catch {
-        Write-Host "`n  ERROR exporting report: $($_.Exception.Message)" -ForegroundColor Red
-    }
     
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
@@ -300,32 +277,45 @@ if ($script:Results.Count -gt 0) {
     $script:Results | Select-Object -First 10 | 
         Format-Table DisplayName, UserPrincipalName, Status, DaysSinceLastActivity, LicenseCount -AutoSize
     
-    if (Test-Path $ExportPath) {
-        $openFile = Read-Host "`nWould you like to open the CSV report? (Y/N)"
-        if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-            try {
-                Invoke-Item $ExportPath
-            }
-            catch {
-                Write-Host "Could not open file: $($_.Exception.Message)" -ForegroundColor Yellow
-            }
-        }
-    }
+    $inactiveCols = @(
+        @{ Name = 'DisplayName';              Label = 'Ad Soyad' },
+        @{ Name = 'UserPrincipalName';        Label = 'Kullanıcı adı (UPN)' },
+        @{ Name = 'Mail';                     Label = 'E-posta' },
+        @{ Name = 'Department';               Label = 'Departman' },
+        @{ Name = 'JobTitle';                 Label = 'Unvan' },
+        @{ Name = 'Status';                   Label = 'Durum' },
+        @{ Name = 'LastInteractiveSignIn';    Label = 'Son etkileşimli giriş' },
+        @{ Name = 'LastNonInteractiveSignIn'; Label = 'Son arka plan girişi' },
+        @{ Name = 'DaysSinceLastActivity';    Label = 'Hareketsiz gün' },
+        @{ Name = 'AccountCreated';           Label = 'Hesap oluşturma' },
+        @{ Name = 'LicenseCount';             Label = 'Lisans sayısı' },
+        @{ Name = 'AssignedLicenses';         Label = 'Atanmış lisanslar' }
+    )
+    $licensedInactive = @($script:Results | Where-Object { $_.LicenseCount -gt 0 }).Count
+    $inactiveSummary = @(
+        @{ Label = "Pasif kullanıcı ($InactiveDays gün+)"; Value = $script:InactiveCount; Tone = $(if ($script:InactiveCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label = 'Hiç giriş yapmamış';        Value = $script:NeverSignedInCount },
+        @{ Label = 'Lisanslı pasif kullanıcı'; Value = $licensedInactive; Tone = $(if ($licensedInactive -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label = 'Rapordaki kayıt';           Value = $script:Results.Count }
+    )
+    $inactiveNotes = @()
+    if ($licensedInactive -gt 0) { $inactiveNotes += "Lisanslı $licensedInactive pasif hesap var; lisanslar geri alınarak maliyet azaltılabilir." }
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Pasif Kullanıcı Raporu' `
+        -Subtitle "Son $InactiveDays gündür oturum açmayan hesaplar" `
+        -BaseName 'M365_Pasif_Kullanicilar' `
+        -Columns $inactiveCols -Summary $inactiveSummary -Notes $inactiveNotes `
+        -BadgeRules @{ Status = @{ 'Inactive' = 'warn'; 'Never Signed In' = 'bad'; 'Active' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "`nNo inactive users found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "`nDisconnecting from Microsoft Graph..." -ForegroundColor Cyan
-
-try {
-    Disconnect-MgGraph -ErrorAction Stop | Out-Null
-    Write-Host "Disconnected successfully." -ForegroundColor Green
-}
-catch {
-    Write-Host "Disconnect completed." -ForegroundColor Green
-}
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Write-Host ""
+Close-M365Session -Disconnect:$Disconnect
 
 Write-Host "`nScript completed successfully.`n" -ForegroundColor Green
 exit 0

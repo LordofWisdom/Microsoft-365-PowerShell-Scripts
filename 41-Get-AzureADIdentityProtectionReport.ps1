@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 41-Get-AzureADIdentityProtectionReport.ps1
 Description: Azure AD Identity Protection policies and risk detections report
@@ -31,52 +31,50 @@ param(
     [Parameter(Mandatory=$false)]
     [switch]$ShowPolicies,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\AzureAD_Identity_Protection_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Azure AD Identity Protection Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Identity.SignIns"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "IdentityRiskEvent.Read.All", "IdentityRiskyUser.Read.All", "Policy.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("IdentityRiskEvent.Read.All", "IdentityRiskyUser.Read.All", "Policy.Read.All")
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Initialize results
@@ -140,7 +138,7 @@ if ($IncludeRiskyUsers) {
     
     try {
         $riskyUsers = Get-MgRiskyUser -All -ErrorAction Stop
-        $riskyUserCount = $riskyUsers.Count
+        $riskyUserCount = @($riskyUsers).Count
         
         Write-Host "Found $riskyUserCount risky user(s).`n" -ForegroundColor Yellow
         
@@ -177,7 +175,7 @@ if ($IncludeRiskDetections) {
     
     try {
         $riskDetections = Get-MgRiskDetection -All -ErrorAction Stop
-        $riskDetectionCount = $riskDetections.Count
+        $riskDetectionCount = @($riskDetections).Count
         
         Write-Host "Found $riskDetectionCount risk detection(s).`n" -ForegroundColor Yellow
         
@@ -202,7 +200,7 @@ if ($IncludeRiskDetections) {
                 RiskState = $detection.RiskState
                 Details = $detection.AdditionalInfo
                 DetectedDateTime = $detection.DetectedDateTime
-                Location = $detection.Location.City
+                Location = if ($detection.Location) { [string]$detection.Location.City } else { '' }
                 IPAddress = $detection.IpAddress
                 Source = $detection.Source
             }
@@ -225,13 +223,13 @@ if (-not $ShowPolicies -and -not $IncludeRiskyUsers -and -not $IncludeRiskDetect
         # Try to get risky users count
         $riskyUsers = Get-MgRiskyUser -All -ErrorAction SilentlyContinue
         if ($riskyUsers) {
-            $riskyUserCount = $riskyUsers.Count
+            $riskyUserCount = @($riskyUsers).Count
         }
         
         # Try to get risk detections count
         $riskDetections = Get-MgRiskDetection -All -ErrorAction SilentlyContinue
         if ($riskDetections) {
-            $riskDetectionCount = $riskDetections.Count
+            $riskDetectionCount = @($riskDetections).Count
         }
         
         $obj = [PSCustomObject]@{
@@ -261,9 +259,9 @@ if ($script:Results.Count -gt 0) {
     
     if ($IncludeRiskyUsers) {
         Write-Host "  Total Risky Users: $riskyUserCount" -ForegroundColor Red
-        Write-Host "    High Risk: $(($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'high' }).Count)" -ForegroundColor Red
-        Write-Host "    Medium Risk: $(($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'medium' }).Count)" -ForegroundColor Yellow
-        Write-Host "    Low Risk: $(($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'low' }).Count)" -ForegroundColor Green
+        Write-Host "    High Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'high' }).Count)" -ForegroundColor Red
+        Write-Host "    Medium Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'medium' }).Count)" -ForegroundColor Yellow
+        Write-Host "    Low Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'low' }).Count)" -ForegroundColor Green
     }
     
     if ($IncludeRiskDetections) {
@@ -271,29 +269,44 @@ if ($script:Results.Count -gt 0) {
     }
     
     # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY ALERT:" -ForegroundColor Red
-    Write-Host "Review risky users and detections immediately. Investigate suspicious activity.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table Type, Name, RiskLevel, State, UserPrincipalName -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $ipCols = @(
+        @{ Name='Type'; Label='Tür' },
+        @{ Name='Name'; Label='Ad / olay' },
+        @{ Name='State'; Label='Durum' },
+        @{ Name='RiskLevel'; Label='Risk düzeyi' },
+        @{ Name='UserPrincipalName'; Label='Kullanıcı (UPN)' },
+        @{ Name='DetectionType'; Label='Algılama türü' },
+        @{ Name='RiskState'; Label='Risk durumu' },
+        @{ Name='Details'; Label='Ayrıntı' },
+        @{ Name='RiskLastUpdatedDateTime'; Label='Risk son güncelleme' },
+        @{ Name='DetectedDateTime'; Label='Algılama zamanı' },
+        @{ Name='Location'; Label='Şehir' },
+        @{ Name='IPAddress'; Label='IP adresi' },
+        @{ Name='Source'; Label='Kaynak' },
+        @{ Name='CreatedDateTime'; Label='Oluşturma' },
+        @{ Name='ModifiedDateTime'; Label='Son değişiklik' }
+    )
+    $ipSummary = @(
+        @{ Label='Rapordaki kayıt'; Value=$script:Results.Count },
+        @{ Label='Riskli kullanıcı'; Value=$riskyUserCount; Tone=$(if ($riskyUserCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Risk algılaması'; Value=$riskDetectionCount; Tone=$(if ($riskDetectionCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $ipNotes = @('Riskli kullanıcıları ve algılamaları hemen inceleyin; şüpheli etkinliği araştırın.')
+    if ($riskyUserCount -gt 0) { $ipNotes += "$riskyUserCount riskli kullanıcı var (Entra ID P2 gerekir)." }
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Azure AD Identity Protection Raporu' `
+        -Subtitle 'Risk algılamaları, riskli kullanıcılar ve ilkeler' `
+        -BaseName 'AzureAD_Identity_Protection' `
+        -Columns $ipCols -Summary $ipSummary -Notes $ipNotes `
+        -BadgeRules @{ RiskLevel = @{ 'high' = 'bad'; 'medium' = 'warn'; 'low' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No Identity Protection data found." -ForegroundColor Yellow
     Write-Host "Note: This feature requires Azure AD Premium P2 licensing.`n" -ForegroundColor Cyan
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

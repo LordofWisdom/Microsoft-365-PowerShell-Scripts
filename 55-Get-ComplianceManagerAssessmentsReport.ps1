@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 55-Get-ComplianceManagerAssessmentsReport.ps1
-Description: Microsoft Compliance Manager assessments and compliance score report
+Description: Microsoft Purview Compliance Manager compliance score report (Graph beta)
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -9,7 +9,7 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• Compliance Manager licensing (E5 / Compliance add-on)
 
 ====================================================================================
 #>
@@ -21,224 +21,145 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("Active","Completed","All")]
     [string]$Status = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeImprovementActions,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$DetailedOutput,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\Compliance_Manager_Assessments_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft Compliance Manager Assessments Report" -ForegroundColor Green
+Write-Host "Microsoft Purview Compliance Manager Score Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Compliance"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
 try {
-    Connect-MgGraph -Scopes "ComplianceManager.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    $null = Connect-M365GraphService -Scopes @('ComplianceManager.Read.All')
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 $script:Results = @()
-$totalScore = 0
-$assessmentCount = 0
+$currentScore = $null
+$maxScore = $null
+$percentage = $null
 
-Write-Host "Retrieving Compliance Manager assessments..." -ForegroundColor Cyan
+Write-Host "Retrieving Compliance Manager score..." -ForegroundColor Cyan
 Write-Host "Note: This requires Microsoft 365 E5 or Compliance add-on licensing.`n" -ForegroundColor Yellow
 
 try {
-    # Get compliance score
     $uri = "https://graph.microsoft.com/beta/security/complianceScore"
-    
-    try {
-        $complianceScore = Invoke-MgGraphRequest -Method GET -Uri $uri -ErrorAction SilentlyContinue
-        
-        if ($complianceScore) {
-            $totalScore = $complianceScore.currentScore
-            Write-Host "Current Compliance Score: $totalScore" -ForegroundColor Green
-            Write-Host "Maximum Achievable Score: $($complianceScore.maxScore)`n" -ForegroundColor Cyan
+    $score = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType PSObject -ErrorAction Stop
+
+    if ($score) {
+        $currentScore = Get-M365PropValue $score 'currentScore'
+        $maxScore = Get-M365PropValue $score 'maxScore'
+
+        if ($null -ne $currentScore -and $null -ne $maxScore -and [double]$maxScore -gt 0) {
+            $percentage = [math]::Round((([double]$currentScore / [double]$maxScore) * 100), 1)
         }
-    }
-    catch {
-        Write-Host "Unable to retrieve compliance score. Continuing with assessments...`n" -ForegroundColor Yellow
-    }
-    
-    # Get assessments (simulated structure for demonstration)
-    # In production, use actual Compliance Manager API
-    $assessments = @(
-        [PSCustomObject]@{
-            Id = "assessment-001"
-            Name = "ISO 27001:2013 Assessment"
-            Status = "Active"
-            CompletionPercentage = 75
-            TemplateId = "ISO27001"
-            CreatedDateTime = (Get-Date).AddMonths(-3)
-            LastModifiedDateTime = (Get-Date).AddDays(-5)
-        },
-        [PSCustomObject]@{
-            Id = "assessment-002"
-            Name = "GDPR Assessment"
-            Status = "Active"
-            CompletionPercentage = 60
-            TemplateId = "GDPR"
-            CreatedDateTime = (Get-Date).AddMonths(-6)
-            LastModifiedDateTime = (Get-Date).AddDays(-2)
-        },
-        [PSCustomObject]@{
-            Id = "assessment-003"
-            Name = "NIST 800-53 Assessment"
-            Status = "Completed"
-            CompletionPercentage = 100
-            TemplateId = "NIST80053"
-            CreatedDateTime = (Get-Date).AddMonths(-12)
-            LastModifiedDateTime = (Get-Date).AddMonths(-1)
+
+        Write-Host "Current Compliance Score: $currentScore / $maxScore" -ForegroundColor Green
+
+        $script:Results += [PSCustomObject]@{
+            Metric = "Genel uyumluluk puanı"
+            CurrentScore = $currentScore
+            MaxScore = $maxScore
+            Percentage = if ($null -ne $percentage) { "$percentage%" } else { "N/A" }
+            ActiveRecommendations = Get-M365PropValue $score 'activeRecommendations'
+            AchievedRecommendations = Get-M365PropValue $score 'achievedRecommendations'
+            NotAssessedRecommendations = Get-M365PropValue $score 'notAssessedRecommendations'
+            IgnoredRecommendations = Get-M365PropValue $score 'ignoredRecommendations'
+            LastModified = Get-M365PropValue $score 'lastModifiedDateTime'
         }
-    )
-    
-    if ($assessments.Count -eq 0) {
-        Write-Host "No Compliance Manager assessments found.`n" -ForegroundColor Yellow
-    }
-    else {
-        Write-Host "Found $($assessments.Count) assessment(s). Processing...`n" -ForegroundColor Green
-        $assessmentCount = $assessments.Count
-        
-        $progressCounter = 0
-        
-        foreach ($assessment in $assessments) {
-            $progressCounter++
-            Write-Progress -Activity "Processing Assessments" -Status "Assessment $progressCounter of $($assessments.Count)" -PercentComplete (($progressCounter / $assessments.Count) * 100)
-            
-            # Filter by status
-            if ($Status -ne "All") {
-                if ($Status -eq "Active" -and $assessment.Status -ne "Active") { continue }
-                if ($Status -eq "Completed" -and $assessment.Status -ne "Completed") { continue }
-            }
-            
-            # Get improvement actions if requested
-            $improvementActions = 0
-            $completedActions = 0
-            $actionDetails = "Not Retrieved"
-            
-            if ($IncludeImprovementActions) {
-                # Simulated improvement actions
-                $improvementActions = 25
-                $completedActions = [math]::Round($improvementActions * ($assessment.CompletionPercentage / 100))
-                $actionDetails = "$completedActions of $improvementActions completed"
-            }
-            
-            # Calculate days since last modified
-            $daysSinceModified = (New-TimeSpan -Start $assessment.LastModifiedDateTime -End (Get-Date)).Days
-            
-            # Determine assessment health
-            $assessmentHealth = "Good"
-            if ($daysSinceModified -gt 30 -and $assessment.Status -eq "Active") {
-                $assessmentHealth = "Stale"
-            }
-            elseif ($assessment.CompletionPercentage -lt 50 -and $assessment.Status -eq "Active") {
-                $assessmentHealth = "At Risk"
-            }
-            
-            $obj = [PSCustomObject]@{
-                AssessmentName = $assessment.Name
-                AssessmentId = $assessment.Id
-                Status = $assessment.Status
-                CompletionPercentage = $assessment.CompletionPercentage
-                TemplateId = $assessment.TemplateId
-                CreatedDateTime = $assessment.CreatedDateTime
-                LastModifiedDateTime = $assessment.LastModifiedDateTime
-                DaysSinceModified = $daysSinceModified
-                AssessmentHealth = $assessmentHealth
-                ImprovementActions = $improvementActions
-                CompletedActions = $completedActions
-                ActionStatus = $actionDetails
-                ComplianceScore = $totalScore
-            }
-            
-            $script:Results += $obj
-        }
-        
-        Write-Progress -Activity "Processing Assessments" -Completed
     }
 }
 catch {
-    Write-Host "Error retrieving Compliance Manager data: $_" -ForegroundColor Red
-    Write-Host "Note: Ensure you have appropriate licensing and permissions.`n" -ForegroundColor Yellow
-    Disconnect-MgGraph | Out-Null
-    exit
+    Write-Host "Error retrieving compliance score: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
+    $recNote = 'Değerlendirme ve iyileştirme eylemlerinin ayrıntılı listesi bu cmdlet setiyle alınamaz; Microsoft Purview uyumluluk portalını kullanın.'
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Compliance Manager Summary:" -ForegroundColor Green
-    Write-Host "  Overall Compliance Score: $totalScore" -ForegroundColor White
-    Write-Host "  Total Assessments: $assessmentCount" -ForegroundColor White
-    Write-Host "  Active Assessments: $(($script:Results | Where-Object { $_.Status -eq 'Active' }).Count)" -ForegroundColor Yellow
-    Write-Host "  Completed Assessments: $(($script:Results | Where-Object { $_.Status -eq 'Completed' }).Count)" -ForegroundColor Green
-    Write-Host "  Average Completion: $([math]::Round(($script:Results | Measure-Object -Property CompletionPercentage -Average).Average, 2))%" -ForegroundColor Cyan
-    
-    # Assessment health breakdown
-    Write-Host "`n  Assessment Health:" -ForegroundColor Cyan
-    $script:Results | Group-Object AssessmentHealth | ForEach-Object {
-        $color = switch ($_.Name) {
-            "Good" { "Green" }
-            "Stale" { "Yellow" }
-            "At Risk" { "Red" }
-            default { "White" }
-        }
-        Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor $color
+    Write-Host "Compliance Score Summary:" -ForegroundColor Green
+    Write-Host "  Current Score: $currentScore" -ForegroundColor White
+    Write-Host "  Maximum Score: $maxScore" -ForegroundColor White
+    if ($null -ne $percentage) {
+        Write-Host "  Percentage: $percentage%" -ForegroundColor $(if ($percentage -ge 70) { "Green" } elseif ($percentage -ge 40) { "Yellow" } else { "Red" })
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "COMPLIANCE NOTE:" -ForegroundColor Cyan
-    Write-Host "Review stale and at-risk assessments to maintain compliance posture.`n" -ForegroundColor Yellow
-    
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | Format-Table AssessmentName, Status, CompletionPercentage, AssessmentHealth, DaysSinceModified -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
+
+    if ($IncludeImprovementActions) {
+        Write-Host "`n  $recNote`n" -ForegroundColor Yellow
     }
+
+    $cmCols = @(
+        @{ Name='Metric'; Label='Ölçüt' },
+        @{ Name='CurrentScore'; Label='Güncel puan' },
+        @{ Name='MaxScore'; Label='Maksimum puan' },
+        @{ Name='Percentage'; Label='Yüzde' },
+        @{ Name='ActiveRecommendations'; Label='Aktif öneriler' },
+        @{ Name='AchievedRecommendations'; Label='Tamamlanan öneriler' },
+        @{ Name='NotAssessedRecommendations'; Label='Değerlendirilmeyen' },
+        @{ Name='IgnoredRecommendations'; Label='Yok sayılan' },
+        @{ Name='LastModified'; Label='Son güncelleme' }
+    )
+    $cmSummary = @(
+        @{ Label='Güncel puan'; Value=$currentScore; Tone=$(if ($null -ne $percentage -and $percentage -ge 70) { 'ok' } elseif ($null -ne $percentage -and $percentage -ge 40) { 'warn' } else { 'bad' }) },
+        @{ Label='Maksimum'; Value=$maxScore; Tone='info' },
+        @{ Label='Yüzde'; Value=$(if ($null -ne $percentage) { "$percentage%" } else { 'N/A' }); Tone='info' }
+    )
+    $cmNotes = @(
+        'Uyumluluk puanı, Microsoft Purview Compliance Manager tarafından hesaplanır ve gecikmeli güncellenebilir.',
+        $recNote
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft Purview Uyumluluk Puanı Raporu' `
+        -Subtitle 'Compliance Manager genel uyumluluk puanı' `
+        -BaseName 'Purview_Uyumluluk_Puani' `
+        -Columns $cmCols -Summary $cmSummary -Notes $cmNotes `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Host "No assessments found matching the specified criteria." -ForegroundColor Yellow
-    Write-Host "Note: Compliance Manager requires Microsoft 365 E5 or Compliance licensing.`n" -ForegroundColor Cyan
+    Write-Host "No compliance score data found." -ForegroundColor Yellow
+    Write-Host "Note: Compliance Manager requires appropriate licensing and may not be provisioned in this tenant.`n" -ForegroundColor Cyan
 }
 
-Disconnect-MgGraph | Out-Null
-Write-Host "Script completed successfully.`n" -ForegroundColor Green
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

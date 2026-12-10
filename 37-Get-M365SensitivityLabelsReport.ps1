@@ -1,31 +1,7 @@
-# ====================================================================================
-
-# USAGE NOTES:
-# - Requires Security & Compliance Center PowerShell connection
-# - Run as an administrator or with appropriate M365 permissions
-# - First run may take longer due to module loading
-# - Report includes all sensitivity label configurations
-# - Use -PublishedOnly to filter active labels
-# - Export path can be customized for integration
-#
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
-# This script provides comprehensive reporting capabilities for Microsoft 365
-# Designed for enterprise environments with proper error handling
-# ====================================================================================
-
-# USAGE NOTES:
-# - Requires Security & Compliance Center PowerShell connection
-# - Run as an administrator or with appropriate M365 permissions
-# - First run may take longer due to module loading
-# - Report includes all sensitivity label configurations
-# - Use -PublishedOnly to filter active labels
-# - Export path can be customized for integration
-#
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 37-Get-M365SensitivityLabelsReport.ps1
-Description: Sensitivity labels configuration and usage report
+Description: Sensitivity labels configuration and publishing report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -42,148 +18,153 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    # Comprehensive parameter documentation
-    # PublishedOnly: Filter to show only published labels
-    # IncludeUsageStats: Include usage statistics if available
-    # ExportPath: Custom export path for CSV report
     [Parameter(Mandatory=$false)]
     [switch]$PublishedOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeUsageStats,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Sensitivity_Labels_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
 Set-StrictMode -Version Latest
-
-# Logging function for consistent output
-# Input validation function
-function Test-Parameters {
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent))) {
-        Write-Log "Export path directory does not exist" -Level Error
-        exit 1
-    }
-    Write-Log "Parameters validated successfully" -Level Success
-}
-
-function Write-Log {
-    param(
-    # Comprehensive parameter documentation
-    # PublishedOnly: Filter to show only published labels
-    # IncludeUsageStats: Include usage statistics if available
-    # ExportPath: Custom export path for CSV report
-        [string]$Message,
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-}
-
 $ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
 
-# Display script information
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "" -ForegroundColor Cyan
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "M365 Sensitivity Labels Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install module? (Y/N)"
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-    } else { exit }
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
 try {
-    Connect-IPPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Connect-M365Compliance
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 $script:Results = @()
+$labelTotal = 0
 
 try {
-    $labels = Get-Label -ErrorAction Stop
-    Write-Host "Found $($labels.Count) label(s).`n" -ForegroundColor Green
-    
+    $labels = @(Get-Label -ErrorAction Stop)
+    $labelTotal = $labels.Count
+    $labelPolicies = @(Get-LabelPolicy -ErrorAction SilentlyContinue)
+    Write-Host "Found $labelTotal label(s), $($labelPolicies.Count) label policy/policies.`n" -ForegroundColor Green
+
     foreach ($label in $labels) {
-        $labelPolicy = Get-LabelPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Labels -contains $label.Guid }
-        $isPublished = $labelPolicy -ne $null
-        
+        $labelGuid = [string](Get-M365PropValue $label 'Guid')
+
+        $labelPolicy = $null
+        foreach ($p in $labelPolicies) {
+            $policyLabels = @(Get-M365PropValue $p 'Labels' | Where-Object { $null -ne $_ })
+            if ($policyLabels -contains $labelGuid) { $labelPolicy = $p; break }
+        }
+
+        $isPublished = ($null -ne $labelPolicy)
         if ($PublishedOnly -and -not $isPublished) { continue }
-        
+
         $script:Results += [PSCustomObject]@{
-            LabelName = $label.DisplayName
-            Description = $label.Comment
+            LabelName = Get-M365PropValue $label 'DisplayName'
+            Description = Get-M365PropValue $label 'Comment'
             IsPublished = $isPublished
-            PublishedBy = if ($labelPolicy) { $labelPolicy.Name } else { "Not Published" }
-            Priority = $label.Priority
-            EncryptionEnabled = $label.EncryptionEnabled
-            ContentMarkingEnabled = $label.ContentMarkingEnabled
-            SiteAndGroupProtectionEnabled = $label.SiteAndGroupProtectionEnabled
-            ParentLabel = $label.ParentId
-            Tooltip = $label.Tooltip
-            CreatedBy = $label.CreatedBy
-            ModifiedBy = $label.LastModifiedBy
-            WhenCreated = $label.WhenCreatedUTC
-            LabelId = $label.Guid
+            PublishedBy = if ($labelPolicy) { Get-M365PropValue $labelPolicy 'Name' } else { "Not Published" }
+            Priority = Get-M365PropValue $label 'Priority'
+            EncryptionEnabled = Get-M365PropValue $label 'EncryptionEnabled'
+            ContentMarkingEnabled = Get-M365PropValue $label 'ContentMarkingEnabled'
+            SiteAndGroupProtectionEnabled = Get-M365PropValue $label 'SiteAndGroupProtectionEnabled'
+            ParentLabel = Get-M365PropValue $label 'ParentId'
+            Tooltip = Get-M365PropValue $label 'Tooltip'
+            CreatedBy = Get-M365PropValue $label 'CreatedBy'
+            ModifiedBy = Get-M365PropValue $label 'LastModifiedBy'
+            WhenCreated = Get-M365PropValue $label 'WhenCreatedUTC'
+            LabelId = $labelGuid
         }
     }
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
+    $publishedCount = @($script:Results | Where-Object { $_.IsPublished -eq $true }).Count
+    $encryptionCount = @($script:Results | Where-Object { $_.EncryptionEnabled -eq $true }).Count
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Sensitivity Labels Summary:" -ForegroundColor Green
-    Write-Host "  Total Labels: $($labels.Count)" -ForegroundColor White
-    Write-Host "  Published Labels: $(($script:Results | Where-Object { $_.IsPublished -eq $true }).Count)" -ForegroundColor Green
-    Write-Host "  Encryption Enabled: $(($script:Results | Where-Object { $_.EncryptionEnabled -eq $true }).Count)" -ForegroundColor Cyan
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table LabelName, IsPublished, EncryptionEnabled, Priority -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
-} else {
+    Write-Host "  Total Labels: $labelTotal" -ForegroundColor White
+    Write-Host "  Published Labels: $publishedCount" -ForegroundColor Green
+    Write-Host "  Encryption Enabled: $encryptionCount" -ForegroundColor Cyan
+
+    $labelCols = @(
+        @{ Name='LabelName'; Label='Etiket adı' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='IsPublished'; Label='Yayınlandı' },
+        @{ Name='PublishedBy'; Label='Yayınlandığı ilke' },
+        @{ Name='Priority'; Label='Öncelik' },
+        @{ Name='EncryptionEnabled'; Label='Şifreleme etkin' },
+        @{ Name='ContentMarkingEnabled'; Label='İçerik işaretleme' },
+        @{ Name='SiteAndGroupProtectionEnabled'; Label='Site/grup koruması' },
+        @{ Name='ParentLabel'; Label='Üst etiket' },
+        @{ Name='Tooltip'; Label='İpucu' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='ModifiedBy'; Label='Değiştiren' },
+        @{ Name='WhenCreated'; Label='Oluşturulma' },
+        @{ Name='LabelId'; Label='Etiket kimliği' }
+    )
+    $labelSummary = @(
+        @{ Label='Etiket'; Value=$script:Results.Count },
+        @{ Label='Yayınlanan'; Value=$publishedCount; Tone='ok' },
+        @{ Label='Şifreleme'; Value=$encryptionCount; Tone='info' },
+        @{ Label='Yayınlanmayan'; Value=($script:Results.Count - $publishedCount); Tone=$(if (($script:Results.Count - $publishedCount) -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $labelNotes = @(
+        'Hassasiyet etiketlerini kurumsal bilgi koruma politikasına göre yapılandırın ve yayınlayın.',
+        'Yayınlanmayan etiketler kullanıcılar tarafından uygulanamaz; yayın ilkelerini kontrol edin.'
+    )
+    if ($IncludeUsageStats) {
+        $labelNotes += 'Not: Etiket bazında kullanım istatistikleri bu cmdlet setiyle doğrudan alınamaz; Microsoft Purview raporlarını kullanın.'
+    }
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Hassasiyet Etiketleri Raporu' `
+        -Subtitle 'Hassasiyet etiketleri ve yayın durumu' `
+        -BaseName 'M365_Hassasiyet_Etiketleri' `
+        -Columns $labelCols -Summary $labelSummary -Notes $labelNotes `
+        -BadgeRules @{ IsPublished = @{ 'True' = 'ok'; 'False' = 'warn' }; EncryptionEnabled = @{ 'True' = 'info'; 'False' = '' }; ContentMarkingEnabled = @{ 'True' = 'info'; 'False' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
     Write-Host "No labels found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-
-# Comprehensive cleanup and summary
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

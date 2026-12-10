@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 5-Get-M365GroupMembershipsReport.ps1
 Description: Production-ready M365 reporting script
@@ -33,54 +33,50 @@ param(
     
     [Parameter(Mandatory=$false)]
     [int]$MinimumMemberCount,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Group_Memberships_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Group Memberships Report Generator" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.Graph.Groups", "Microsoft.Graph.Users")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "Group.Read.All", "GroupMember.Read.All", "User.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Groups", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("Group.Read.All", "GroupMember.Read.All", "User.Read.All")
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Build filter
@@ -106,22 +102,22 @@ try {
         $groups = Get-MgGroup -All
     }
     
-    Write-Host "Found $($groups.Count) group(s). Retrieving membership details...`n" -ForegroundColor Green
+    Write-Host "Found $(@($groups).Count) group(s). Retrieving membership details...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($group in $groups) {
         $progressCounter++
-        Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $($groups.Count): $($group.DisplayName)" -PercentComplete (($progressCounter / $groups.Count) * 100)
+        Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $(@($groups).Count): $($group.DisplayName)" -PercentComplete (($progressCounter / @($groups).Count) * 100)
         
         try {
             # Get members
             $members = Get-MgGroupMember -GroupId $group.Id -All
-            $memberCount = $members.Count
+            $memberCount = @($members).Count
             
             # Get owners
             $owners = Get-MgGroupOwner -GroupId $group.Id -All
-            $ownerCount = $owners.Count
+            $ownerCount = @($owners).Count
             
             # Check for orphaned groups
             $isOrphaned = ($ownerCount -eq 0)
@@ -224,29 +220,45 @@ if ($results.Count -gt 0) {
     Write-Host "  Total Guest Members: $(($results | Measure-Object -Property GuestMemberCount -Sum).Sum)" -ForegroundColor White
     Write-Host "  Average Members Per Group: $([math]::Round((($results | Measure-Object -Property MemberCount -Average).Average), 2))" -ForegroundColor White
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
     if ($orphanedCount -gt 0) {
-        Write-Host "WARNING: $orphanedCount orphaned group(s) detected without owners!" -ForegroundColor Red
+        Write-Host "WARNING: $orphanedCount group(s) without owners!" -ForegroundColor Red
     }
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table GroupName, GroupType, MemberCount, OwnerCount, GuestMemberCount, IsOrphaned -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+
+    $groupCols = @(
+        @{ Name='GroupName'; Label='Grup adı' },
+        @{ Name='GroupEmail'; Label='E-posta' },
+        @{ Name='GroupType'; Label='Tür' },
+        @{ Name='MemberCount'; Label='Üye sayısı' },
+        @{ Name='OwnerCount'; Label='Sahip sayısı' },
+        @{ Name='GuestMemberCount'; Label='Konuk üye' },
+        @{ Name='IsOrphaned'; Label='Sahipsiz' },
+        @{ Name='Visibility'; Label='Görünürlük' },
+        @{ Name='CreatedDateTime'; Label='Oluşturma' },
+        @{ Name='Owners'; Label='Sahipler' },
+        @{ Name='Members'; Label='Üyeler' },
+        @{ Name='GuestMembers'; Label='Konuk üyeler' }
+    )
+    $groupSummary = @(
+        @{ Label='Grup'; Value=$results.Count },
+        @{ Label='Toplam üye'; Value=([int](($results | Measure-Object -Property MemberCount -Sum).Sum)) },
+        @{ Label='Sahipsiz grup'; Value=$orphanedCount; Tone=$(if ($orphanedCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Konuk üye'; Value=([int](($results | Measure-Object -Property GuestMemberCount -Sum).Sum)) }
+    )
+    $groupNotes = @()
+    if ($orphanedCount -gt 0) { $groupNotes += "Sahibi olmayan $orphanedCount grup var; en az bir sahip atanmalı." }
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Grup Üyelikleri Raporu' `
+        -Subtitle 'Microsoft 365 grupları, üye/sahip dağılımı ve konuk erişimi' `
+        -BaseName 'M365_Grup_Uyelikleri' `
+        -Columns $groupCols -Summary $groupSummary -Notes $groupNotes `
+        -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No groups found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green
