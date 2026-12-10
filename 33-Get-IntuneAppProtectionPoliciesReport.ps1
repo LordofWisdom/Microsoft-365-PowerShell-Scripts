@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 33-Get-IntuneAppProtectionPoliciesReport.ps1
 Description: Intune app protection policies (MAM) configuration report
@@ -21,53 +21,83 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("iOS","Android","Windows","All")]
     [string]$Platform = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeAssignments,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\Intune_App_Protection_Policies_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Intune App Protection Policies Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Intune"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Connect
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    Connect-MSGraph -ErrorAction Stop | Out-Null
-    Write-Host "Connected.`n" -ForegroundColor Green
+    $null = Connect-M365GraphService -Scopes @('DeviceAppManagement.Read.All')
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+$graphBase = 'https://graph.microsoft.com/v1.0/deviceAppManagement'
+
+function Get-M365PlatformPolicies {
+    param([string]$Kind)
+    $uri = "$graphBase/$Kind"
+    return @(Get-M365GraphAll -Uri $uri)
+}
+
+function Get-M365AppProtectionAssignments {
+    param([string]$Kind, [string]$PolicyId)
+    try {
+        $uri = "$graphBase/$Kind/$PolicyId/assignments"
+        $assign = @(Get-M365GraphAll -Uri $uri)
+        $targets = @()
+        foreach ($a in $assign) {
+            $target = Get-M365PropValue $a 'target'
+            $groupId = Get-M365PropValue $target 'groupId'
+            $targetType = [string](Get-M365PropValue $target '@odata.type')
+            if ($groupId) { $targets += $groupId }
+            elseif ($targetType) { $targets += ($targetType -replace '^#microsoft\.graph\.', '') }
+        }
+        if ($targets.Count -gt 0) { return ($targets -join "; ") }
+        return "None"
+    }
+    catch {
+        return "Error"
+    }
 }
 
 # Retrieve policies
@@ -80,117 +110,87 @@ $windowsCount = 0
 try {
     # Get iOS policies
     if ($Platform -eq "All" -or $Platform -eq "iOS") {
-        $iosPolicies = Get-IntuneAppProtectionPolicyIos -ErrorAction SilentlyContinue
-        if ($iosPolicies) {
-            $iosCount = $iosPolicies.Count
-            foreach ($policy in $iosPolicies) {
-                $assignments = "Not Retrieved"
-                if ($IncludeAssignments) {
-                    try {
-                        $assign = Get-IntuneAppProtectionPolicyIosAssignment -iosManagedAppProtectionId $policy.id -ErrorAction SilentlyContinue
-                        if ($assign) {
-                            $assignments = ($assign | ForEach-Object { $_.target.groupId }) -join "; "
-                        }
-                    }
-                    catch {
-                        $assignments = "Error"
-                    }
-                }
-                
-                $script:Results += [PSCustomObject]@{
-                    PolicyName = $policy.displayName
-                    Platform = "iOS"
-                    CreatedDateTime = $policy.createdDateTime
-                    LastModifiedDateTime = $policy.lastModifiedDateTime
-                    DataBackup = $policy.dataBackupBlocked
-                    DeviceCompliance = $policy.deviceComplianceRequired
-                    PINRequired = $policy.pinRequired
-                    ManagedBrowser = $policy.managedBrowserToOpenLinksRequired
-                    SaveAsBlocked = $policy.saveAsBlocked
-                    Assignments = $assignments
-                    PolicyId = $policy.id
-                }
+        $iosPolicies = @(Get-M365PlatformPolicies -Kind 'iosManagedAppProtections')
+        $iosCount = $iosPolicies.Count
+        foreach ($policy in $iosPolicies) {
+            $assignments = "Not Retrieved"
+            if ($IncludeAssignments) {
+                $assignments = Get-M365AppProtectionAssignments -Kind 'iosManagedAppProtections' -PolicyId ([string](Get-M365PropValue $policy 'id'))
+            }
+
+            $script:Results += [PSCustomObject]@{
+                PolicyName = Get-M365PropValue $policy 'displayName'
+                Platform = "iOS"
+                CreatedDateTime = Get-M365PropValue $policy 'createdDateTime'
+                LastModifiedDateTime = Get-M365PropValue $policy 'lastModifiedDateTime'
+                DataBackup = Get-M365PropValue $policy 'dataBackupBlocked'
+                DeviceCompliance = Get-M365PropValue $policy 'deviceComplianceRequired'
+                PINRequired = Get-M365PropValue $policy 'pinRequired'
+                ManagedBrowser = Get-M365PropValue $policy 'managedBrowserToOpenLinksRequired'
+                SaveAsBlocked = Get-M365PropValue $policy 'saveAsBlocked'
+                Assignments = $assignments
+                PolicyId = Get-M365PropValue $policy 'id'
             }
         }
     }
-    
+
     # Get Android policies
     if ($Platform -eq "All" -or $Platform -eq "Android") {
-        $androidPolicies = Get-IntuneAppProtectionPolicyAndroid -ErrorAction SilentlyContinue
-        if ($androidPolicies) {
-            $androidCount = $androidPolicies.Count
-            foreach ($policy in $androidPolicies) {
-                $assignments = "Not Retrieved"
-                if ($IncludeAssignments) {
-                    try {
-                        $assign = Get-IntuneAppProtectionPolicyAndroidAssignment -androidManagedAppProtectionId $policy.id -ErrorAction SilentlyContinue
-                        if ($assign) {
-                            $assignments = ($assign | ForEach-Object { $_.target.groupId }) -join "; "
-                        }
-                    }
-                    catch {
-                        $assignments = "Error"
-                    }
-                }
-                
-                $script:Results += [PSCustomObject]@{
-                    PolicyName = $policy.displayName
-                    Platform = "Android"
-                    CreatedDateTime = $policy.createdDateTime
-                    LastModifiedDateTime = $policy.lastModifiedDateTime
-                    DataBackup = $policy.dataBackupBlocked
-                    DeviceCompliance = $policy.deviceComplianceRequired
-                    PINRequired = $policy.pinRequired
-                    ManagedBrowser = $policy.managedBrowserToOpenLinksRequired
-                    SaveAsBlocked = $policy.saveAsBlocked
-                    Assignments = $assignments
-                    PolicyId = $policy.id
-                }
+        $androidPolicies = @(Get-M365PlatformPolicies -Kind 'androidManagedAppProtections')
+        $androidCount = $androidPolicies.Count
+        foreach ($policy in $androidPolicies) {
+            $assignments = "Not Retrieved"
+            if ($IncludeAssignments) {
+                $assignments = Get-M365AppProtectionAssignments -Kind 'androidManagedAppProtections' -PolicyId ([string](Get-M365PropValue $policy 'id'))
+            }
+
+            $script:Results += [PSCustomObject]@{
+                PolicyName = Get-M365PropValue $policy 'displayName'
+                Platform = "Android"
+                CreatedDateTime = Get-M365PropValue $policy 'createdDateTime'
+                LastModifiedDateTime = Get-M365PropValue $policy 'lastModifiedDateTime'
+                DataBackup = Get-M365PropValue $policy 'dataBackupBlocked'
+                DeviceCompliance = Get-M365PropValue $policy 'deviceComplianceRequired'
+                PINRequired = Get-M365PropValue $policy 'pinRequired'
+                ManagedBrowser = Get-M365PropValue $policy 'managedBrowserToOpenLinksRequired'
+                SaveAsBlocked = Get-M365PropValue $policy 'saveAsBlocked'
+                Assignments = $assignments
+                PolicyId = Get-M365PropValue $policy 'id'
             }
         }
     }
-    
+
     # Get Windows policies
     if ($Platform -eq "All" -or $Platform -eq "Windows") {
-        $windowsPolicies = Get-IntuneAppProtectionPolicyWindows10 -ErrorAction SilentlyContinue
-        if ($windowsPolicies) {
-            $windowsCount = $windowsPolicies.Count
-            foreach ($policy in $windowsPolicies) {
-                $assignments = "Not Retrieved"
-                if ($IncludeAssignments) {
-                    try {
-                        $assign = Get-IntuneAppProtectionPolicyWindows10Assignment -windowsManagedAppProtectionId $policy.id -ErrorAction SilentlyContinue
-                        if ($assign) {
-                            $assignments = ($assign | ForEach-Object { $_.target.groupId }) -join "; "
-                        }
-                    }
-                    catch {
-                        $assignments = "Error"
-                    }
-                }
-                
-                $script:Results += [PSCustomObject]@{
-                    PolicyName = $policy.displayName
-                    Platform = "Windows"
-                    CreatedDateTime = $policy.createdDateTime
-                    LastModifiedDateTime = $policy.lastModifiedDateTime
-                    DataBackup = $policy.dataRecoverBlocked
-                    DeviceCompliance = "N/A"
-                    PINRequired = $policy.pinRequired
-                    ManagedBrowser = "N/A"
-                    SaveAsBlocked = "N/A"
-                    Assignments = $assignments
-                    PolicyId = $policy.id
-                }
+        $windowsPolicies = @(Get-M365PlatformPolicies -Kind 'windowsManagedAppProtections')
+        $windowsCount = $windowsPolicies.Count
+        foreach ($policy in $windowsPolicies) {
+            $assignments = "Not Retrieved"
+            if ($IncludeAssignments) {
+                $assignments = Get-M365AppProtectionAssignments -Kind 'windowsManagedAppProtections' -PolicyId ([string](Get-M365PropValue $policy 'id'))
+            }
+
+            $script:Results += [PSCustomObject]@{
+                PolicyName = Get-M365PropValue $policy 'displayName'
+                Platform = "Windows"
+                CreatedDateTime = Get-M365PropValue $policy 'createdDateTime'
+                LastModifiedDateTime = Get-M365PropValue $policy 'lastModifiedDateTime'
+                DataBackup = Get-M365PropValue $policy 'dataRecoverBlocked'
+                DeviceCompliance = "N/A"
+                PINRequired = Get-M365PropValue $policy 'pinRequired'
+                ManagedBrowser = "N/A"
+                SaveAsBlocked = "N/A"
+                Assignments = $assignments
+                PolicyId = Get-M365PropValue $policy 'id'
             }
         }
     }
-    
-    Write-Host "Found app protection policies.`n" -ForegroundColor Green
+
+    Write-Host "Found $($script:Results.Count) app protection policy/policies.`n" -ForegroundColor Green
 }
 catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Export
@@ -201,18 +201,39 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  iOS Policies: $iosCount" -ForegroundColor Cyan
     Write-Host "  Android Policies: $androidCount" -ForegroundColor Cyan
     Write-Host "  Windows Policies: $windowsCount" -ForegroundColor Cyan
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table PolicyName, Platform, PINRequired, DataBackup, DeviceCompliance -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+
+    $mamCols = @(
+        @{ Name='PolicyName'; Label='İlke adı' },
+        @{ Name='Platform'; Label='Platform' },
+        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
+        @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
+        @{ Name='DataBackup'; Label='Yedekleme engelli' },
+        @{ Name='DeviceCompliance'; Label='Cihaz uyumluluğu gerekli' },
+        @{ Name='PINRequired'; Label='PIN gerekli' },
+        @{ Name='ManagedBrowser'; Label='Yönetilen tarayıcı' },
+        @{ Name='SaveAsBlocked'; Label='Farklı kaydet engelli' },
+        @{ Name='Assignments'; Label='Atamalar' },
+        @{ Name='PolicyId'; Label='İlke kimliği' }
+    )
+    $mamSummary = @(
+        @{ Label='Toplam ilke'; Value=$script:Results.Count },
+        @{ Label='iOS'; Value=$iosCount; Tone='info' },
+        @{ Label='Android'; Value=$androidCount; Tone='info' },
+        @{ Label='Windows'; Value=$windowsCount; Tone='info' }
+    )
+    $mamNotes = @('Uygulama koruma ilkelerinin atamalarını düzenli kontrol edin; atanmamış ilkeler koruma sağlamaz.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Intune Uygulama Koruma İlkeleri Raporu' `
+        -Subtitle 'iOS / Android / Windows MAM ilkeleri ve atamaları' `
+        -BaseName 'Intune_Uygulama_Koruma' `
+        -Columns $mamCols -Summary $mamSummary -Notes $mamNotes `
+        -BadgeRules @{ Platform = @{ 'iOS' = 'info'; 'Android' = 'info'; 'Windows' = 'info' }; PINRequired = @{ 'True' = 'ok'; 'False' = 'warn' }; DeviceCompliance = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No app protection policies found." -ForegroundColor Yellow
 }
 
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

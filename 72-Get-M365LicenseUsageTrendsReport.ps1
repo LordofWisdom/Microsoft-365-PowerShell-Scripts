@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 72-Get-M365LicenseUsageTrendsReport.ps1
-Description: Production-ready M365 reporting script
+Description: License SKU utilization and capacity report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,163 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_72_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
 
-Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "M365 License Usage Trends Report" -ForegroundColor Green
-Write-Host "==================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Microsoft 365 License Usage Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Connecting..." -ForegroundColor Cyan
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    $null = Connect-M365GraphService -Scopes @('Organization.Read.All','Directory.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    $data = [PSCustomObject]@{
-        ReportName = "M365 License Usage Trends Report"
-        ScriptNumber = 72
-        Generated = Get-Date
-        Status = "Production Ready"
+function Get-M365SkuFriendlyName {
+    param([string]$PartNumber)
+    switch ($PartNumber) {
+        'SPB' { 'Microsoft 365 Business Premium' }
+        'O365_BUSINESS_PREMIUM' { 'Microsoft 365 Business Standard' }
+        'O365_BUSINESS_ESSENTIALS' { 'Microsoft 365 Business Basic' }
+        'O365_BUSINESS' { 'Microsoft 365 Apps for Business' }
+        'ENTERPRISEPACK' { 'Office 365 E3' }
+        'ENTERPRISEPREMIUM' { 'Office 365 E5' }
+        'SPE_E3' { 'Microsoft 365 E3' }
+        'SPE_E5' { 'Microsoft 365 E5' }
+        'EMSPREMIUM' { 'Enterprise Mobility + Security E5' }
+        'ATP_ENTERPRISE' { 'Microsoft Defender for Office 365 P1' }
+        'THREAT_INTELLIGENCE' { 'Microsoft Defender for Office 365 P2' }
+        'POWER_BI_PRO' { 'Power BI Pro' }
+        'POWER_BI_PREMIUM_PER_USER' { 'Power BI Premium Per User' }
+        'TEAMS_EXPLORATORY' { 'Microsoft Teams Exploratory' }
+        'FLOW_FREE' { 'Power Automate Free' }
+        default { $PartNumber }
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+}
+
+$script:Results = @()
+$totalAssigned = 0
+$totalSeats = 0
+
+Write-Host "Retrieving subscribed SKUs..." -ForegroundColor Cyan
+
+try {
+    $skus = @(Get-MgSubscribedSku -All -ErrorAction Stop)
+    Write-Host "Found $($skus.Count) SKU(s). Processing...`n" -ForegroundColor Green
+
+    foreach ($sku in $skus) {
+        $partNumber = [string](Get-M365PropValue $sku 'SkuPartNumber')
+        $consumed = [int](Get-M365PropValue $sku 'ConsumedUnits')
+        $prepaid = Get-M365PropValue $sku 'PrepaidUnits'
+        $enabled = [int](Get-M365PropValue $prepaid 'Enabled')
+        $available = $enabled - $consumed
+        if ($available -lt 0) { $available = 0 }
+
+        $totalAssigned += $consumed
+        $totalSeats += $enabled
+
+        $utilization = if ($enabled -gt 0) { [math]::Round(($consumed / $enabled) * 100, 1) } else { 0 }
+        $servicePlans = @(Get-M365PropValue $sku 'ServicePlans' | Where-Object { $null -ne $_ })
+
+        $script:Results += [PSCustomObject]@{
+            SkuPartNumber = $partNumber
+            FriendlyName = Get-M365SkuFriendlyName $partNumber
+            SkuId = Get-M365PropValue $sku 'SkuId'
+            Assigned = $consumed
+            EnabledSeats = $enabled
+            AvailableSeats = $available
+            Utilization = "$utilization%"
+            ServicePlanCount = $servicePlans.Count
+            Suspended = [int](Get-M365PropValue $prepaid 'Suspended')
+            Warning = [int](Get-M365PropValue $prepaid 'Warning')
+        }
+    }
+}
+catch {
+    Write-Host "Error retrieving SKUs: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    $overallUtilization = if ($totalSeats -gt 0) { [math]::Round(($totalAssigned / $totalSeats) * 100, 1) } else { 0 }
+    $freeSeats = $totalSeats - $totalAssigned
 
-Disconnect-MgGraph | Out-Null
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "License Usage Summary:" -ForegroundColor Green
+    Write-Host "  SKUs: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Assigned: $totalAssigned / $totalSeats" -ForegroundColor White
+    Write-Host "  Free Seats: $freeSeats" -ForegroundColor Yellow
+    Write-Host "  Overall Utilization: $overallUtilization%" -ForegroundColor Green
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
+    $licCols = @(
+        @{ Name='FriendlyName'; Label='Lisans' },
+        @{ Name='SkuPartNumber'; Label='SKU kodu' },
+        @{ Name='Assigned'; Label='Atanan' },
+        @{ Name='EnabledSeats'; Label='Toplam koltuk' },
+        @{ Name='AvailableSeats'; Label='Boş koltuk' },
+        @{ Name='Utilization'; Label='Doluluk' },
+        @{ Name='ServicePlanCount'; Label='Hizmet planı sayısı' },
+        @{ Name='Suspended'; Label='Askıda' },
+        @{ Name='Warning'; Label='Uyarı' },
+        @{ Name='SkuId'; Label='SKU kimliği' }
+    )
+    $licSummary = @(
+        @{ Label='SKU'; Value=$script:Results.Count },
+        @{ Label='Atanan koltuk'; Value=$totalAssigned; Tone='ok' },
+        @{ Label='Boş koltuk'; Value=$freeSeats; Tone=$(if ($freeSeats -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Doluluk'; Value="$overallUtilization%"; Tone='info' }
+    )
+    $licNotes = @(
+        'Boş koltuklar maliyet israfıdır; kullanılmayan lisansları azaltmayı veya yeniden atamayı değerlendirin.',
+        'Bu rapor anlık lisans doluluk görüntüsüdür; geçmişe dönük trend için Microsoft 365 kullanım raporlarını kullanın.'
+    )
 
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Lisans Kullanım Raporu' `
+        -Subtitle 'SKU bazında atanan, boş ve toplam koltuklar' `
+        -BaseName 'M365_Lisans_Kullanim' `
+        -Columns $licCols -Summary $licSummary -Notes $licNotes `
+        -BadgeRules @{ AvailableSeats = @{ '0' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No license SKUs found." -ForegroundColor Yellow
 }
-Write-Host "Script 72 completed.`n" -ForegroundColor Green
+
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

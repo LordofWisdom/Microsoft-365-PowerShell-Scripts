@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 73-Get-SharePointHubSitesReport.ps1
-Description: Production-ready M365 reporting script
+Description: SharePoint Online hub sites inventory report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,132 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_73_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="SharePoint yönetici URL'si (or. https://contoso-admin.sharepoint.com). Boşsa otomatik bulunur.")]
+    [string]$AdminUrl,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
 Write-Host "SharePoint Hub Sites Report" -ForegroundColor Green
 Write-Host "==================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
-
-Write-Host "Connecting..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
+try {
+    Connect-M365SharePoint -AdminUrl $AdminUrl
+    Write-Host ""
+}
+catch {
+    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving hub sites..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "SharePoint Hub Sites Report"
-        ScriptNumber = 73
-        Generated = Get-Date
-        Status = "Production Ready"
+    $hubs = @(Get-SPOHubSite)
+    $hubTotal = $hubs.Count
+
+    Write-Host "Found $hubTotal hub site(s). Processing...`n" -ForegroundColor Green
+
+    $progressCounter = 0
+
+    foreach ($hub in $hubs) {
+        $progressCounter++
+        if ($hubTotal -gt 0) {
+            Write-Progress -Activity "Processing Hub Sites" -Status "Hub $progressCounter of $hubTotal" -PercentComplete (($progressCounter / $hubTotal) * 100)
+        }
+
+        $permissions = @(Get-M365PropValue $hub 'Permissions')
+        $hubId = Get-M365PropValue $hub 'ID'
+        if (-not $hubId) { $hubId = Get-M365PropValue $hub 'Id' }
+
+        $script:Results += [PSCustomObject]@{
+            HubTitle = Get-M365PropValue $hub 'Title'
+            HubId = $hubId
+            SiteId = Get-M365PropValue $hub 'SiteId'
+            Description = Get-M365PropValue $hub 'Description'
+            PermissionCount = $permissions.Count
+            Permissions = if ($permissions.Count -gt 0) { $permissions -join "; " } else { "None" }
+        }
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    Write-Progress -Activity "Processing Hub Sites" -Completed
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
+    $withPermissions = @($script:Results | Where-Object { $_.PermissionCount -gt 0 }).Count
+    $withoutPermissions = $script:Results.Count - $withPermissions
+
     Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    Write-Host "Summary:" -ForegroundColor Green
+    Write-Host "  Total Hub Sites: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  With Additional Permissions: $withPermissions" -ForegroundColor White
+    Write-Host "  Without Additional Permissions: $withoutPermissions" -ForegroundColor Yellow
 
-Disconnect-MgGraph | Out-Null
+    $hubCols = @(
+        @{ Name='HubTitle'; Label='Hub sitesi adı' },
+        @{ Name='HubId'; Label='Hub kimliği' },
+        @{ Name='SiteId'; Label='Site kimliği' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='PermissionCount'; Label='İzin sayısı' },
+        @{ Name='Permissions'; Label='İzinler' }
+    )
+    $hubSummary = @(
+        @{ Label='Hub sitesi'; Value=$script:Results.Count },
+        @{ Label='Ek izinli'; Value=$withPermissions; Tone='info' },
+        @{ Label='İzinsiz'; Value=$withoutPermissions; Tone=$(if ($withoutPermissions -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $hubNotes = @(
+        'Hub siteleri kurumsal gezinme ve arama kapsamını belirler; sayısını ve yapılandırmasını düzenli gözden geçirin.',
+        'Hub sitesi izinleri, hub''a bağlanabilecek site sahiplerini belirler.'
+    )
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
-
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'SharePoint Hub Siteleri Raporu' `
+        -Subtitle 'Hub sitesi envanteri ve izin yapılandırması' `
+        -BaseName 'SharePoint_Hub_Siteleri' `
+        -Columns $hubCols -Summary $hubSummary -Notes $hubNotes `
+        -BadgeRules @{ PermissionCount = @{ '0' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No hub sites found." -ForegroundColor Yellow
 }
-Write-Host "Script 73 completed.`n" -ForegroundColor Green
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 19-Get-M365TeamsExternalAccessReport.ps1
-Description: Production-ready M365 reporting script
+Description: Microsoft Teams external access and guest configuration report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -9,7 +9,7 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+• Required modules (validated at runtime)
 
 ====================================================================================
 #>
@@ -21,166 +21,206 @@ REQUIREMENTS:
 param(
     [Parameter(Mandatory=$false)]
     [switch]$TeamsWithGuestsOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$ShowPolicyDetails,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Teams_External_Access_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Teams External Access Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "MicrosoftTeams"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("MicrosoftTeams")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Connect to Microsoft Teams
 Write-Host "Connecting to Microsoft Teams..." -ForegroundColor Cyan
-
 try {
     Connect-MicrosoftTeams -ErrorAction Stop | Out-Null
-    Write-Host "Successfully connected to Microsoft Teams.`n" -ForegroundColor Green
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Teams. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Retrieving Teams external access configuration..." -ForegroundColor Cyan
 $results = @()
+$teamsWithGuests = 0
+$externalAccessEnabled = $false
+$guestMessagingEnabled = $null
+$guestCallingEnabled = $null
+
+function Get-M365DomainList {
+    param($Container, [string]$PropertyName)
+    $items = @(Get-M365PropValue $Container $PropertyName | Where-Object { $null -ne $_ })
+    if ($items.Count -eq 0) { return $null }
+    $domains = @()
+    foreach ($item in $items) {
+        $domain = Get-M365PropPath $item 'Domain'
+        if ($domain) { $domains += $domain }
+    }
+    if ($domains.Count -gt 0) { return ($domains -join "; ") }
+    return $null
+}
 
 try {
-    # Get external access policy
+    # Get tenant-level policies
     $externalAccessConfig = Get-CsTenantFederationConfiguration -ErrorAction SilentlyContinue
     $guestConfig = Get-CsTeamsGuestMessagingConfiguration -ErrorAction SilentlyContinue
     $guestCallingConfig = Get-CsTeamsGuestCallingConfiguration -ErrorAction SilentlyContinue
     $guestMeetingConfig = Get-CsTeamsGuestMeetingConfiguration -ErrorAction SilentlyContinue
-    
+
+    $externalAccessEnabled = [bool](Get-M365PropValue $externalAccessConfig 'AllowFederatedUsers')
+    $allowedDomains = Get-M365DomainList $externalAccessConfig 'AllowedDomains'
+    $blockedDomains = Get-M365DomainList $externalAccessConfig 'BlockedDomains'
+    $guestMessagingEnabled = Get-M365PropValue $guestConfig 'AllowUserChat'
+    $guestCallingEnabled = Get-M365PropValue $guestCallingConfig 'AllowPrivateCalling'
+    $guestMeetingEnabled = Get-M365PropValue $guestMeetingConfig 'AllowMeetNow'
+
     Write-Host "Retrieved tenant-level policies.`n" -ForegroundColor Green
-    
+
     # Get all teams
-    $teams = Get-Team
-    
-    Write-Host "Found $($teams.Count) team(s). Checking for guest members...`n" -ForegroundColor Green
-    
+    $teams = @(Get-Team)
+    $teamTotal = $teams.Count
+
+    Write-Host "Found $teamTotal team(s). Checking for guest members...`n" -ForegroundColor Green
+
     $progressCounter = 0
-    $teamsWithGuests = 0
-    
+
     foreach ($team in $teams) {
         $progressCounter++
-        Write-Progress -Activity "Analyzing Teams" -Status "Team $progressCounter of $($teams.Count): $($team.DisplayName)" -PercentComplete (($progressCounter / $teams.Count) * 100)
-        
+        if ($teamTotal -gt 0) {
+            Write-Progress -Activity "Analyzing Teams" -Status "Team $progressCounter of $teamTotal`: $(Get-M365PropValue $team 'DisplayName')" -PercentComplete (($progressCounter / $teamTotal) * 100)
+        }
+
         try {
-            $teamUsers = Get-TeamUser -GroupId $team.GroupId -ErrorAction SilentlyContinue
-            $guestUsers = $teamUsers | Where-Object { $_.Role -eq "guest" }
-            $guestCount = if ($guestUsers) { $guestUsers.Count } else { 0 }
-            
-            if ($guestCount -gt 0) {
-                $teamsWithGuests++
-            }
-            
+            $groupId = [string](Get-M365PropValue $team 'GroupId')
+            $teamUsers = @(Get-TeamUser -GroupId $groupId -ErrorAction SilentlyContinue)
+            $guestUsers = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Guest" })
+            $guestCount = $guestUsers.Count
+
+            if ($guestCount -gt 0) { $teamsWithGuests++ }
+
             # Filter if only showing teams with guests
-            if ($TeamsWithGuestsOnly -and $guestCount -eq 0) {
-                continue
-            }
-            
-            $guestEmails = if ($guestUsers) {
-                ($guestUsers | ForEach-Object { $_.User }) -join "; "
+            if ($TeamsWithGuestsOnly -and $guestCount -eq 0) { continue }
+
+            $guestEmails = if ($guestCount -gt 0) {
+                (@($guestUsers | ForEach-Object { Get-M365PropValue $_ 'User' }) | Where-Object { $_ }) -join "; "
             } else {
                 "None"
             }
-            
-            $obj = [PSCustomObject]@{
-                TeamName = $team.DisplayName
-                TeamVisibility = $team.Visibility
+
+            $results += [PSCustomObject]@{
+                TeamName = Get-M365PropValue $team 'DisplayName'
+                TeamVisibility = Get-M365PropValue $team 'Visibility'
                 GuestCount = $guestCount
                 HasGuests = ($guestCount -gt 0)
                 GuestUsers = $guestEmails
                 TotalMembers = $teamUsers.Count
-                ExternalAccessEnabled = $externalAccessConfig.AllowFederatedUsers
-                AllowedDomains = if ($externalAccessConfig.AllowedDomains) { ($externalAccessConfig.AllowedDomains.AllowedDomain.Domain -join "; ") } else { "All" }
-                BlockedDomains = if ($externalAccessConfig.BlockedDomains) { ($externalAccessConfig.BlockedDomains.BlockedDomain.Domain -join "; ") } else { "None" }
-                GuestMessagingEnabled = $guestConfig.AllowUserChat
-                GuestCallingEnabled = $guestCallingConfig.AllowPrivateCalling
-                GuestMeetingEnabled = $guestMeetingConfig.AllowMeetNow
-                GroupId = $team.GroupId
+                ExternalAccessEnabled = $externalAccessEnabled
+                AllowedDomains = if ($allowedDomains) { $allowedDomains } else { "All" }
+                BlockedDomains = if ($blockedDomains) { $blockedDomains } else { "None" }
+                GuestMessagingEnabled = $guestMessagingEnabled
+                GuestCallingEnabled = $guestCallingEnabled
+                GuestMeetingEnabled = $guestMeetingEnabled
+                GroupId = $groupId
             }
-            
-            $results += $obj
         }
         catch {
-            Write-Warning "Error processing team $($team.DisplayName): $_"
+            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
-    
+
     Write-Progress -Activity "Analyzing Teams" -Completed
 }
 catch {
-    Write-Host "Error retrieving Teams data: $_" -ForegroundColor Red
-    Disconnect-MicrosoftTeams | Out-Null
-    exit
+    Write-Host "Error retrieving Teams data: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Export and display results
 if ($results.Count -gt 0) {
+    $totalGuests = ($results | Measure-Object -Property GuestCount -Sum).Sum
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Teams External Access Summary:" -ForegroundColor Green
     Write-Host "  Total Teams Analyzed: $($results.Count)" -ForegroundColor White
     Write-Host "  Teams with Guest Members: $teamsWithGuests" -ForegroundColor Yellow
-    Write-Host "  Total Guest Users: $(($results | Measure-Object -Property GuestCount -Sum).Sum)" -ForegroundColor White
-    
+    Write-Host "  Total Guest Users: $totalGuests" -ForegroundColor White
+
     if ($ShowPolicyDetails) {
         Write-Host "`n  Tenant-Level External Access Settings:" -ForegroundColor Cyan
-        Write-Host "    External Access Enabled: $($externalAccessConfig.AllowFederatedUsers)" -ForegroundColor White
-        Write-Host "    Guest Messaging Enabled: $($guestConfig.AllowUserChat)" -ForegroundColor White
-        Write-Host "    Guest Calling Enabled: $($guestCallingConfig.AllowPrivateCalling)" -ForegroundColor White
+        Write-Host "    External Access Enabled: $externalAccessEnabled" -ForegroundColor White
+        Write-Host "    Guest Messaging Enabled: $guestMessagingEnabled" -ForegroundColor White
+        Write-Host "    Guest Calling Enabled: $guestCallingEnabled" -ForegroundColor White
     }
-    
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table TeamName, GuestCount, HasGuests, ExternalAccessEnabled -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+
+    $extCols = @(
+        @{ Name='TeamName'; Label='Ekip adı' },
+        @{ Name='TeamVisibility'; Label='Görünürlük' },
+        @{ Name='GuestCount'; Label='Konuk sayısı' },
+        @{ Name='HasGuests'; Label='Konuk var' },
+        @{ Name='GuestUsers'; Label='Konuk kullanıcılar' },
+        @{ Name='TotalMembers'; Label='Toplam üye' },
+        @{ Name='ExternalAccessEnabled'; Label='Harici erişim etkin' },
+        @{ Name='AllowedDomains'; Label='İzinli alan adları' },
+        @{ Name='BlockedDomains'; Label='Engelli alan adları' },
+        @{ Name='GuestMessagingEnabled'; Label='Konuk mesajlaşma' },
+        @{ Name='GuestCallingEnabled'; Label='Konuk arama' },
+        @{ Name='GuestMeetingEnabled'; Label='Konuk toplantı' },
+        @{ Name='GroupId'; Label='Grup kimliği' }
+    )
+    $extSummary = @(
+        @{ Label='Ekip'; Value=$results.Count },
+        @{ Label='Konuklu ekip'; Value=$teamsWithGuests; Tone=$(if ($teamsWithGuests -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Toplam konuk'; Value=$totalGuests; Tone='info' },
+        @{ Label='Harici erişim'; Value=$externalAccessEnabled; Tone=$(if ($externalAccessEnabled) { 'ok' } else { 'info' }) }
+    )
+    $extNotes = @(
+        'Konuk erişimini ve harici federasyon ayarlarını kurumsal güvenlik politikasına göre düzenli gözden geçirin.',
+        'İzinli/engelli alan adı listeleri kiracı genelindedir ve her satırda aynı değeri gösterir.'
+    )
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft Teams Harici Erişim Raporu' `
+        -Subtitle 'Konuk erişimi ve kiracı düzeyinde federasyon ayarları' `
+        -BaseName 'Teams_Harici_Erisim' `
+        -Columns $extCols -Summary $extSummary -Notes $extNotes `
+        -BadgeRules @{ HasGuests = @{ 'True' = 'warn'; 'False' = 'ok' }; ExternalAccessEnabled = @{ 'True' = 'ok'; 'False' = 'info' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No teams found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Teams..." -ForegroundColor Cyan
-Disconnect-MicrosoftTeams | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

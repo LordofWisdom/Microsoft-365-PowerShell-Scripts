@@ -1,126 +1,157 @@
-<#
-.SYNOPSIS
-    Generates a per-user authentication method registration report for the tenant
-    from Microsoft Entra ID (Azure AD).
+﻿<#
+====================================================================================
+Script Name: 75-Get-AzureADAuthenticationMethodsReport.ps1
+Description: Per-user authentication method registration report (Entra ID)
+Version: 3.0
+Last Updated: 2026-07-15
+====================================================================================
 
-.DESCRIPTION
-    Connects to Microsoft Graph and retrieves authentication method registration
-    details for every user via Get-MgReportAuthenticationMethodUserRegistrationDetail.
-    Each user becomes one row describing their SSPR and MFA registration/capability
-    status, passwordless capability, the authentication methods they have registered,
-    and their system-preferred / user-preferred method settings. The result set is
-    exported to a timestamped CSV file.
+REQUIREMENTS:
+• PowerShell 5.1 or higher
+• Microsoft.Graph.Reports, Microsoft.Graph.Authentication
+• AuditLog.Read.All (delegated) and a supported Entra role (Reports Reader vb.)
 
-    This report reflects the tenant's registration data as last aggregated by
-    Microsoft Entra; values may lag real-time changes by up to a few hours.
-
-.PARAMETER ExportPath
-    Path to the CSV file that will be created. Defaults to a timestamped file name
-    in the current directory (Report_75_yyyyMMdd_HHmmss.csv).
-
-.EXAMPLE
-    .\75-Get-AzureADAuthenticationMethodsReport.ps1
-    Generates the report using the default timestamped output path.
-
-.EXAMPLE
-    .\75-Get-AzureADAuthenticationMethodsReport.ps1 -ExportPath 'C:\Reports\AuthMethods.csv'
-    Generates the report and writes it to the specified path.
-
-.NOTES
-    Author:        Ryan Adams
-    Version:       3.0
-    Last Updated:  2026-07-13
-    Requires:      Microsoft.Graph.Reports, Microsoft.Graph.Authentication
-    Permissions:   AuditLog.Read.All (delegated, admin-consented)
-    Note:          The signed-in account must also hold a supported Microsoft Entra
-                   role (for example Reports Reader, Security Reader, or Global Reader)
-                   to read authentication method registration details.
-
-.OUTPUTS
-    None. This script writes a CSV file to disk and displays progress to the host.
+====================================================================================
 #>
 
 #Requires -Version 5.1
 
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_75_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n================================================================================`n" -ForegroundColor Cyan
-Write-Host "Azure AD Authentication Methods Report" -ForegroundColor Green
+Write-Host "Entra ID Authentication Methods Report" -ForegroundColor Green
 Write-Host "================================================================================`n" -ForegroundColor Cyan
 
-# Ensure the required Microsoft Graph modules are available
-$requiredModules = @('Microsoft.Graph.Reports','Microsoft.Graph.Authentication')
-foreach ($requiredModule in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-        $install = Read-Host "Required module '$requiredModule' is not installed. Install it now? (Y/N)"
-        if ($install -match '^[Yy]$') {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed $requiredModule.`n" -ForegroundColor Green
-        } else {
-            Write-Host "Cannot continue without $requiredModule. Exiting." -ForegroundColor Red
-            exit
-        }
-    }
+try {
+    Assert-M365Modules -Modules @('Microsoft.Graph.Reports','Microsoft.Graph.Authentication')
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "AuditLog.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed to connect to Microsoft Graph: $_" -ForegroundColor Red
-    exit
+    $null = Connect-M365GraphService -Scopes @('AuditLog.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Retrieving authentication method registration details..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $registrationDetails = Get-MgReportAuthenticationMethodUserRegistrationDetail -All -ErrorAction Stop
-    Write-Host "Retrieved $($registrationDetails.Count) user registration record(s).`n" -ForegroundColor Green
+    $registrationDetails = @(Get-MgReportAuthenticationMethodUserRegistrationDetail -All -ErrorAction Stop)
+    $userTotal = $registrationDetails.Count
+    Write-Host "Retrieved $userTotal user registration record(s).`n" -ForegroundColor Green
 
     foreach ($detail in $registrationDetails) {
-        $methods = if ($detail.MethodsRegistered) { ($detail.MethodsRegistered -join '; ') } else { '' }
-        $systemPreferred = if ($detail.SystemPreferredAuthenticationMethods) { ($detail.SystemPreferredAuthenticationMethods -join '; ') } else { '' }
+        $methodsRegistered = @(Get-M365PropValue $detail 'MethodsRegistered' | Where-Object { $null -ne $_ })
+        $systemPreferred = @(Get-M365PropValue $detail 'SystemPreferredAuthenticationMethods' | Where-Object { $null -ne $_ })
 
         $script:Results += [PSCustomObject]@{
-            UserPrincipalName                             = $detail.UserPrincipalName
-            UserDisplayName                               = $detail.UserDisplayName
-            UserType                                      = $detail.UserType
-            IsAdmin                                       = $detail.IsAdmin
-            IsSsprRegistered                              = $detail.IsSsprRegistered
-            IsSsprEnabled                                 = $detail.IsSsprEnabled
-            IsSsprCapable                                 = $detail.IsSsprCapable
-            IsMfaRegistered                               = $detail.IsMfaRegistered
-            IsMfaCapable                                  = $detail.IsMfaCapable
-            IsPasswordlessCapable                         = $detail.IsPasswordlessCapable
-            MethodsRegistered                             = $methods
-            IsSystemPreferredAuthenticationMethodEnabled  = $detail.IsSystemPreferredAuthenticationMethodEnabled
-            SystemPreferredAuthenticationMethods          = $systemPreferred
-            UserPreferredMethodForSecondaryAuthentication = $detail.UserPreferredMethodForSecondaryAuthentication
-            LastUpdatedDateTime                           = $detail.LastUpdatedDateTime
+            UserPrincipalName = Get-M365PropValue $detail 'UserPrincipalName'
+            UserDisplayName = Get-M365PropValue $detail 'UserDisplayName'
+            UserType = Get-M365PropValue $detail 'UserType'
+            IsAdmin = Get-M365PropValue $detail 'IsAdmin'
+            IsSsprRegistered = Get-M365PropValue $detail 'IsSsprRegistered'
+            IsSsprEnabled = Get-M365PropValue $detail 'IsSsprEnabled'
+            IsSsprCapable = Get-M365PropValue $detail 'IsSsprCapable'
+            IsMfaRegistered = Get-M365PropValue $detail 'IsMfaRegistered'
+            IsMfaCapable = Get-M365PropValue $detail 'IsMfaCapable'
+            IsPasswordlessCapable = Get-M365PropValue $detail 'IsPasswordlessCapable'
+            MethodsRegistered = if ($methodsRegistered.Count -gt 0) { $methodsRegistered -join '; ' } else { '' }
+            IsSystemPreferredAuthenticationMethodEnabled = Get-M365PropValue $detail 'IsSystemPreferredAuthenticationMethodEnabled'
+            SystemPreferredAuthenticationMethods = if ($systemPreferred.Count -gt 0) { $systemPreferred -join '; ' } else { '' }
+            UserPreferredMethodForSecondaryAuthentication = Get-M365PropValue $detail 'UserPreferredMethodForSecondaryAuthentication'
+            LastUpdatedDateTime = Get-M365PropValue $detail 'LastUpdatedDateTime'
         }
     }
     Write-Host "Processing complete.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error retrieving authentication method registration details: $_" -ForegroundColor Red
-    Write-Host "Ensure the account has AuditLog.Read.All consent and a supported Entra role (e.g. Reports Reader)." -ForegroundColor Yellow
-    Disconnect-MgGraph | Out-Null
-    exit
+}
+catch {
+    Write-Host "Error retrieving registration details: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Ensure the account has AuditLog.Read.All consent and a supported Entra role.`n" -ForegroundColor Yellow
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n================================================================================`n" -ForegroundColor Cyan
+    $mfaRegistered = @($script:Results | Where-Object { $_.IsMfaRegistered -eq $true }).Count
+    $ssprRegistered = @($script:Results | Where-Object { $_.IsSsprRegistered -eq $true }).Count
+    $passwordless = @($script:Results | Where-Object { $_.IsPasswordlessCapable -eq $true }).Count
+    $adminsNoMfa = @($script:Results | Where-Object { $_.IsAdmin -eq $true -and $_.IsMfaRegistered -ne $true }).Count
+
     Write-Host "Summary: $($script:Results.Count) user record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-} else {
+    Write-Host "  MFA registered: $mfaRegistered / $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  SSPR registered: $ssprRegistered / $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Passwordless capable: $passwordless" -ForegroundColor White
+    Write-Host "  Admins without MFA: $adminsNoMfa" -ForegroundColor $(if ($adminsNoMfa -gt 0) { 'Red' } else { 'Green' })
+
+    $authCols = @(
+        @{ Name='UserPrincipalName'; Label='Kullanıcı (UPN)' },
+        @{ Name='UserDisplayName'; Label='Görünen ad' },
+        @{ Name='UserType'; Label='Kullanıcı türü' },
+        @{ Name='IsAdmin'; Label='Yönetici' },
+        @{ Name='IsSsprRegistered'; Label='SSPR kayıtlı' },
+        @{ Name='IsSsprEnabled'; Label='SSPR etkin' },
+        @{ Name='IsSsprCapable'; Label='SSPR yetenekli' },
+        @{ Name='IsMfaRegistered'; Label='MFA kayıtlı' },
+        @{ Name='IsMfaCapable'; Label='MFA yetenekli' },
+        @{ Name='IsPasswordlessCapable'; Label='Parolasız yetenekli' },
+        @{ Name='MethodsRegistered'; Label='Kayıtlı yöntemler' },
+        @{ Name='IsSystemPreferredAuthenticationMethodEnabled'; Label='Sistem tercihi etkin' },
+        @{ Name='SystemPreferredAuthenticationMethods'; Label='Sistem tercih yöntemleri' },
+        @{ Name='UserPreferredMethodForSecondaryAuthentication'; Label='Kullanıcı tercih yöntemi' },
+        @{ Name='LastUpdatedDateTime'; Label='Son güncelleme' }
+    )
+    $authSummary = @(
+        @{ Label='Kullanıcı'; Value=$script:Results.Count },
+        @{ Label='MFA kayıtlı'; Value=$mfaRegistered; Tone=$(if ($mfaRegistered -eq $script:Results.Count) { 'ok' } else { 'warn' }) },
+        @{ Label='SSPR kayıtlı'; Value=$ssprRegistered; Tone='info' },
+        @{ Label='Parolasız'; Value=$passwordless; Tone='info' },
+        @{ Label='MFA olmayan yönetici'; Value=$adminsNoMfa; Tone=$(if ($adminsNoMfa -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $authNotes = @(
+        'MFA kaydı olmayan yöneticileri derhal MFA''ya kaydedin; koşullu erişimle MFA zorunlu kılın.',
+        'Bu veri Entra ID tarafından saatler düzeyinde gecikmeli güncellenebilir.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Entra ID Kimlik Doğrulama Yöntemleri Raporu' `
+        -Subtitle 'Kullanıcı bazında MFA, SSPR ve parolasız kayıt durumu' `
+        -BaseName 'Entra_Kimlik_Dogrulama_Yontemleri' `
+        -Columns $authCols -Summary $authSummary -Notes $authNotes `
+        -BadgeRules @{ IsAdmin = @{ 'True' = 'info'; 'False' = '' }; IsMfaRegistered = @{ 'True' = 'ok'; 'False' = 'bad' }; IsSsprRegistered = @{ 'True' = 'ok'; 'False' = 'warn' }; IsPasswordlessCapable = @{ 'True' = 'ok'; 'False' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
     Write-Host "No authentication method registration details were returned." -ForegroundColor Yellow
 }
 
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect

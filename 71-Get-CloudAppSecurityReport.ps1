@@ -1,209 +1,166 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 71-Get-CloudAppSecurityReport.ps1
-Description: Production-ready M365 reporting script
+Description: Microsoft Defender for Cloud Apps uyarıları (Graph security/alerts_v2)
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
-
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• Microsoft.Graph.Authentication modülü
+• Graph izni: SecurityEvents.Read.All
 
 ====================================================================================
 #>
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_71_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Uyarı durumu filtresi")]
+    [ValidateSet("All","new","inProgress","resolved","dismissed")]
+    [string]$AlertStatus = "All",
 
-Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "Cloud App Security Report" -ForegroundColor Green
-Write-Host "==================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Bu günden eski uyarıları getir")]
+    [ValidateRange(1, 365)]
+    [int]$Days = 30,
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
 }
+. $script:CommonOutput
 
-Write-Host "Connecting..." -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Microsoft Defender for Cloud Apps Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('SecurityEvents.Read.All','SecurityAlert.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving Cloud App Security alerts..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "Cloud App Security Report"
-        ScriptNumber = 71
-        Generated = Get-Date
-        Status = "Production Ready"
+    $since = (Get-Date).AddDays(-$Days).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $uri = "https://graph.microsoft.com/beta/security/alerts_v2?`$filter=createdDateTime ge $since"
+    $alerts = @(Get-M365GraphAll -Uri $uri)
+
+    $cloudAlerts = @($alerts | Where-Object {
+        $src = [string](Get-M365PropValue $_ 'serviceSource')
+        $src -match 'Cloud App|CloudApp'
+    })
+
+    Write-Host "Found $($cloudAlerts.Count) Cloud App Security alert(s) in last $Days day(s).`n" -ForegroundColor Green
+
+    $progressCounter = 0
+    foreach ($a in $cloudAlerts) {
+        $progressCounter++
+        if ($cloudAlerts.Count -gt 0) {
+            Write-Progress -Activity "Processing Alerts" -Status "Alert $progressCounter of $($cloudAlerts.Count)" -PercentComplete (($progressCounter / $cloudAlerts.Count) * 100)
+        }
+
+        $status = [string](Get-M365PropValue $a 'status')
+        if ($AlertStatus -ne "All" -and $status -ne $AlertStatus) { continue }
+
+        $script:Results += [PSCustomObject]@{
+            AlertId = Get-M365PropValue $a 'id'
+            Title = Get-M365PropValue $a 'title'
+            Severity = Get-M365PropValue $a 'severity'
+            Status = $status
+            Category = Get-M365PropValue $a 'category'
+            ServiceSource = Get-M365PropValue $a 'serviceSource'
+            DetectionSource = Get-M365PropValue $a 'detectionSource'
+            CreatedDateTime = Get-M365PropValue $a 'createdDateTime'
+            LastUpdatedDateTime = Get-M365PropValue $a 'lastUpdateDateTime'
+            Description = Get-M365PropValue $a 'description'
+        }
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    Write-Progress -Activity "Processing Alerts" -Completed
+}
+catch {
+    Write-Host "Error retrieving alerts: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    $high = @($script:Results | Where-Object { $_.Severity -in @('high','critical') }).Count
+    $new = @($script:Results | Where-Object { $_.Status -eq 'new' }).Count
 
-Disconnect-MgGraph | Out-Null
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Cloud App Security Summary:" -ForegroundColor Green
+    Write-Host "  Total alerts: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  High/Critical: $high" -ForegroundColor Red
+    Write-Host "  New: $new" -ForegroundColor Yellow
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
+    $casCols = @(
+        @{ Name='Title'; Label='Uyarı başlığı' },
+        @{ Name='Severity'; Label='Önem' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='Category'; Label='Kategori' },
+        @{ Name='DetectionSource'; Label='Tespit kaynağı' },
+        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
+        @{ Name='LastUpdatedDateTime'; Label='Son güncelleme' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='AlertId'; Label='Uyarı kimliği' }
+    )
+    $casSummary = @(
+        @{ Label='Uyarı'; Value=$script:Results.Count },
+        @{ Label='Yüksek/Kritik'; Value=$high; Tone=$(if ($high -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Yeni'; Value=$new; Tone=$(if ($new -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $casNotes = @(
+        'Cloud App Security uyarıları Graph security/alerts_v2 üzerinden okunur; bulut uygulama envanteri MDA portalındadır.',
+        'Gölge BT (shadow IT) ve riskli OAuth uygulamaları için uygulama denetimi ilkelerini gözden geçirin.'
+    )
 
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Defender for Cloud Apps Uyarı Raporu' `
+        -Subtitle "Son $Days gün içindeki bulut uygulama güvenliği uyarıları" `
+        -BaseName 'Cloud_Apps_Uyarilari' `
+        -Columns $casCols -Summary $casSummary -Notes $casNotes `
+        -BadgeRules @{
+            Severity = @{ 'high' = 'bad'; 'critical' = 'bad'; 'medium' = 'warn'; 'low' = 'info' }
+            Status = @{ 'new' = 'warn'; 'inProgress' = 'info'; 'resolved' = 'ok'; 'dismissed' = '' }
+        } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No Cloud App Security alerts found in the selected period." -ForegroundColor Yellow
 }
-Write-Host "Script 71 completed.`n" -ForegroundColor Green
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

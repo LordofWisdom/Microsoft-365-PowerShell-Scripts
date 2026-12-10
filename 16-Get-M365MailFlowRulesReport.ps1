@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 16-Get-M365MailFlowRulesReport.ps1
 Description: Production-ready M365 reporting script
@@ -27,54 +27,53 @@ param(
     
     [Parameter(Mandatory=$false)]
     [switch]$SecurityRulesOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Mail_Flow_Rules_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Mail Flow Rules Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-# Connect to Exchange Online
+# Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 
 try {
-    # UseRPSSession avoids authentication broker issues
-    Connect-ExchangeOnline -ShowBanner:$false -ErrorAction Stop
-    Write-Host "Successfully connected to Exchange Online.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online. Error: $_" -ForegroundColor Red
+    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit
+    exit 1
 }
 
 # Retrieve transport rules
@@ -90,13 +89,13 @@ try {
         $rules = $rules | Where-Object { $_.Name -like "*$RuleName*" }
     }
     
-    Write-Host "Found $($rules.Count) mail flow rule(s). Analyzing configurations...`n" -ForegroundColor Green
+    Write-Host "Found $(@($rules).Count) mail flow rule(s). Analyzing configurations...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($rule in $rules) {
         $progressCounter++
-        Write-Progress -Activity "Processing Mail Flow Rules" -Status "Rule $progressCounter of $($rules.Count): $($rule.Name)" -PercentComplete (($progressCounter / $rules.Count) * 100)
+        Write-Progress -Activity "Processing Mail Flow Rules" -Status "Rule $progressCounter of $(@($rules).Count): $($rule.Name)" -PercentComplete (($progressCounter / @($rules).Count) * 100)
         
         # Filter by state
         if ($EnabledOnly -and $rule.State -ne "Enabled") {
@@ -194,8 +193,7 @@ try {
 }
 catch {
     Write-Host "Error retrieving transport rules: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export and display results
@@ -205,7 +203,7 @@ if ($results.Count -gt 0) {
     Write-Host "  Total Rules: $($results.Count)" -ForegroundColor White
     Write-Host "  Enabled Rules: $enabledCount" -ForegroundColor Green
     Write-Host "  Disabled Rules: $disabledCount" -ForegroundColor Yellow
-    Write-Host "  Security-Focused Rules: $(($results | Where-Object { $_.IsSecurityRule -eq $true }).Count)" -ForegroundColor Cyan
+    Write-Host "  Security-Focused Rules: $(@($results | Where-Object { $_.IsSecurityRule -eq $true }).Count)" -ForegroundColor Cyan
     
     # Category breakdown
     Write-Host "`n  Rules by Category:" -ForegroundColor Cyan
@@ -213,25 +211,40 @@ if ($results.Count -gt 0) {
         Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table RuleName, State, Priority, Category, Mode -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $flowCols = @(
+        @{ Name='RuleName'; Label='Kural adı' },
+        @{ Name='State'; Label='Durum' },
+        @{ Name='Priority'; Label='Öncelik' },
+        @{ Name='Category'; Label='Kategori' },
+        @{ Name='Mode'; Label='Mod' },
+        @{ Name='Conditions'; Label='Koşullar' },
+        @{ Name='Exceptions'; Label='İstisnalar' },
+        @{ Name='Actions'; Label='Eylemler' },
+        @{ Name='Comments'; Label='Açıklama' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='WhenChanged'; Label='Son değişiklik' },
+        @{ Name='IsSecurityRule'; Label='Güvenlik kuralı' }
+    )
+    $flowSummary = @(
+        @{ Label='Toplam kural'; Value=$results.Count },
+        @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
+        @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Güvenlik odaklı'; Value=@($results | Where-Object { $_.IsSecurityRule -eq $true }).Count; Tone='info' }
+    )
+    $flowNotes = @('Posta akışı kurallarını düzenli gözden geçirin; gereksiz/devre dışı kuralları temizleyin.')
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Posta Akışı Kuralları Raporu' `
+        -Subtitle 'Transport (mail flow) kuralları ve yapılandırma özeti' `
+        -BaseName 'M365_Posta_Akisi_Kurallari' `
+        -Columns $flowCols -Summary $flowSummary -Notes $flowNotes `
+        -BadgeRules @{ State = @{ 'Enabled' = 'ok'; 'Disabled' = 'warn' }; IsSecurityRule = @{ 'True' = 'info'; 'False' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No mail flow rules found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Exchange Online..." -ForegroundColor Cyan
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

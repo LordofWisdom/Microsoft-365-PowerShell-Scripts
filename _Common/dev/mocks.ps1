@@ -1,0 +1,1223 @@
+﻿#requires -Version 5.1
+<#
+    Graph / Exchange cmdlet sahteleri (offline test icin).
+    Rapor scriptlerini gercek tenant olmadan calistirmaya yarar.
+    Kullanim:
+        . _Common\dev\mocks.ps1
+        & .\02-Get-M365InactiveUsersReport.ps1 -NoPrompt -OutputDirectory $env:TEMP\m365test
+    Not: SKU/kullanici GUID'leri sabit literal'dir (kapsam sorunu olmasin diye).
+#>
+$ErrorActionPreference = 'Stop'
+
+# Sabit test kimlikleri (fonksiyonlar icinde literal olarak kullanilir)
+
+function Get-Module {
+    param($Name, [switch]$ListAvailable)
+    [pscustomobject]@{ Name = $Name; Version = [version]'9.9.9' }
+}
+function Connect-MgGraph { param($Scopes, [switch]$NoWelcome, $ErrorAction) }
+function Disconnect-MgGraph { param($ErrorAction) }
+function Get-MgContext {
+    param($ErrorAction)
+    [pscustomobject]@{ Account = 'admin@contoso.com'; TenantId = '11111111-2222-3333-4444-555555555555' }
+}
+function Get-MgOrganization {
+    param($Property, $ErrorAction)
+    @([pscustomobject]@{ DisplayName = 'Contoso Ltd.'; Id = '11111111-2222-3333-4444-555555555555'; InitialDomain = 'contoso.onmicrosoft.com'; OnPremisesSyncEnabled = $true; OnPremisesLastSyncDateTime = (Get-Date).AddMinutes(-30) })
+}
+
+# --- Lisans SKU'lari -----------------------------------------------------------
+function Get-MgSubscribedSku {
+    param([switch]$All, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            SkuId = 'a1111111-1111-1111-1111-111111111111'; SkuPartNumber = 'SPB'; ConsumedUnits = 8
+            PrepaidUnits = [pscustomobject]@{ Enabled = 10; Suspended = 0; Warning = 0 }
+            ServicePlans = @(
+                [pscustomobject]@{ ServicePlanName = 'EXCHANGE_S_STANDARD'; ProvisioningStatus = 'Success' },
+                [pscustomobject]@{ ServicePlanName = 'TEAMS1'; ProvisioningStatus = 'Success' }
+            )
+        },
+        [pscustomobject]@{
+            SkuId = 'b2222222-2222-2222-2222-222222222222'; SkuPartNumber = 'O365_BUSINESS_PREMIUM'; ConsumedUnits = 2
+            PrepaidUnits = [pscustomobject]@{ Enabled = 5; Suspended = 0; Warning = 0 }
+            ServicePlans = @()
+        }
+    )
+}
+
+# --- Kullanicilar ---------------------------------------------------------------
+function New-MockUser {
+    param(
+        $Id, $Name, $Upn, [bool]$Enabled, $Licenses = @(),
+        $LastSignIn, $LastNonInteractive, $Created, $Dept = '', $Title = '', $Mail = ''
+    )
+    $s = $null
+    if ($LastSignIn -or $LastNonInteractive) {
+        $s = [pscustomobject]@{
+            LastSignInDateTime               = $LastSignIn
+            LastNonInteractiveSignInDateTime = $LastNonInteractive
+        }
+    }
+    $lic = @()
+    foreach ($l in $Licenses) { $lic += [pscustomobject]@{ SkuId = $l } }
+    [pscustomobject]@{
+        Id = $Id; DisplayName = $Name; UserPrincipalName = $Upn; AccountEnabled = $Enabled
+        UserType = 'Member'; Mail = $Mail; Department = $Dept; JobTitle = $Title; OfficeLocation = ''
+        CreatedDateTime = $Created
+        AssignedLicenses = $lic
+        LicenseAssignmentStates = @()
+        SignInActivity = $s
+        OnPremisesSyncEnabled = $true
+        OnPremisesLastSyncDateTime = (Get-Date).AddHours(-2)
+        OnPremisesProvisioningErrors = @()
+        OnPremisesDomainName = 'contoso.local'
+        OnPremisesSamAccountName = ($Upn -split '@')[0]
+        OnPremisesDistinguishedName = "CN=$Name,OU=Users,DC=contoso,DC=local"
+        OnPremisesImmutableId = $Id
+    }
+}
+
+function Get-MgUser {
+    param($UserId, $Filter, $ConsistencyLevel, $CountVariable, [switch]$All, $Property, $Top, $ErrorAction)
+    $allUsers = @(
+        New-MockUser -Id '1' -Name 'Ayşe Yılmaz' -Upn 'ayse@contoso.com' -Enabled $true `
+            -Licenses @('a1111111-1111-1111-1111-111111111111') -LastSignIn (Get-Date).AddDays(-200) -LastNonInteractive (Get-Date).AddDays(-150) `
+            -Created (Get-Date).AddDays(-400) -Dept 'Rezervasyon' -Title 'Uzman' -Mail 'ayse@contoso.com'
+        New-MockUser -Id '2' -Name 'Mehmet Demir' -Upn 'mehmet@contoso.com' -Enabled $false `
+            -Licenses @('a1111111-1111-1111-1111-111111111111', 'b2222222-2222-2222-2222-222222222222') -Created (Get-Date).AddDays(-30) `
+            -Dept 'Muhasebe' -Title 'Muhasebeci' -Mail 'mehmet@contoso.com'
+        New-MockUser -Id '3' -Name 'Zeynep Kaya' -Upn 'zeynep@contoso.com' -Enabled $true `
+            -Licenses @() -LastSignIn (Get-Date).AddDays(-10) -Created (Get-Date).AddDays(-90) `
+            -Dept 'Satış' -Title 'Satış Temsilcisi' -Mail 'zeynep@contoso.com'
+        [pscustomobject]@{
+            Id = 'g1'; DisplayName = 'Partner Kullanıcı'; UserPrincipalName = 'partner_example.com#EXT#@contoso.onmicrosoft.com'
+            UserType = 'Guest'; Mail = 'partner@example.com'; AccountEnabled = $true; ExternalUserState = 'Accepted'
+            CompanyName = 'Partner Ltd.'; CreatedDateTime = (Get-Date).AddDays(-200)
+            SignInActivity = [pscustomobject]@{ LastSignInDateTime = (Get-Date).AddDays(-120); LastNonInteractiveSignInDateTime = (Get-Date).AddDays(-110) }
+            AssignedLicenses = @(); LicenseAssignmentStates = @(); Department = ''; JobTitle = ''; OfficeLocation = ''
+        }
+        [pscustomobject]@{
+            Id = 'g2'; DisplayName = 'Danışman Kullanıcı'; UserPrincipalName = 'danisman_example.org#EXT#@contoso.onmicrosoft.com'
+            UserType = 'Guest'; Mail = 'danisman@example.org'; AccountEnabled = $true; ExternalUserState = 'PendingAcceptance'
+            CompanyName = 'Danışman A.Ş.'; CreatedDateTime = (Get-Date).AddDays(-20)
+            SignInActivity = [pscustomobject]@{ LastSignInDateTime = (Get-Date).AddDays(-5); LastNonInteractiveSignInDateTime = (Get-Date).AddDays(-5) }
+            AssignedLicenses = @(); LicenseAssignmentStates = @(); Department = ''; JobTitle = ''; OfficeLocation = ''
+        }
+    )
+    if ($UserId) {
+        return @($allUsers | Where-Object { $_.Id -eq $UserId -or $_.UserPrincipalName -eq $UserId })
+    }
+    return $allUsers
+}
+
+# --- Gruplar --------------------------------------------------------------------
+function Get-MgGroup {
+    param($GroupId, $Filter, [switch]$All, $Property, $ErrorAction)
+    $allGroups = @(
+        [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); Visibility = 'Private' },
+        [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
+    )
+    if ($GroupId) { return @($allGroups | Where-Object { $_.Id -eq $GroupId }) }
+    return $allGroups
+}
+
+# --- Dizin rolleri --------------------------------------------------------------
+function Get-MgDirectoryRole {
+    param($DirectoryRoleId, $Filter, [switch]$All, $Property, $ErrorAction)
+    $allRoles = @(
+        [pscustomobject]@{ Id = 'role1'; DisplayName = 'Global Administrator'; Description = 'Global admin'; RoleTemplateId = 'rt1' },
+        [pscustomobject]@{ Id = 'role2'; DisplayName = 'User Administrator'; Description = 'User admin'; RoleTemplateId = 'rt2' }
+    )
+    if ($Filter -and $Filter -match "Global Administrator") { return @($allRoles | Where-Object { $_.DisplayName -eq 'Global Administrator' }) }
+    return $allRoles
+}
+function Get-MgDirectoryRoleMember {
+    param($DirectoryRoleId, [switch]$All, $Property, $ErrorAction)
+    if ($DirectoryRoleId -eq 'role1') {
+        @(
+            [pscustomobject]@{ Id = '1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user' } },
+            [pscustomobject]@{ Id = 'g1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.group' } }
+        )
+    }
+    else {
+        @([pscustomobject]@{ Id = '3'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user' } })
+    }
+}
+function Get-MgGroupSetting {
+    param([switch]$All, $Property, $ErrorAction)
+    @([pscustomobject]@{
+        Id = 'setting-1'; DisplayName = 'Group.Unified'
+        Values = @(
+            [pscustomobject]@{ Name = 'ExpirationRequired'; Value = 'True' },
+            [pscustomobject]@{ Name = 'GroupLifetimeInDays'; Value = '180' }
+        )
+    })
+}
+function Get-MgUserMemberOf {
+    param($UserId, [switch]$All, $Property, $ErrorAction)
+    if ($UserId -eq 'g1') {
+        return @([pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; '@odata.type' = '#microsoft.graph.group' })
+    }
+    return @()
+}
+function Get-MgGroupMember {
+    param($GroupId, [switch]$All, $Property, $ErrorAction)
+    @([pscustomobject]@{ Id = '1' }, [pscustomobject]@{ Id = '3' })
+}
+function Get-MgGroupOwner {
+    param($GroupId, [switch]$All, $Property, $ErrorAction)
+    if ($GroupId -eq 'g1') { @([pscustomobject]@{ Id = '1' }) } else { @() }
+}
+
+# --- B2B / Identity Protection --------------------------------------------------
+function Get-MgPolicyAuthorizationPolicy {
+    param($Property, $ErrorAction)
+    [pscustomobject]@{
+        GuestUserRoleId = '2af84b1e-32c8-42b7-82bc-daa82404023b'
+        AllowInvitesFrom = 'everyone'
+        AllowedToSignUpEmailBasedSubscriptions = $false
+    }
+}
+function Get-MgPolicyExternalIdentitiesPolicy {
+    param($Property, $ErrorAction)
+    [pscustomobject]@{ AllowExternalIdentitiesToLeave = $true }
+}
+function Get-MgPolicyCrossTenantAccessPolicyDefault {
+    param($Property, $ErrorAction)
+    [pscustomobject]@{
+        InboundTrust = [pscustomobject]@{ IsCompliantDeviceAccepted = $true; IsHybridAzureADJoinedDeviceAccepted = $false }
+        B2BCollaborationOutbound = [pscustomobject]@{ Applications = [pscustomobject]@{ AccessType = 'allowed' } }
+    }
+}
+function Get-MgRiskyUser {
+    param([switch]$All, $Filter, $Property, $ErrorAction)
+    @(
+        [pscustomobject]@{ UserDisplayName = 'Ayşe Yılmaz'; UserPrincipalName = 'ayse@contoso.com'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'; RiskLastUpdatedDateTime = (Get-Date).AddDays(-1) },
+        [pscustomobject]@{ UserDisplayName = 'Mehmet Demir'; UserPrincipalName = 'mehmet@contoso.com'; RiskLevel = 'medium'; RiskState = 'remediated'; RiskDetail = 'userPassedMfa'; RiskLastUpdatedDateTime = (Get-Date).AddDays(-3) }
+    )
+}
+function Get-MgRiskDetection {
+    param([switch]$All, $Filter, $Property, $ErrorAction)
+    @(
+        [pscustomobject]@{ RiskEventType = 'unlikelyTravel'; RiskState = 'atRisk'; RiskLevel = 'high'; UserPrincipalName = 'ayse@contoso.com'; DetectionTimingType = 'offline'; AdditionalInfo = 'Beklenmedik konum'; DetectedDateTime = (Get-Date).AddDays(-2); Location = [pscustomobject]@{ City = 'İstanbul' }; IpAddress = '203.0.113.5'; Source = 'IdentityProtection' },
+        [pscustomobject]@{ RiskEventType = 'anonymizedIPAddress'; RiskState = 'dismissed'; RiskLevel = 'low'; UserPrincipalName = 'mehmet@contoso.com'; DetectionTimingType = 'realtime'; AdditionalInfo = ''; DetectedDateTime = (Get-Date).AddDays(-4); Location = $null; IpAddress = '198.51.100.9'; Source = 'IdentityProtection' }
+    )
+}
+
+# --- Giris gunlukleri (sign-in logs) --------------------------------------------
+function Get-MgAuditLogSignIn {
+    param($Filter, [switch]$All, $Property, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            CreatedDateTime = (Get-Date).AddHours(-2); UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'
+            AppDisplayName = 'Office 365'; ClientAppUsed = 'Browser'
+            DeviceDetail = [pscustomobject]@{ Browser = 'Edge'; OperatingSystem = 'Windows 11' }
+            Location = [pscustomobject]@{ City = 'İstanbul'; CountryOrRegion = 'TR' }
+            IpAddress = '203.0.113.5'
+            Status = [pscustomobject]@{ ErrorCode = 0; FailureReason = '' }
+            ConditionalAccessPolicies = @([pscustomobject]@{ DisplayName = 'Yöneticiler için MFA'; Result = 'success' })
+            IsInteractive = $true; RiskLevelDuringSignIn = 'none'; RiskState = 'none'; CorrelationId = 'c1'
+        },
+        [pscustomobject]@{
+            CreatedDateTime = (Get-Date).AddHours(-5); UserPrincipalName = 'mehmet@contoso.com'; UserDisplayName = 'Mehmet Demir'
+            AppDisplayName = 'Exchange Online'; ClientAppUsed = 'Mobile Apps and Desktop clients'
+            DeviceDetail = $null; Location = $null; IpAddress = '198.51.100.7'
+            Status = [pscustomobject]@{ ErrorCode = 50126; FailureReason = 'Invalid username or password' }
+            ConditionalAccessPolicies = @()
+            IsInteractive = $false; RiskLevelDuringSignIn = 'medium'; RiskState = 'atRisk'; CorrelationId = 'c2'
+        }
+    )
+}
+
+# --- Kosullu erisim ilkeleri ----------------------------------------------------
+function New-MockCaPolicy {
+    param($Id, $Name, $State, $Roles = @())
+    [pscustomobject]@{
+        Id = $Id; DisplayName = $Name; State = $State
+        CreatedDateTime = (Get-Date).AddDays(-200); ModifiedDateTime = (Get-Date).AddDays(-10)
+        Conditions = [pscustomobject]@{
+            Users = [pscustomobject]@{ IncludeUsers = @('All'); ExcludeUsers = @(); IncludeGroups = @(); ExcludeGroups = @(); IncludeRoles = $Roles; ExcludeRoles = @() }
+            Applications = [pscustomobject]@{ IncludeApplications = @('All'); ExcludeApplications = @() }
+            Platforms = [pscustomobject]@{ IncludePlatforms = @('all'); ExcludePlatforms = @() }
+            Locations = [pscustomobject]@{ IncludeLocations = @('All'); ExcludeLocations = @() }
+            ClientAppTypes = @('all'); SignInRiskLevels = @(); UserRiskLevels = @()
+        }
+        GrantControls = [pscustomobject]@{ BuiltInControls = @('mfa'); CustomAuthenticationFactors = @(); Operator = 'OR' }
+        SessionControls = [pscustomobject]@{ SignInFrequency = $null; PersistentBrowser = $null; CloudAppSecurity = $null; ApplicationEnforcedRestrictions = $null }
+    }
+}
+function Get-MgIdentityConditionalAccessPolicy {
+    param($PolicyId, [switch]$All, $Property, $ErrorAction)
+    @(
+        New-MockCaPolicy -Id 'p1' -Name 'Yöneticiler için MFA' -State 'enabled' -Roles @('Rol-1')
+        New-MockCaPolicy -Id 'p2' -Name 'Eski ilke' -State 'disabled'
+        New-MockCaPolicy -Id 'p3' -Name 'Rapor modu ilkesi' -State 'enabledForReportingButNotEnforced'
+    )
+}
+
+# --- Riskli oturum acmalar ------------------------------------------------------
+function Get-MgRiskySignIn {
+    param($Filter, [switch]$All, $Property, $ErrorAction)
+    @(
+        [pscustomobject]@{ UserPrincipalName = 'ayse@contoso.com'; UserId = '1'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'; RiskEventTypes = @('unlikelyTravel'); CreatedDateTime = (Get-Date).AddDays(-2); LastUpdatedDateTime = (Get-Date).AddDays(-1); IpAddress = '203.0.113.5'; Location = [pscustomobject]@{ City = 'İstanbul'; CountryOrRegion = 'TR' }; IsInteractive = $true; CorrelationId = 'c1' },
+        [pscustomobject]@{ UserPrincipalName = 'mehmet@contoso.com'; UserId = '2'; RiskLevel = 'medium'; RiskState = 'remediated'; RiskDetail = 'userPassedMfa'; RiskEventTypes = @('anonymizedIPAddress'); CreatedDateTime = (Get-Date).AddDays(-5); LastUpdatedDateTime = (Get-Date).AddDays(-4); IpAddress = '198.51.100.7'; Location = $null; IsInteractive = $false; CorrelationId = 'c2' }
+    )
+}
+
+function Get-MgUserAuthenticationMethod {
+    param($UserId, $ErrorAction)
+    if ($UserId -eq '1') {
+        @([pscustomobject]@{ AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.microsoftAuthenticatorAuthenticationMethod' } })
+    } else { @() }
+}
+
+# --- Exchange Online ------------------------------------------------------------
+function Connect-ExchangeOnline { param([switch]$ShowBanner, [switch]$UseRPSSession, $ErrorAction) }
+function Connect-IPPSSession { param([switch]$ShowBanner, $ErrorAction) }
+function Disconnect-IPPSSession { param([switch]$Confirm, $ErrorAction) }
+function Get-SupervisoryReviewPolicyV2 {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Name = 'Hassas Veri Gözetimi'; Enabled = $true; Comment = 'Kişisel veri anahtar sözcükleri'; CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-120); WhenChanged = (Get-Date).AddDays(-10); Reviewers = @('ayse@contoso.com'); Identity = 'srp-1' },
+        [pscustomobject]@{ Name = 'Eski Politika'; Enabled = $false; Comment = 'Devre dışı bırakıldı'; CreatedBy = 'eskiden@contoso.com'; LastModifiedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-400); WhenChanged = (Get-Date).AddDays(-200); Reviewers = @(); Identity = 'srp-2' }
+    )
+}
+function Get-InformationBarrierPolicy {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Name = 'Satış - Araştırma'; State = 'Active'; AssignedSegments = @('Satış', 'Araştırma'); Segment1 = 'Satış'; Segment2 = 'Araştırma'; Comment = 'Bilgi paylaşımı engeli'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-90); Guid = 'ibp-1' },
+        [pscustomobject]@{ Name = 'Eski Engel'; State = 'Inactive'; AssignedSegments = @('BT', 'Finans'); Segment1 = 'BT'; Segment2 = 'Finans'; Comment = 'Kullanım dışı'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-300); Guid = 'ibp-2' }
+    )
+}
+function Disconnect-ExchangeOnline { param([switch]$Confirm, $ErrorAction) }
+function Get-ConnectionInformation { param($ErrorAction) @() }
+function Get-JournalRule {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Kurumsal Günlük'; Enabled = $true; Scope = 'Global'; Recipient = 'journal@contoso.com'; JournalEmailAddress = 'journal@contoso.com'; FullReport = $false; LawfulInterception = $false; ExpiryDate = $null; Identity = 'jr1' })
+}
+function Get-MessageTrace {
+    param($StartDate, $EndDate, $PageSize, $SenderAddress, $RecipientAddress, $Status, $ErrorAction)
+    @(
+        [pscustomobject]@{ Received = (Get-Date).AddHours(-1); SenderAddress = 'ayse@contoso.com'; RecipientAddress = 'mehmet@contoso.com'; Subject = 'Toplantı'; Status = 'Delivered'; FromIP = '203.0.113.5'; ToIP = '198.51.100.8'; Size = '15 KB'; MessageId = 'm1'; MessageTraceId = 't1' },
+        [pscustomobject]@{ Received = (Get-Date).AddHours(-2); SenderAddress = 'zeynep@contoso.com'; RecipientAddress = 'yok@example.com'; Subject = 'Rapor'; Status = 'Failed'; FromIP = '203.0.113.6'; ToIP = ''; Size = '22 KB'; MessageId = 'm2'; MessageTraceId = 't2' }
+    )
+}
+function Get-Mailbox {
+    param($ResultSize, $RecipientTypeDetails, $Identity, $Filter, $ErrorAction)
+    @(
+        [pscustomobject]@{ DisplayName = 'Ayşe Yılmaz'; PrimarySmtpAddress = 'ayse@contoso.com'; UserPrincipalName = 'ayse@contoso.com'; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:disari@example.org'; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
+        [pscustomobject]@{ DisplayName = 'Satış Havuzu'; PrimarySmtpAddress = 'satis@contoso.com'; UserPrincipalName = 'satis@contoso.com'; RecipientTypeDetails = 'SharedMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = $null; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
+        [pscustomobject]@{ DisplayName = 'İç Yönlendirme'; PrimarySmtpAddress = 'ic@contoso.com'; UserPrincipalName = 'ic@contoso.com'; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:sef@contoso.com'; DeliverToMailboxAndForward = $true; GrantSendOnBehalfTo = @('onbehalf@contoso.com'); ArchiveStatus = 'Active'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $true }
+    )
+}
+function Get-HostedContentFilterPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; QuarantineRetentionPeriod = 30; EnableEndUserSpamNotifications = $true; Identity = 'Default' })
+}
+function Get-HostedOutboundSpamFilterPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; RecipientLimitExternalPerHour = 500; RecipientLimitInternalPerHour = 1000; ActionWhenThresholdReached = 'BlockUser'; AutoForwardingMode = 'Automatic'; Identity = 'Default' })
+}
+function Get-MalwareFilterPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; EnableFileFilter = $true; FileTypes = @('exe', 'js'); ZapEnabled = $true; Action = 'DeleteMessage'; Identity = 'Default' })
+}
+function Get-TransportConfig {
+    param($ErrorAction)
+    [pscustomobject]@{ SmtpClientAuthenticationDisabled = $true; RejectDirectSend = $false; ExternalPostmasterAddress = 'postmaster@contoso.com' }
+}
+function Get-SafeLinksPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Default SafeLinks'; IsEnabled = $true; TrackClicks = $true; AllowClickThrough = $false; ScanUrls = $true; EnableForInternalSenders = $true; Priority = 0; AppliedTo = @('All') })
+}
+function Get-SafeAttachmentPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Default SafeAttachments'; Enable = $true; Action = 'Block'; Redirect = $false; RedirectAddress = $null; Priority = 0; AppliedTo = @('All') })
+}
+function Get-AntiPhishPolicy {
+    param($ErrorAction)
+    @([pscustomobject]@{ Name = 'Default AntiPhish'; Enabled = $true; EnableMailboxIntelligence = $true; EnableSpoofIntelligence = $true; PhishThresholdLevel = 2; TargetedUserProtectionAction = 'NoAction'; Priority = 0 })
+}
+function Get-QuarantineMessage {
+    param($StartReceivedDate, $EndReceivedDate, $PageSize, $RecipientAddress, $ErrorAction)
+    @(
+        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-1); SenderAddress = 'spam@example.com'; RecipientAddress = @('ayse@contoso.com'); Subject = 'Şüpheli teklif'; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '12 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q1' },
+        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-2); SenderAddress = 'bad@example.net'; RecipientAddress = @('mehmet@contoso.com'); Subject = 'Fatura'; QuarantineTypes = @('Malware'); PolicyName = 'Default'; PolicyType = 'Malware'; Direction = 'Inbound'; Size = '34 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q2' }
+    )
+}
+function New-MockTransportRule {
+    param($Name, $State, $Priority)
+    [pscustomobject]@{
+        Name = $Name; State = $State; Priority = $Priority; Mode = 'Enforce'
+        From = $null; FromMemberOf = $null; SentTo = $null; SentToMemberOf = $null
+        SubjectContainsWords = @(); SubjectOrBodyContainsWords = @(); AttachmentExtensionMatchesWords = @()
+        FromScope = 'NotInOrganization'; SentToScope = 'InOrganization'
+        ExceptIfFrom = @(); ExceptIfSentTo = @()
+        RejectMessageReasonText = $null; DeleteMessage = $false; Quarantine = $false
+        RedirectMessageTo = @(); BlindCopyTo = @(); ModifySubject = $null; PrependSubject = $null
+        SetSCL = $null; ApplyClassification = $null; ApplyHtmlDisclaimerText = $null
+        SetHeaderName = $null; SetHeaderValue = $null
+        Comments = ''; CreatedBy = 'admin@contoso.com'; WhenChanged = (Get-Date).AddDays(-10)
+        RuleVersion = '15.0'; Identity = $Name
+    }
+}
+function Get-TransportRule {
+    param($ErrorAction)
+    @(
+        New-MockTransportRule -Name 'Harici göndereni engelle' -State 'Enabled' -Priority 0
+        New-MockTransportRule -Name 'İmza ekle' -State 'Disabled' -Priority 1
+    )
+}
+function Get-Place {
+    param($Identity, $ErrorAction)
+    [pscustomobject]@{ City = 'İstanbul'; Building = 'Merkez'; Capacity = 12 }
+}
+function Get-CalendarProcessing {
+    param($Identity, $ErrorAction)
+    [pscustomobject]@{
+        AutomateProcessing = 'AutoAccept'; AllowConflicts = $false; BookingWindowInDays = 180
+        MaximumDurationInMinutes = 1440; ResourceDelegates = @('ayse@contoso.com')
+        AllBookInPolicy = $true; BookInPolicy = @(); RequestInPolicy = @()
+    }
+}
+function Search-UnifiedAuditLog {
+    param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $UserIds, $Operations, $RecordType, $ErrorAction)
+    @(
+        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-1); UserIds = 'ayse@contoso.com'; Operations = 'FileAccessed'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","UserId":"ayse@contoso.com","ClientIP":"203.0.113.5","ObjectId":"doc1","SiteUrl":"https://contoso.sharepoint.com"}' },
+        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"Workload":"Exchange","UserId":"mehmet@contoso.com"}' },
+        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-3); UserIds = 'admin@contoso.com'; Operations = 'Set-Mailbox'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":"Admin","Workload":"Exchange","ObjectId":"ayse@contoso.com","ClientIP":"10.0.0.5","UserAgent":"PowerShell","ResultStatus":"Success","Parameters":[{"Name":"ForwardingSmtpAddress","Value":"x"}]}' }
+    )
+}
+function Get-MailboxPermission {
+    param($Identity, $ErrorAction)
+    @([pscustomobject]@{ User = 'delege@contoso.com'; AccessRights = @('FullAccess'); IsInherited = $false; Deny = $false })
+}
+function Get-RecipientPermission {
+    param($Identity, $ErrorAction)
+    @([pscustomobject]@{ Trustee = 'sendas@contoso.com'; AccessRights = @('SendAs'); IsInherited = $false })
+}
+function Get-InboxRule {
+    param($Mailbox, [switch]$All, $ErrorAction)
+    if ($Mailbox -eq 'ayse@contoso.com') {
+        @([pscustomobject]@{ Name = 'Harici yönlendir'; Enabled = $true; ForwardTo = @('[SMTP:disari@example.com]'); ForwardAsAttachmentTo = @(); RedirectTo = @() })
+    }
+    elseif ($Mailbox -eq 'ic@contoso.com') {
+        @([pscustomobject]@{ Name = 'Şefe yönlendir'; Enabled = $true; ForwardTo = @('[SMTP:sef@contoso.com]'); ForwardAsAttachmentTo = @(); RedirectTo = @() })
+    }
+    else { @() }
+}
+function Get-MailboxStatistics {
+    param($Identity, [switch]$Archive, $ErrorAction)
+    [pscustomobject]@{
+        TotalItemSize        = '1.234 GB (1,325,000,000 bytes)'
+        TotalDeletedItemSize = '12 MB (12,582,912 bytes)'
+        ItemCount            = 4321
+        DeletedItemCount     = 42
+        LastLogonTime        = (Get-Date).AddDays(-3)
+        LastUserActionTime   = (Get-Date).AddDays(-2)
+        Database             = 'DB01'
+    }
+}
+
+# --- Power Platform --------------------------------------------------------------
+function Add-PowerAppsAccount { param($ErrorAction) }
+function Remove-PowerAppsAccount { param($ErrorAction) }
+function New-MockPpEnvironment {
+    param($Name, $Id, $Type, [bool]$IsDefault, $Region, $InstanceUrl)
+    [pscustomobject]@{
+        DisplayName = $Name
+        EnvironmentName = $Id
+        EnvironmentType = $Type
+        IsDefault = $IsDefault
+        Location = [pscustomobject]@{ Name = $Region }
+        CreatedTime = (Get-Date).AddDays(-300)
+        CreatedBy = [pscustomobject]@{ DisplayName = 'admin@contoso.com' }
+        SecurityGroupId = $null
+        States = [pscustomobject]@{
+            Management = [pscustomobject]@{ Id = 'Ready' }
+            Runtime    = [pscustomobject]@{ Id = 'Enabled' }
+        }
+        LinkedEnvironmentMetadata = if ($InstanceUrl) { [pscustomobject]@{ InstanceUrl = $InstanceUrl } } else { $null }
+    }
+}
+function Get-AdminPowerAppEnvironment {
+    param($EnvironmentName, $ErrorAction)
+    @(
+        New-MockPpEnvironment -Name 'Contoso (varsayılan)' -Id 'Default-1111' -Type 'Default' -IsDefault $true -Region 'Europe' -InstanceUrl ''
+        New-MockPpEnvironment -Name 'Üretim CRM' -Id 'Prod-2222' -Type 'Production' -IsDefault $false -Region 'Europe' -InstanceUrl 'https://contoso.crm4.dynamics.com'
+        New-MockPpEnvironment -Name 'Test Alanı' -Id 'Sandbox-3333' -Type 'Sandbox' -IsDefault $false -Region 'Europe' -InstanceUrl ''
+    )
+}
+function New-MockPpApp {
+    param($Name, $AppName, $Env, $AppType, [bool]$Published)
+    [pscustomobject]@{
+        DisplayName = $Name
+        AppName = $AppName
+        EnvironmentName = $Env
+        AppType = $AppType
+        Owner = [pscustomobject]@{ DisplayName = 'Ayşe Yılmaz'; Email = 'ayse@contoso.com' }
+        CreatedTime = (Get-Date).AddDays(-120)
+        LastModifiedTime = (Get-Date).AddDays(-5)
+        Internal = [pscustomobject]@{
+            properties = [pscustomobject]@{
+                displayName = $Name
+                appType = $AppType
+                lifeCycleId = if ($Published) { 'Published' } else { 'Draft' }
+                appVersion = '1.0.0'
+                description = 'Örnek uygulama'
+                connectionReferences = [pscustomobject]@{
+                    shared_office365 = [pscustomobject]@{ displayName = 'Office 365 Outlook' }
+                    shared_commondataservice = [pscustomobject]@{ displayName = 'Microsoft Dataverse' }
+                }
+            }
+        }
+    }
+}
+function Get-AdminPowerApp {
+    param($EnvironmentName, $ErrorAction)
+    @(
+        New-MockPpApp -Name 'İzin Talep' -AppName 'app-izin' -Env $EnvironmentName -AppType 'Canvas' -Published $true
+        New-MockPpApp -Name 'Satış Panosu' -AppName 'app-satis' -Env $EnvironmentName -AppType 'ModelDriven' -Published $false
+    )
+}
+function New-MockPpFlow {
+    param($Name, $FlowName, $Env, [bool]$Enabled, $State)
+    [pscustomobject]@{
+        DisplayName = $Name
+        FlowName = $FlowName
+        EnvironmentName = $Env
+        Enabled = $Enabled
+        FlowState = $State
+        CreatedTime = (Get-Date).AddDays(-90)
+        LastModifiedTime = (Get-Date).AddDays(-2)
+        CreatedBy = [pscustomobject]@{ DisplayName = 'Mehmet Demir' }
+        Internal = [pscustomobject]@{
+            properties = [pscustomobject]@{
+                creator = [pscustomobject]@{ userPrincipalName = 'mehmet@contoso.com' }
+                isManaged = $false
+                definitionSummary = [pscustomobject]@{
+                    triggers = @([pscustomobject]@{ type = 'Recurrence' })
+                }
+                connectionReferences = [pscustomobject]@{
+                    shared_office365 = [pscustomobject]@{ displayName = 'Office 365 Outlook' }
+                }
+            }
+        }
+    }
+}
+function Get-AdminFlow {
+    param($EnvironmentName, $ErrorAction)
+    @(
+        New-MockPpFlow -Name 'Günlük rapor' -FlowName 'flow-gunluk' -Env $EnvironmentName -Enabled $true -State 'Started'
+        New-MockPpFlow -Name 'Eski aktarım' -FlowName 'flow-eski' -Env $EnvironmentName -Enabled $false -State 'Stopped'
+    )
+}
+function Get-AdminPowerAppConnector {
+    param($EnvironmentName, $ErrorAction)
+    @([pscustomobject]@{ Name = 'shared_office365'; DisplayName = 'Office 365 Outlook' })
+}
+function Get-AdminDlpPolicy {
+    param($EnvironmentName, $PolicyName, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            DisplayName = 'Kurumsal DLP'; PolicyName = 'dlp-tenant-1'; EnvironmentType = 'AllEnvironments'
+            Rules = @([pscustomobject]@{ Name = 'İş bağlayıcıları' }, [pscustomobject]@{ Name = 'İş dışı engelli' })
+            CreatedTime = (Get-Date).AddDays(-200); LastModifiedTime = (Get-Date).AddDays(-20); Description = 'Tüm ortamlar için kurumsal DLP'
+        },
+        [pscustomobject]@{
+            DisplayName = 'Üretim Ortamı DLP'; PolicyName = 'dlp-env-1'; EnvironmentType = 'Production'
+            Rules = @([pscustomobject]@{ Name = 'SQL bağlayıcısı' })
+            CreatedTime = (Get-Date).AddDays(-90); LastModifiedTime = (Get-Date).AddDays(-5); Description = 'Üretim ortamına özel'
+        }
+    )
+}
+function Get-AdminPowerAppRoleAssignment {
+    param($AppName, $EnvironmentName, $ErrorAction)
+    @(
+        [pscustomobject]@{ PrincipalDisplayName = 'Ayşe Yılmaz' }
+        [pscustomobject]@{ PrincipalDisplayName = 'Mehmet Demir' }
+    )
+}
+
+# --- Power BI --------------------------------------------------------------------
+function Connect-PowerBIServiceAccount { param($ErrorAction) }
+function Disconnect-PowerBIServiceAccount { param($ErrorAction) }
+function Get-PowerBIWorkspace {
+    param($Scope, [switch]$All, $WorkspaceId, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            Name = 'Kurumsal Raporlar'; Id = 'ws-1'; Type = 'Workspace'; State = 'Active'
+            IsOnDedicatedCapacity = $true; CapacityId = 'cap-1'; Description = 'Yönetim raporları'
+            Users = @(
+                [pscustomobject]@{ UserPrincipalName = 'ayse@contoso.com'; AccessRight = 'Admin' }
+                [pscustomobject]@{ UserPrincipalName = 'mehmet@contoso.com'; AccessRight = 'Member' }
+            )
+        },
+        [pscustomobject]@{
+            Name = 'Sahipsiz Alan'; Id = 'ws-2'; Type = 'Workspace'; State = 'Active'
+            IsOnDedicatedCapacity = $false; CapacityId = $null; Description = ''
+            Users = @()
+        },
+        [pscustomobject]@{
+            Name = 'Kişisel Alan'; Id = 'ws-3'; Type = 'PersonalGroup'; State = 'Active'
+            IsOnDedicatedCapacity = $false; CapacityId = $null; Description = ''
+            Users = @([pscustomobject]@{ UserPrincipalName = 'admin@contoso.com'; AccessRight = 'Admin' })
+        }
+    )
+}
+function Get-PowerBIDataset {
+    param($Scope, $WorkspaceId, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Satış Veri Kümesi' }, [pscustomobject]@{ Name = 'Finans Veri Kümesi' })
+}
+function Get-PowerBIReport {
+    param($Scope, $WorkspaceId, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Aylık Satış Raporu' })
+}
+
+# --- DLP / Compliance ------------------------------------------------------------
+function Get-DlpCompliancePolicy {
+    param($Identity, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            Name = 'Müşteri Verisi Koruması'; Enabled = $true; Mode = 'Enable'
+            ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @()
+            Priority = 0; CreatedBy = 'admin@contoso.com'; ModifiedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-200); WhenChangedUTC = (Get-Date).AddDays(-20)
+            Comment = 'Kredi kartı ve TCKN koruması'; Guid = 'dlp-1'
+        },
+        [pscustomobject]@{
+            Name = 'Test DLP'; Enabled = $false; Mode = 'TestWithNotifications'
+            ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsLocation = @('All')
+            Priority = 1; CreatedBy = 'admin@contoso.com'; ModifiedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-100); WhenChangedUTC = (Get-Date).AddDays(-10)
+            Comment = ''; Guid = 'dlp-2'
+        }
+    )
+}
+function Get-DlpComplianceRule {
+    param($Policy, $Identity, $ErrorAction)
+    if ($Policy -eq 'Müşteri Verisi Koruması') {
+        return @([pscustomobject]@{
+            Name = 'Kredi Kartı Kuralı'
+            ContentContainsSensitiveInformation = @([pscustomobject]@{ Name = 'Kredi Kartı Numarası' }, [pscustomobject]@{ Name = 'Türkiye Kimlik Numarası' })
+            BlockAccess = $true; NotifyUser = 'NotifyUser'; GenerateIncidentReport = 'admin@contoso.com'; GenerateAlert = $true
+        })
+    }
+    return @([pscustomobject]@{ Name = 'Test Kuralı'; ContentContainsSensitiveInformation = @([pscustomobject]@{ Name = 'Hassas Bilgi' }); BlockAccess = $false; NotifyUser = 'NotifyUser'; GenerateIncidentReport = $null; GenerateAlert = $false })
+}
+function Get-DlpDetailReport {
+    param($StartDate, $EndDate, $ErrorAction)
+    @(
+        [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-1); User = 'ayse@contoso.com'; Workload = 'Exchange'; FileName = 'musteri.xlsx'; Location = 'E-posta'; SensitiveType = 'Kredi Kartı Numarası'; Action = 'BlockAccess'; IncidentId = 'inc-1' },
+        [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-2); User = 'mehmet@contoso.com'; Workload = 'SharePoint'; FileName = 'liste.docx'; Location = 'SharePoint'; SensitiveType = 'Türkiye Kimlik Numarası'; Action = 'NotifyUser'; IncidentId = 'inc-2' }
+    )
+}
+
+# --- Retention / eDiscovery / Sensitivity ---------------------------------------
+function Get-RetentionCompliancePolicy {
+    param($Identity, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            Name = 'Kurumsal Saklama'; Enabled = $true; Mode = 'Enforce'
+            ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsChannelLocation = @()
+            IsAdaptiveScope = $false; CreatedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-400); WhenChangedUTC = (Get-Date).AddDays(-40)
+        },
+        [pscustomobject]@{
+            Name = 'Teams Saklama'; Enabled = $false; Mode = 'TestWithNotifications'
+            ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsChannelLocation = @('All')
+            IsAdaptiveScope = $true; CreatedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-100); WhenChangedUTC = (Get-Date).AddDays(-10)
+        }
+    )
+}
+function Get-RetentionComplianceRule {
+    param($Policy, $Identity, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Saklama Kuralı'; RetentionDuration = '7 yıl'; RetentionComplianceAction = 'Keep' })
+}
+function Get-ComplianceTag {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Name = 'Gizli'; RetentionDuration = '5 yıl'; RetentionAction = 'KeepAndDelete'; CreatedBy = 'admin@contoso.com'; WhenCreatedUTC = (Get-Date).AddDays(-200); WhenChangedUTC = (Get-Date).AddDays(-30) },
+        [pscustomobject]@{ Name = 'Genel'; RetentionDuration = '1 yıl'; RetentionAction = 'Delete'; CreatedBy = 'admin@contoso.com'; WhenCreatedUTC = (Get-Date).AddDays(-150); WhenChangedUTC = (Get-Date).AddDays(-20) }
+    )
+}
+function Get-ComplianceCase {
+    param($Identity, $ErrorAction)
+    @(
+        [pscustomobject]@{ Name = 'Dava-2026-01'; Status = 'Active'; CaseType = 'eDiscovery'; CreatedDateTime = (Get-Date).AddDays(-60); ClosedDateTime = $null; CreatedBy = 'admin@contoso.com'; Description = 'Sözleşme incelemesi'; Identity = 'case-1' },
+        [pscustomobject]@{ Name = 'Dava-2025-09'; Status = 'Closed'; CaseType = 'eDiscovery'; CreatedDateTime = (Get-Date).AddDays(-300); ClosedDateTime = (Get-Date).AddDays(-100); CreatedBy = 'admin@contoso.com'; Description = 'Kapanmış dava'; Identity = 'case-2' }
+    )
+}
+function Get-ComplianceCaseMember {
+    param($Case, $ErrorAction)
+    @([pscustomobject]@{ Name = 'admin@contoso.com' }, [pscustomobject]@{ Name = 'avukat@contoso.com' })
+}
+function Get-ComplianceSearch {
+    param($Case, $Identity, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Arama-1' })
+}
+function Get-CaseHoldPolicy {
+    param($Case, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Bekletme-1' })
+}
+function Get-Label {
+    param($Identity, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            DisplayName = 'Gizli'; Comment = 'Şirket gizli bilgisi'; Guid = 'label-1'; Priority = 0
+            EncryptionEnabled = $true; ContentMarkingEnabled = $true; SiteAndGroupProtectionEnabled = $false
+            ParentId = $null; Tooltip = 'Yalnızca yetkili kişilerle paylaşın'
+            CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-250)
+        },
+        [pscustomobject]@{
+            DisplayName = 'Genel'; Comment = 'Genel paylaşım'; Guid = 'label-2'; Priority = 1
+            EncryptionEnabled = $false; ContentMarkingEnabled = $false; SiteAndGroupProtectionEnabled = $false
+            ParentId = $null; Tooltip = ''
+            CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-240)
+        },
+        [pscustomobject]@{
+            DisplayName = 'Taslak Etiket'; Comment = ''; Guid = 'label-3'; Priority = 2
+            EncryptionEnabled = $false; ContentMarkingEnabled = $false; SiteAndGroupProtectionEnabled = $false
+            ParentId = $null; Tooltip = ''
+            CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
+            WhenCreatedUTC = (Get-Date).AddDays(-30)
+        }
+    )
+}
+function Get-LabelPolicy {
+    param($Identity, $ErrorAction)
+    @([pscustomobject]@{ Name = 'Kurumsal Etiket İlkesi'; Labels = @('label-1', 'label-2') })
+}
+
+# --- Microsoft Teams -------------------------------------------------------------
+function Connect-MicrosoftTeams { param($ErrorAction) }
+function Disconnect-MicrosoftTeams { param($ErrorAction) }
+function Get-Team {
+    param($DisplayName, $User, $Visibility, $Archived, $ErrorAction)
+    @(
+        [pscustomobject]@{ GroupId = 'team-1'; DisplayName = 'Satış Ekibi'; Description = 'Satış ekibi iş birliği'; Visibility = 'Private'; Archived = $false; MailNickName = 'satis'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-300) },
+        [pscustomobject]@{ GroupId = 'team-2'; DisplayName = 'Arşiv Proje'; Description = 'Tamamlanmış proje'; Visibility = 'Private'; Archived = $true; MailNickName = 'arsiv'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-500) },
+        [pscustomobject]@{ GroupId = 'team-3'; DisplayName = 'Sahipsiz Ekip'; Description = 'Sahibi ayrılmış'; Visibility = 'Public'; Archived = $false; MailNickName = 'sahipsiz'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-200) }
+    )
+}
+function Get-TeamChannel {
+    param($GroupId, $ErrorAction)
+    if ($GroupId -eq 'team-1') {
+        return @(
+            [pscustomobject]@{ Id = 'ch-1'; DisplayName = 'Genel'; Description = 'Genel kanal'; MembershipType = 'Standard' },
+            [pscustomobject]@{ Id = 'ch-2'; DisplayName = 'Yönetim'; Description = 'Özel yönetim kanalı'; MembershipType = 'Private' }
+        )
+    }
+    return @([pscustomobject]@{ Id = 'ch-3'; DisplayName = 'Genel'; Description = ''; MembershipType = 'Standard' })
+}
+function Get-TeamChannelUser {
+    param($GroupId, $DisplayName, $ErrorAction)
+    @(
+        [pscustomobject]@{ User = 'ayse@contoso.com'; Role = 'Owner' },
+        [pscustomobject]@{ User = 'mehmet@contoso.com'; Role = 'Member' }
+    )
+}
+function Get-CsTenantFederationConfiguration {
+    param($ErrorAction)
+    [pscustomobject]@{
+        AllowFederatedUsers = $true
+        AllowedDomains = [pscustomobject]@{ AllowedDomain = @([pscustomobject]@{ Domain = 'partner.com' }, [pscustomobject]@{ Domain = 'example.org' }) }
+        BlockedDomains = [pscustomobject]@{ BlockedDomain = @([pscustomobject]@{ Domain = 'blocked.example' }) }
+    }
+}
+function Get-CsTeamsMeetingPolicy {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Identity = 'Global'; Description = 'Varsayılan toplantı ilkesi'; AllowAnonymousUsersToJoinMeeting = $false; AutoAdmittedUsers = 'EveryoneInCompany'; AllowCloudRecording = $true; AllowExternalParticipantGiveRequestControl = $false; AllowTranscription = $true },
+        [pscustomobject]@{ Identity = 'Tag:Derslik'; Description = 'Derslik toplantıları'; AllowAnonymousUsersToJoinMeeting = $true; AutoAdmittedUsers = 'Everyone'; AllowCloudRecording = $false; AllowExternalParticipantGiveRequestControl = $true; AllowTranscription = $false }
+    )
+}
+function Get-CsTeamsMessagingPolicy {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Identity = 'Global'; Description = 'Varsayılan mesajlaşma'; AllowUserChat = $true; AllowUserEditMessage = $true; AllowUserDeleteMessage = $true; AllowGiphy = $true; AllowMemes = $true },
+        [pscustomobject]@{ Identity = 'Tag:Kısıtlı'; Description = 'Kısıtlı sohbet'; AllowUserChat = $true; AllowUserEditMessage = $false; AllowUserDeleteMessage = $false; AllowGiphy = $false; AllowMemes = $false }
+    )
+}
+function Get-CsTeamsCallingPolicy {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ Identity = 'Global'; Description = 'Varsayılan arama'; AllowPrivateCalling = $true; AllowVoicemail = 'AlwaysEnabled'; AllowCallGroups = $true; AllowDelegation = $true },
+        [pscustomobject]@{ Identity = 'Tag:SadeceToplantı'; Description = 'Arama kapalı'; AllowPrivateCalling = $false; AllowVoicemail = 'Disabled'; AllowCallGroups = $false; AllowDelegation = $false }
+    )
+}
+function Get-TeamsApp {
+    param($Id, $ExternalId, $ErrorAction)
+    @(
+        [pscustomobject]@{ Id = 'app-t1'; ExternalId = 'ext-org-1'; DisplayName = 'Kurumsal İntranet'; DistributionMethod = 'organization'; Version = '2.1.0'; CreatedBy = 'admin@contoso.com'; AppDefinitions = @([pscustomobject]@{ Description = 'Şirket içi portal uygulaması'; Version = '2.1.0' }) },
+        [pscustomobject]@{ Id = 'app-t2'; ExternalId = 'ext-store-1'; DisplayName = 'Proje Yönetimi'; DistributionMethod = 'store'; Version = '4.0.2'; CreatedBy = 'Microsoft'; AppDefinitions = @([pscustomobject]@{ Description = 'Üçüncü taraf mağaza uygulaması'; Version = '4.0.2' }) },
+        [pscustomobject]@{ Id = 'app-t3'; ExternalId = 'ext-side-1'; DisplayName = 'Deneme Botu'; DistributionMethod = 'sideloaded'; Version = '0.9.0'; CreatedBy = 'gelistirici@contoso.com'; AppDefinitions = @([pscustomobject]@{ Description = 'Test amaçlı yandan yüklenen uygulama'; Version = '0.9.0' }) }
+    )
+}
+function Get-CsOnlineUser {
+    param($Filter, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            UserPrincipalName = 'ayse@contoso.com'; DisplayName = 'Ayşe Yılmaz'; Department = 'Satış'
+            EnterpriseVoiceEnabled = $true; HostedVoiceMail = $true; LineURI = 'tel:+901234567890'
+            TelephoneNumber = '+90 123 456 78 90'; OnlineVoiceRoutingPolicy = 'Global'
+            TeamsCallingPolicy = 'Global'; DialPlan = 'TR-DialPlan'; TenantDialPlan = $null
+            ObjectId = '11111111-2222-3333-4444-555555555551'
+        },
+        [pscustomobject]@{
+            UserPrincipalName = 'mehmet@contoso.com'; DisplayName = 'Mehmet Demir'; Department = 'BT'
+            EnterpriseVoiceEnabled = $false; HostedVoiceMail = $true; LineURI = ''
+            TelephoneNumber = ''; OnlineVoiceRoutingPolicy = $null
+            TeamsCallingPolicy = 'Tag:SadeceToplanti'; DialPlan = $null; TenantDialPlan = $null
+            ObjectId = '11111111-2222-3333-4444-555555555552'
+        },
+        [pscustomobject]@{
+            UserPrincipalName = 'admin@contoso.com'; DisplayName = 'Admin'; Department = 'BT'
+            EnterpriseVoiceEnabled = $false; HostedVoiceMail = $false; LineURI = ''
+            TelephoneNumber = ''; OnlineVoiceRoutingPolicy = $null
+            TeamsCallingPolicy = 'Global'; DialPlan = $null; TenantDialPlan = $null
+            ObjectId = '11111111-2222-3333-4444-555555555553'
+        }
+    )
+}
+function Get-CsTeamsGuestMessagingConfiguration { param($ErrorAction) [pscustomobject]@{ AllowUserChat = $true } }
+function Get-CsTeamsGuestCallingConfiguration { param($ErrorAction) [pscustomobject]@{ AllowPrivateCalling = $false } }
+function Get-CsTeamsGuestMeetingConfiguration { param($ErrorAction) [pscustomobject]@{ AllowMeetNow = $true } }
+function Get-TeamUser {
+    param($GroupId, $Role, $ErrorAction)
+    if ($GroupId -eq 'team-1') {
+        return @(
+            [pscustomobject]@{ User = 'ayse@contoso.com'; Role = 'Owner'; Name = 'Ayşe Yılmaz' },
+            [pscustomobject]@{ User = 'mehmet@contoso.com'; Role = 'Member'; Name = 'Mehmet Demir' },
+            [pscustomobject]@{ User = 'zeynep@contoso.com'; Role = 'Member'; Name = 'Zeynep Kaya' },
+            [pscustomobject]@{ User = 'guest@example.com'; Role = 'Guest'; Name = 'Guest User' }
+        )
+    }
+    if ($GroupId -eq 'team-2') {
+        return @(
+            [pscustomobject]@{ User = 'admin@contoso.com'; Role = 'Owner'; Name = 'Admin' },
+            [pscustomobject]@{ User = 'ayse@contoso.com'; Role = 'Member'; Name = 'Ayşe Yılmaz' }
+        )
+    }
+    return @(
+        [pscustomobject]@{ User = 'mehmet@contoso.com'; Role = 'Member'; Name = 'Mehmet Demir' }
+    )
+}
+
+# --- Entra uygulama kayitlari ----------------------------------------------------
+function New-MockApp {
+    param($Name, $AppId, $ObjId, $PasswordCreds = @(), $KeyCreds = @(), $Perms = $null)
+    [pscustomobject]@{
+        DisplayName = $Name; AppId = $AppId; Id = $ObjId
+        CreatedDateTime = (Get-Date).AddDays(-250)
+        PasswordCredentials = $PasswordCreds
+        KeyCredentials = $KeyCreds
+        RequiredResourceAccess = $Perms
+        SignInAudience = 'AzureADMyOrg'; PublisherDomain = 'contoso.com'; Notes = ''
+    }
+}
+function Get-MgApplication {
+    param([switch]$All, $Filter, $ErrorAction)
+    @(
+        New-MockApp -Name 'Satış API' -AppId 'appid-1' -ObjId 'obj-1' `
+            -PasswordCreds @([pscustomobject]@{ DisplayName = 'secret1'; EndDateTime = (Get-Date).AddDays(10) }) `
+            -Perms @([pscustomobject]@{ ResourceAppId = 'graph-id'; ResourceAccess = @([pscustomobject]@{ Id = 'p1'; Type = 'Scope' }, [pscustomobject]@{ Id = 'p2'; Type = 'Role' }) })
+        New-MockApp -Name 'Eski Entegrasyon' -AppId 'appid-2' -ObjId 'obj-2' `
+            -PasswordCreds @([pscustomobject]@{ DisplayName = 'old'; EndDateTime = (Get-Date).AddDays(-5) })
+        New-MockApp -Name 'Muhasebe' -AppId 'appid-3' -ObjId 'obj-3'
+    )
+}
+function Get-MgApplicationOwner {
+    param($ApplicationId, $All, $ErrorAction)
+    if ($ApplicationId -eq 'obj-1') {
+        return @([pscustomobject]@{ Id = 'owner-1'; AdditionalProperties = @{ userPrincipalName = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } })
+    }
+    if ($ApplicationId -eq 'obj-3') {
+        return @(
+            [pscustomobject]@{ Id = 'owner-2'; AdditionalProperties = @{ userPrincipalName = 'mehmet@contoso.com'; displayName = 'Mehmet Demir' } },
+            [pscustomobject]@{ Id = 'owner-3'; AdditionalProperties = @{ userPrincipalName = 'admin@contoso.com'; displayName = 'Admin' } }
+        )
+    }
+    return @()
+}
+
+# --- SharePoint Online -----------------------------------------------------------
+function Connect-SPOService { param($Url, $ErrorAction) }
+function Disconnect-SPOService { param($ErrorAction) }
+function New-MockSpoSite {
+    param($Url, $Title, $Owner, $Template, $StorageMB, $QuotaMB, $Sharing, $Modified, $Lock)
+    [pscustomobject]@{
+        Url = $Url; Title = $Title; Owner = $Owner; Template = $Template
+        StorageUsageCurrent = $StorageMB; StorageQuota = $QuotaMB
+        SharingCapability = $Sharing; LockState = $Lock; Status = 'Active'
+        LastContentModifiedDate = $Modified
+    }
+}
+function Get-SPOSite {
+    param($Identity, $Limit, $Filter, $IncludePersonalSite, $ErrorAction)
+    $sites = @(
+        New-MockSpoSite -Url 'https://contoso.sharepoint.com/sites/satis' -Title 'Satış' -Owner 'ayse@contoso.com' -Template 'STS#3' -StorageMB 5120 -QuotaMB 25600 -Sharing 'ExternalUserAndGuestSharing' -Modified (Get-Date).AddDays(-400) -Lock 'Unlock'
+        New-MockSpoSite -Url 'https://contoso.sharepoint.com/sites/ik' -Title 'İnsan Kaynakları' -Owner '' -Template 'STS#3' -StorageMB 1024 -QuotaMB 25600 -Sharing 'ExternalUserSharingOnly' -Modified (Get-Date).AddDays(-200) -Lock 'Unlock'
+        New-MockSpoSite -Url 'https://contoso-my.sharepoint.com/personal/ayse_contoso_com' -Title 'OneDrive - Ayşe' -Owner 'ayse@contoso.com' -Template 'SPSPERS#10' -StorageMB 2048 -QuotaMB 1048576 -Sharing 'Disabled' -Modified (Get-Date).AddDays(-5) -Lock 'Unlock'
+    )
+    if ($Filter) {
+        if ($Filter -match "Owner -eq '([^']+)'") {
+            $ownerFilter = $Matches[1]
+            $sites = @($sites | Where-Object { $_.Owner -eq $ownerFilter })
+        }
+        elseif ($Filter -match "Template -eq 'SPSPERS#10'") {
+            $sites = @($sites | Where-Object { $_.Template -eq 'SPSPERS#10' })
+        }
+        elseif ($Filter -match "Template -ne 'SPSPERS#10'") {
+            $sites = @($sites | Where-Object { $_.Template -ne 'SPSPERS#10' })
+        }
+    }
+    if ($Identity) { return @($sites | Where-Object { $_.Url -eq $Identity }) }
+    return $sites
+}
+function Get-SPOExternalUser {
+    param($SiteUrl, $PageSize, $Position, $ErrorAction)
+    if ($SiteUrl -eq 'https://contoso.sharepoint.com/sites/satis') {
+        return @([pscustomobject]@{ Email = 'partner@example.com'; DisplayName = 'Partner Kullanıcı'; InvitedBy = 'ayse@contoso.com'; WhenCreated = (Get-Date).AddDays(-100) })
+    }
+    return @()
+}
+function Get-SPOHubSite {
+    param($Identity, $ErrorAction)
+    @(
+        [pscustomobject]@{ ID = 'hub-1'; Title = 'Kurumsal Portal'; SiteId = 'site-guid-1'; Description = 'Ana portal'; Permissions = @('Hub Sahipleri') },
+        [pscustomobject]@{ ID = 'hub-2'; Title = 'İK Merkezi'; SiteId = 'site-guid-2'; Description = ''; Permissions = @() }
+    )
+}
+
+# --- Intune ----------------------------------------------------------------------
+function Get-MgDeviceManagementManagedDevice {
+    param([switch]$All, $Filter, $Top, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            Id = 'dev-1'; DeviceName = 'PC-AYSE'; UserPrincipalName = 'ayse@contoso.com'
+            ComplianceState = 'compliant'; OperatingSystem = 'Windows'; OsVersion = '10.0.22631'
+            Model = 'ThinkPad T14'; Manufacturer = 'Lenovo'; SerialNumber = 'SN001'
+            LastSyncDateTime = (Get-Date).AddHours(-2); EnrolledDateTime = (Get-Date).AddDays(-200)
+            ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $false; JailBroken = $null
+            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'windowsAzureADJoin'
+        },
+        [pscustomobject]@{
+            Id = 'dev-2'; DeviceName = 'iPhone-MEHMET'; UserPrincipalName = 'mehmet@contoso.com'
+            ComplianceState = 'noncompliant'; OperatingSystem = 'iOS'; OsVersion = '17.5'
+            Model = 'iPhone 13'; Manufacturer = 'Apple'; SerialNumber = 'SN002'
+            LastSyncDateTime = (Get-Date).AddDays(-65); EnrolledDateTime = (Get-Date).AddDays(-300)
+            ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $true; JailBroken = $false
+            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'appleBulkWithUser'
+        },
+        [pscustomobject]@{
+            Id = 'dev-3'; DeviceName = 'Android-Zeynep'; UserPrincipalName = 'zeynep@contoso.com'
+            ComplianceState = 'inGracePeriod'; OperatingSystem = 'Android'; OsVersion = '14'
+            Model = 'Pixel 8'; Manufacturer = 'Google'; SerialNumber = 'SN003'
+            LastSyncDateTime = (Get-Date).AddDays(-10); EnrolledDateTime = (Get-Date).AddDays(-100)
+            ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $false; JailBroken = $false
+        }
+    )
+}
+function Get-MgDeviceManagementDeviceConfiguration {
+    param([switch]$All, $Filter, $ErrorAction)
+    @(
+        [pscustomobject]@{ Id = 'cfg-1'; DisplayName = 'Windows Güvenlik Temeli'; Description = 'Defender ve güncelleme ayarları'; CreatedDateTime = (Get-Date).AddDays(-300); LastModifiedDateTime = (Get-Date).AddDays(-15); Version = 3; '@odata.type' = '#microsoft.graph.windows10GeneralConfiguration' },
+        [pscustomobject]@{ Id = 'cfg-2'; DisplayName = 'iOS Kısıtlamaları'; Description = 'Kamera ve AirDrop kısıtları'; CreatedDateTime = (Get-Date).AddDays(-200); LastModifiedDateTime = (Get-Date).AddDays(-40); Version = 2; '@odata.type' = '#microsoft.graph.iosGeneralDeviceConfiguration' }
+    )
+}
+function Get-MgDeviceManagementDeviceConfigurationAssignment {
+    param($DeviceConfigurationId, [switch]$All, $ErrorAction)
+    if ($DeviceConfigurationId -eq 'cfg-1') {
+        return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; GroupId = $null } })
+    }
+    return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; GroupId = 'grp-mobil' } })
+}
+function Get-MgReportAuthenticationMethodUserRegistrationDetail {
+    param([switch]$All, $Filter, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'; UserType = 'member'; IsAdmin = $false
+            IsSsprRegistered = $true; IsSsprEnabled = $true; IsSsprCapable = $true
+            IsMfaRegistered = $true; IsMfaCapable = $true; IsPasswordlessCapable = $true
+            MethodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone')
+            IsSystemPreferredAuthenticationMethodEnabled = $true
+            SystemPreferredAuthenticationMethods = @('microsoftAuthenticatorPush')
+            UserPreferredMethodForSecondaryAuthentication = 'push'
+            LastUpdatedDateTime = (Get-Date).AddHours(-2)
+        },
+        [pscustomobject]@{
+            UserPrincipalName = 'admin@contoso.com'; UserDisplayName = 'Admin'; UserType = 'member'; IsAdmin = $true
+            IsSsprRegistered = $false; IsSsprEnabled = $true; IsSsprCapable = $false
+            IsMfaRegistered = $false; IsMfaCapable = $false; IsPasswordlessCapable = $false
+            MethodsRegistered = @()
+            IsSystemPreferredAuthenticationMethodEnabled = $false
+            SystemPreferredAuthenticationMethods = @()
+            UserPreferredMethodForSecondaryAuthentication = $null
+            LastUpdatedDateTime = (Get-Date).AddHours(-3)
+        }
+    )
+}
+function Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState {
+    param($ManagedDeviceId, [switch]$All, $ErrorAction)
+    if ($ManagedDeviceId -eq 'dev-1') {
+        return @([pscustomobject]@{ ThreatName = 'Trojan:Win32/Örnek'; Severity = 'high'; Status = 'active' })
+    }
+    return @()
+}
+function Invoke-MgGraphRequest {
+    param($Method, $Uri, $OutputType, $ErrorAction)
+    function Wrap($items) { [pscustomobject]@{ value = @($items) } }
+
+    if ($Uri -like '*identityGovernance/accessReviews/definitions*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'ar-1'; displayName = 'Konuk erişim incelemesi'; status = 'InProgress'
+                scope = [pscustomobject]@{ query = '/groups/grp-guest/transitiveMembers'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
+                reviewers = @([pscustomobject]@{ query = '/users/ayse@contoso.com' })
+                instances = @([pscustomobject]@{ id = 'inst-1' })
+                createdDateTime = (Get-Date).AddDays(-30); lastModifiedDateTime = (Get-Date).AddDays(-2)
+                description = 'Aylık konuk erişim gözden geçirmesi'
+            },
+            [pscustomobject]@{
+                id = 'ar-2'; displayName = 'Yönetici rolü incelemesi'; status = 'Completed'
+                scope = [pscustomobject]@{ query = '/roleManagement/directory/roleAssignments'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
+                reviewers = @([pscustomobject]@{ query = '/users/admin@contoso.com' })
+                instances = @()
+                createdDateTime = (Get-Date).AddDays(-90); lastModifiedDateTime = (Get-Date).AddDays(-60)
+                description = 'Çeyreklik yönetici erişim incelemesi'
+            }
+        ))
+    }
+    if ($Uri -like '*identityGovernance/entitlementManagement/accessPackages*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'ap-1'; displayName = 'Satış Ekibi Erişim Paketi'; description = 'CRM ve SharePoint erişimi'; catalogId = 'cat-1'; createdDateTime = (Get-Date).AddDays(-120); isHidden = $false },
+            [pscustomobject]@{ id = 'ap-2'; displayName = 'Danışman Erişimi'; description = 'Sınırlı proje erişimi'; catalogId = 'cat-2'; createdDateTime = (Get-Date).AddDays(-60); isHidden = $true }
+        ))
+    }
+    if ($Uri -like '*servicePrincipals/*/appRoleAssignments*') {
+        return Wrap(@([pscustomobject]@{ id = 'role-1'; appRoleId = 'a1'; resourceId = 'res-1'; principalId = 'sp-2' }))
+    }
+    if ($Uri -like '*oauth2PermissionGrants*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'grant-1'; clientId = 'sp-2'; consentType = 'AllPrincipals'; scope = 'User.Read Mail.Read'; resourceId = 'res-1' },
+            [pscustomobject]@{ id = 'grant-2'; clientId = 'sp-2'; consentType = 'Principal'; scope = 'Calendars.Read'; resourceId = 'res-1' }
+        ))
+    }
+    if ($Uri -like '*servicePrincipals*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'sp-1'; appId = '00000003-0000-0000-c000-000000000000'; displayName = 'Microsoft Graph'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = '72f988bf-86f1-41af-91ab-2d7cd011db47' },
+            [pscustomobject]@{ id = 'sp-2'; appId = 'appid-1'; displayName = 'Satış API'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = '11111111-2222-3333-4444-555555555555' },
+            [pscustomobject]@{ id = 'sp-3'; appId = 'appid-2'; displayName = 'Eski Entegrasyon'; servicePrincipalType = 'Application'; accountEnabled = $false; appOwnerOrganizationId = '11111111-2222-3333-4444-555555555555' }
+        ))
+    }
+    if ($Uri -like '*security/secureScores*') {
+        return Wrap(@([pscustomobject]@{
+            currentScore = 85; maxScore = 120
+            activeUserCount = 15; licensedUserCount = 18
+            createdDateTime = (Get-Date).AddHours(-3)
+            controlScores = @(
+                [pscustomobject]@{ controlName = 'Çok faktörlü kimlik doğrulama'; controlCategory = 'Identity'; score = 10; maxScore = 10; description = 'Tüm kullanıcılar için MFA' },
+                [pscustomobject]@{ controlName = 'Yönetici rolleri'; controlCategory = 'Identity'; score = 4; maxScore = 8; description = 'Yönetici rolü sayısını azaltın' },
+                [pscustomobject]@{ controlName = 'Denetim günlüğü'; controlCategory = 'Data'; score = 6; maxScore = 10; description = 'Denetimi etkinleştirin' }
+            )
+        }))
+    }
+    if ($Uri -like '*security/complianceScore*') {
+        return [pscustomobject]@{
+            currentScore = 72; maxScore = 100
+            activeRecommendations = 15; achievedRecommendations = 40
+            notAssessedRecommendations = 5; ignoredRecommendations = 1
+            lastModifiedDateTime = (Get-Date).AddHours(-6)
+        }
+    }
+    if ($Uri -like '*getOffice365ActiveUserDetail*') {
+        return "Report Date,User Principal Name,Display Name,Has Exchange License,Has OneDrive License,Has SharePoint License,Has Teams License,Exchange Send Count,Teams Chat Message Count,Teams Meeting Count,Last Activity Date`n2026-12-07,ayse@contoso.com,Ayşe Yılmaz,Yes,Yes,Yes,Yes,120,300,20,2026-12-07`n2026-12-07,mehmet@contoso.com,Mehmet Demir,Yes,No,No,Yes,50,100,10,2026-12-06"
+    }
+    if ($Uri -like '*getOffice365ServicesUserCounts*') {
+        return "Report Date,Exchange Active,OneDrive Active,SharePoint Active,Teams Active,Yammer Active,Office 365 Active`n2026-12-07,10,8,9,11,2,15`n2026-12-06,9,7,8,10,2,14`n2026-12-05,8,7,7,9,2,13"
+    }
+    if ($Uri -like '*getOneDriveUsageStorage*') {
+        return "Report Date,Site Type,Storage Used (Byte),Report Period,Report Refresh Date`n2026-12-07,OneDrive,107374182400,D30,2026-12-08"
+    }
+
+    if ($Uri -like '*iosManagedAppProtections/*/assignments*') {
+        return Wrap(@([pscustomobject]@{ target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'grp-mobil' } }))
+    }
+    if ($Uri -like '*androidManagedAppProtections/*/assignments*') {
+        return Wrap(@([pscustomobject]@{ target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; groupId = $null } }))
+    }
+    if ($Uri -like '*windowsManagedAppProtections/*/assignments*') {
+        return Wrap(@())
+    }
+    if ($Uri -like '*iosManagedAppProtections*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'ios-1'; displayName = 'iOS Kurumsal MAM'; createdDateTime = (Get-Date).AddDays(-200)
+                lastModifiedDateTime = (Get-Date).AddDays(-30); dataBackupBlocked = $true
+                deviceComplianceRequired = $true; pinRequired = $true
+                managedBrowserToOpenLinksRequired = $false; saveAsBlocked = $true
+            }
+        ))
+    }
+    if ($Uri -like '*androidManagedAppProtections*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'and-1'; displayName = 'Android Kurumsal MAM'; createdDateTime = (Get-Date).AddDays(-180)
+                lastModifiedDateTime = (Get-Date).AddDays(-20); dataBackupBlocked = $false
+                deviceComplianceRequired = $true; pinRequired = $true
+                managedBrowserToOpenLinksRequired = $true; saveAsBlocked = $true
+            }
+        ))
+    }
+    if ($Uri -like '*windowsManagedAppProtections*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'win-1'; displayName = 'Windows MAM'; createdDateTime = (Get-Date).AddDays(-90); lastModifiedDateTime = (Get-Date).AddDays(-10); dataRecoverBlocked = $true; pinRequired = $false }
+        ))
+    }
+    if ($Uri -like '*serviceAnnouncement/issues*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'svc-1'; title = 'Exchange Online posta akışı gecikmesi'; classification = 'Incident'
+                status = 'serviceDegradation'; service = 'Exchange Online'; feature = 'Mail flow'
+                startDateTime = (Get-Date).AddDays(-3).ToString('o'); endDateTime = $null
+                lastModifiedDateTime = (Get-Date).AddHours(-5).ToString('o')
+                impactDescription = 'Bazı kullanıcılar e-posta tesliminde gecikme yaşayabilir.'; origin = 'Microsoft'
+            },
+            [pscustomobject]@{
+                id = 'svc-2'; title = 'Eski Teams olayı'; classification = 'Incident'
+                status = 'serviceRestored'; service = 'Microsoft Teams'; feature = 'Messaging'
+                startDateTime = (Get-Date).AddDays(-40).ToString('o'); endDateTime = (Get-Date).AddDays(-39).ToString('o')
+                lastModifiedDateTime = (Get-Date).AddDays(-39).ToString('o')
+                impactDescription = 'Sohbet iletileri gecikti.'; origin = 'Microsoft'
+            },
+            [pscustomobject]@{
+                id = 'svc-3'; title = 'Planlı bakım bildirimi'; classification = 'Advisory'
+                status = 'resolved'; service = 'SharePoint Online'; feature = 'Site collections'
+                startDateTime = (Get-Date).AddDays(-5).ToString('o'); endDateTime = (Get-Date).AddDays(-4).ToString('o')
+                lastModifiedDateTime = (Get-Date).AddDays(-4).ToString('o')
+                impactDescription = 'Bakım sırasında kısa kesintiler olabilir.'; origin = 'Microsoft'
+            }
+        ))
+    }
+    if ($Uri -like '*security/alerts_v2*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'alert-1'; title = 'Riskli insider davranışı'; severity = 'high'; status = 'new'
+                category = 'Exfiltration'; serviceSource = 'Microsoft Purview Insider Risk Management'
+                detectionSource = 'Microsoft Insider Risk Management'; createdDateTime = (Get-Date).AddDays(-2).ToString('o')
+                lastUpdateDateTime = (Get-Date).AddHours(-5).ToString('o'); description = 'Kullanıcı hassas dosyaları dışa aktardı.'
+            },
+            [pscustomobject]@{
+                id = 'alert-2'; title = 'Riskli bulut uygulaması kullanımı'; severity = 'medium'; status = 'inProgress'
+                category = 'ShadowIT'; serviceSource = 'Microsoft Cloud App Security'
+                detectionSource = 'Microsoft Cloud App Security'; createdDateTime = (Get-Date).AddDays(-5).ToString('o')
+                lastUpdateDateTime = (Get-Date).AddDays(-4).ToString('o'); description = 'Onaysız bir SaaS uygulamasına veri yüklendi.'
+            },
+            [pscustomobject]@{
+                id = 'alert-3'; title = 'Çözümlenmiş eski insider uyarısı'; severity = 'low'; status = 'resolved'
+                category = 'PolicyViolation'; serviceSource = 'Microsoft Purview Insider Risk Management'
+                detectionSource = 'Microsoft Insider Risk Management'; createdDateTime = (Get-Date).AddDays(-20).ToString('o')
+                lastUpdateDateTime = (Get-Date).AddDays(-19).ToString('o'); description = 'Yanlış pozitif olarak kapatıldı.'
+            }
+        ))
+    }
+    if ($Uri -like '*roleManagement/directory/roleDefinitions*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'role-ga'; displayName = 'Global Administrator'; isBuiltIn = $true },
+            [pscustomobject]@{ id = 'role-ex'; displayName = 'Exchange Administrator'; isBuiltIn = $true },
+            [pscustomobject]@{ id = 'role-ur'; displayName = 'User Administrator'; isBuiltIn = $true }
+        ))
+    }
+    if ($Uri -like '*roleManagement/directory/roleAssignmentScheduleInstances*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'ras-1'; roleDefinitionId = 'role-ga'; memberType = 'Direct'; status = 'Provisioned'
+                startDateTime = (Get-Date).AddDays(-30).ToString('o'); endDateTime = $null; directoryScopeId = '/'
+                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Admin'; userPrincipalName = 'admin@contoso.com' }
+            },
+            [pscustomobject]@{
+                id = 'ras-2'; roleDefinitionId = 'role-ex'; memberType = 'Direct'; status = 'Provisioned'
+                startDateTime = (Get-Date).AddDays(-10).ToString('o'); endDateTime = (Get-Date).AddDays(20).ToString('o'); directoryScopeId = '/'
+                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Ayşe Yılmaz'; userPrincipalName = 'ayse@contoso.com' }
+            }
+        ))
+    }
+    if ($Uri -like '*roleManagement/directory/roleEligibilityScheduleInstances*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'res-1'; roleDefinitionId = 'role-ur'; memberType = 'Direct'; status = 'Provisioned'
+                startDateTime = (Get-Date).AddDays(-60).ToString('o'); endDateTime = (Get-Date).AddDays(90).ToString('o'); directoryScopeId = '/'
+                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Mehmet Demir'; userPrincipalName = 'mehmet@contoso.com' }
+            }
+        ))
+    }
+    if ($Uri -like '*solutions/backupRestore/exchangeProtectionPolicies*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'bp-ex-1'; displayName = 'Exchange Kritik Posta Kutuları'; status = 'active'; retentionPeriod = 'P365D'; createdDateTime = (Get-Date).AddDays(-120).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-20).ToString('o'); createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }; lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } } }
+        ))
+    }
+    if ($Uri -like '*solutions/backupRestore/sharePointProtectionPolicies*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'bp-sp-1'; displayName = 'SharePoint Kurumsal Siteler'; status = 'active'; retentionPeriod = 'P365D'; createdDateTime = (Get-Date).AddDays(-90).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-10).ToString('o'); createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }; lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } } }
+        ))
+    }
+    if ($Uri -like '*solutions/backupRestore/oneDriveForBusinessProtectionPolicies*') {
+        return Wrap(@())
+    }
+    if ($Uri -like '*security/attackSimulation/simulations*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'sim-1'; displayName = 'Kimlik Avı Farkındalığı - Q4'; status = 'succeeded'; attackType = 'phishing'
+                attackTechnique = 'credentialHarvesting'; launchDateTime = (Get-Date).AddDays(-30).ToString('o')
+                completionDateTime = (Get-Date).AddDays(-25).ToString('o'); createdDateTime = (Get-Date).AddDays(-35).ToString('o')
+                lastModifiedDateTime = (Get-Date).AddDays(-25).ToString('o'); isAutomated = $false
+                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }
+            },
+            [pscustomobject]@{
+                id = 'sim-2'; displayName = 'Ekim Otomatik Simülasyonu'; status = 'running'; attackType = 'phishing'
+                attackTechnique = 'linkToMalware'; launchDateTime = (Get-Date).AddDays(-1).ToString('o')
+                completionDateTime = $null; createdDateTime = (Get-Date).AddDays(-3).ToString('o')
+                lastModifiedDateTime = (Get-Date).AddHours(-6).ToString('o'); isAutomated = $true
+                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Microsoft Defender' } }
+            }
+        ))
+    }
+    if ($Uri -like '*communications/callRecords*') {
+        return Wrap(@(
+            [pscustomobject]@{
+                id = 'call-1'; type = 'groupCall'
+                startDateTime = (Get-Date).AddHours(-6).ToString('o'); endDateTime = (Get-Date).AddHours(-5).ToString('o')
+                organizer = [pscustomobject]@{ user = [pscustomobject]@{ id = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } }
+                participants = @(
+                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } } },
+                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'mehmet@contoso.com'; displayName = 'Mehmet Demir' } } },
+                    [pscustomobject]@{ identity = [pscustomobject]@{ guest = [pscustomobject]@{ id = 'danisman@partner.com'; displayName = 'Partner Danışman' } } }
+                )
+                joinWebUrl = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_ornek'
+            },
+            [pscustomobject]@{
+                id = 'call-2'; type = 'peerToPeer'
+                startDateTime = (Get-Date).AddDays(-1).ToString('o'); endDateTime = (Get-Date).AddDays(-1).AddMinutes(20).ToString('o')
+                organizer = [pscustomobject]@{ user = [pscustomobject]@{ id = 'admin@contoso.com'; displayName = 'Admin' } }
+                participants = @(
+                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'admin@contoso.com'; displayName = 'Admin' } } },
+                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'mehmet@contoso.com'; displayName = 'Mehmet Demir' } } }
+                )
+                joinWebUrl = $null
+            }
+        ))
+    }
+    if ($Uri -like '*mobileApps*') {
+        return Wrap(@(
+            [pscustomobject]@{ id = 'app-1'; displayName = 'Kurumsal VPN'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-150); lastModifiedDateTime = (Get-Date).AddDays(-5); isAssigned = $true; '@odata.type' = '#microsoft.graph.win32LobApp' },
+            [pscustomobject]@{ id = 'app-2'; displayName = 'Teams'; publisher = 'Microsoft'; createdDateTime = (Get-Date).AddDays(-300); lastModifiedDateTime = (Get-Date).AddDays(-60); isAssigned = $true; '@odata.type' = '#microsoft.graph.iosStoreApp' },
+            [pscustomobject]@{ id = 'app-3'; displayName = 'Eski CRM'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-500); lastModifiedDateTime = (Get-Date).AddDays(-400); isAssigned = $false; '@odata.type' = '#microsoft.graph.androidStoreApp' }
+        ))
+    }
+    return Wrap(@())
+}

@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 63-Get-AzureADAccessReviewsReport.ps1
-Description: Production-ready M365 reporting script
+Description: Entra ID access review definitions report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,136 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_63_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false)]
+    [ValidateSet("NotStarted","InProgress","Completed","Applied","All")]
+    [string]$Status = "All",
 
-Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "Azure AD Access Reviews Report" -ForegroundColor Green
-Write-Host "==================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
 }
+. $script:CommonOutput
 
-Write-Host "Connecting..." -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Entra ID Access Reviews Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('AccessReview.Read.All','Directory.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
 $script:Results = @()
 
+Write-Host "Retrieving access review definitions..." -ForegroundColor Cyan
+
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "Azure AD Access Reviews Report"
-        ScriptNumber = 63
-        Generated = Get-Date
-        Status = "Production Ready"
+    $uri = 'https://graph.microsoft.com/beta/identityGovernance/accessReviews/definitions'
+    $definitions = @(Get-M365GraphAll -Uri $uri)
+    $total = $definitions.Count
+    Write-Host "Found $total access review definition(s).`n" -ForegroundColor Green
+
+    foreach ($def in $definitions) {
+        $defStatus = [string](Get-M365PropValue $def 'status')
+        if ($Status -ne "All" -and $defStatus -ne $Status) { continue }
+
+        $reviewers = @(Get-M365PropValue $def 'reviewers' | Where-Object { $null -ne $_ })
+        $instances = @(Get-M365PropValue $def 'instances' | Where-Object { $null -ne $_ })
+
+        $script:Results += [PSCustomObject]@{
+            ReviewName = Get-M365PropValue $def 'displayName'
+            Status = $defStatus
+            ScopeQuery = Get-M365PropPath $def 'scope.query'
+            ReviewerCount = $reviewers.Count
+            InstanceCount = $instances.Count
+            CreatedDateTime = Get-M365PropValue $def 'createdDateTime'
+            LastModifiedDateTime = Get-M365PropValue $def 'lastModifiedDateTime'
+            Description = Get-M365PropValue $def 'description'
+            ReviewId = Get-M365PropValue $def 'id'
+        }
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    Write-Host "Retrieved $($script:Results.Count) record(s) after filtering.`n" -ForegroundColor Green
+}
+catch {
+    Write-Host "Error retrieving access reviews: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    $inProgress = @($script:Results | Where-Object { $_.Status -eq 'InProgress' }).Count
+    $completed = @($script:Results | Where-Object { $_.Status -in @('Completed','Applied') }).Count
 
-Disconnect-MgGraph | Out-Null
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Access Reviews Summary:" -ForegroundColor Green
+    Write-Host "  Total Reviews: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  In Progress: $inProgress" -ForegroundColor Yellow
+    Write-Host "  Completed: $completed" -ForegroundColor Green
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
+    $arCols = @(
+        @{ Name='ReviewName'; Label='İnceleme adı' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='ScopeQuery'; Label='Kapsam sorgusu' },
+        @{ Name='ReviewerCount'; Label='İnceleyici sayısı' },
+        @{ Name='InstanceCount'; Label='Örnek sayısı' },
+        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
+        @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='ReviewId'; Label='İnceleme kimliği' }
+    )
+    $arSummary = @(
+        @{ Label='İnceleme'; Value=$script:Results.Count },
+        @{ Label='Devam eden'; Value=$inProgress; Tone=$(if ($inProgress -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Tamamlanan'; Value=$completed; Tone='ok' }
+    )
+    $arNotes = @(
+        'Erişim gözden geçirmeleri, misafir/ayrıcalıklı erişimlerin düzenli olarak onaylanmasını sağlar.',
+        'Süresi geçmiş veya tekrarlamayan incelemeleri yeniden planlayın; sonuçları uygulayın.'
+    )
 
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Entra ID Erişim Gözden Geçirmeleri Raporu' `
+        -Subtitle 'Erişim incelemesi tanımları, durumları ve kapsamları' `
+        -BaseName 'Entra_Erisim_Gozden_Gecirmeleri' `
+        -Columns $arCols -Summary $arSummary -Notes $arNotes `
+        -BadgeRules @{ Status = @{ 'NotStarted' = 'info'; 'InProgress' = 'warn'; 'Completed' = 'ok'; 'Applied' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No access reviews found." -ForegroundColor Yellow
 }
-Write-Host "Script 63 completed.`n" -ForegroundColor Green
+
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

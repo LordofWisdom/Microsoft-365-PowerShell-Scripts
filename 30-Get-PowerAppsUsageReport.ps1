@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 30-Get-PowerAppsUsageReport.ps1
 Description: Power Apps usage, adoption, and analytics report
@@ -20,60 +20,61 @@ REQUIREMENTS:
 param(
     [Parameter(Mandatory=$false)]
     [string]$EnvironmentName,
-    
+
     [Parameter(Mandatory=$false)]
     [ValidateSet("Canvas","ModelDriven","SharePoint","All")]
     [string]$AppType = "All",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$PublishedOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeSharedUsers,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\PowerApps_Usage_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Power Apps Usage and Adoption Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.PowerApps.Administration.PowerShell"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module '$requiredModule' not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
-}
-
-# Connect
-Write-Host "Connecting to Power Platform..." -ForegroundColor Cyan
 try {
-    Add-PowerAppsAccount -ErrorAction Stop | Out-Null
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.PowerApps.Administration.PowerShell")
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Power Platform..." -ForegroundColor Cyan
+try {
+    Connect-M365PowerPlatform
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Retrieve apps
@@ -84,38 +85,37 @@ $modelDrivenCount = 0
 
 try {
     if ($EnvironmentName) {
-        $apps = Get-AdminPowerApp -EnvironmentName $EnvironmentName
+        $apps = @(Get-AdminPowerApp -EnvironmentName $EnvironmentName)
     }
     else {
-        $environments = Get-AdminPowerAppEnvironment
-        $apps = @()
-        
-        foreach ($env in $environments) {
-            Write-Host "Scanning environment: $($env.DisplayName)" -ForegroundColor Cyan
-            $envApps = Get-AdminPowerApp -EnvironmentName $env.EnvironmentName -ErrorAction SilentlyContinue
-            if ($envApps) {
-                $apps += $envApps
-            }
+        $environments = @(Get-AdminPowerAppEnvironment)
+        $collected = New-Object System.Collections.ArrayList
+
+        foreach ($environment in $environments) {
+            $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
+            Write-Host "Scanning environment: $($environment.DisplayName)" -ForegroundColor Cyan
+            $envApps = @(Get-AdminPowerApp -EnvironmentName $envId -ErrorAction SilentlyContinue)
+            foreach ($a in $envApps) { $null = $collected.Add($a) }
         }
+        $apps = @($collected)
     }
-    
-    Write-Host "Found $($apps.Count) app(s). Processing...`n" -ForegroundColor Green
-    
+
+    $appTotal = $apps.Count
+    Write-Host "Found $appTotal app(s). Processing...`n" -ForegroundColor Green
+
     $progressCounter = 0
-    
+
     foreach ($app in $apps) {
         $progressCounter++
-        Write-Progress -Activity "Processing Apps" -Status "App $progressCounter of $($apps.Count)" -PercentComplete (($progressCounter / $apps.Count) * 100)
-        
+        if ($appTotal -gt 0) {
+            Write-Progress -Activity "Processing Apps" -Status "App $progressCounter of $appTotal" -PercentComplete (($progressCounter / $appTotal) * 100)
+        }
+
         # Determine app type
-        $appTypeValue = "Unknown"
-        if ($app.Internal.properties.displayName -and $app.Internal.properties.appType) {
-            $appTypeValue = $app.Internal.properties.appType
-        }
-        elseif ($app.AppType) {
-            $appTypeValue = $app.AppType
-        }
-        
+        $appTypeValue = [string](Get-M365PropPath $app 'Internal.properties.appType')
+        if (-not $appTypeValue) { $appTypeValue = [string](Get-M365PropValue $app 'AppType') }
+        if (-not $appTypeValue) { $appTypeValue = "Unknown" }
+
         # Count by type
         if ($appTypeValue -like "*Canvas*") {
             $canvasCount++
@@ -123,31 +123,32 @@ try {
         elseif ($appTypeValue -like "*ModelDriven*") {
             $modelDrivenCount++
         }
-        
+
         # Filter by type
         if ($AppType -ne "All") {
             if ($AppType -eq "Canvas" -and $appTypeValue -notlike "*Canvas*") { continue }
             if ($AppType -eq "ModelDriven" -and $appTypeValue -notlike "*ModelDriven*") { continue }
             if ($AppType -eq "SharePoint" -and $appTypeValue -notlike "*SharePoint*") { continue }
         }
-        
+
         # Check published status
-        $isPublished = $app.Internal.properties.lifeCycleId -eq "Published"
+        $isPublished = ([string](Get-M365PropPath $app 'Internal.properties.lifeCycleId')) -eq "Published"
         if ($PublishedOnly -and -not $isPublished) { continue }
-        
+
         # Get shared users if requested
         $sharedUsers = "Not Retrieved"
         $sharedCount = 0
         if ($IncludeSharedUsers) {
             try {
-                $permissions = Get-AdminPowerAppRoleAssignment -AppName $app.AppName -EnvironmentName $app.EnvironmentName -ErrorAction SilentlyContinue
-                if ($permissions) {
+                $appId = [string](Get-M365PropValue $app 'AppName')
+                $envId = [string](Get-M365PropValue $app 'EnvironmentName')
+                $permissions = @(Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                if ($permissions.Count -gt 0) {
                     $sharedCount = $permissions.Count
                     $userList = @()
                     foreach ($perm in $permissions) {
-                        if ($perm.PrincipalDisplayName) {
-                            $userList += $perm.PrincipalDisplayName
-                        }
+                        $pn = Get-M365PropValue $perm 'PrincipalDisplayName'
+                        if ($pn) { $userList += $pn }
                     }
                     $sharedUsers = $userList -join "; "
                 }
@@ -159,41 +160,43 @@ try {
                 $sharedUsers = "Error"
             }
         }
-        
+
         # Parse connections
         $connections = @()
-        if ($app.Internal.properties.connectionReferences) {
-            foreach ($conn in $app.Internal.properties.connectionReferences.PSObject.Properties) {
-                $connections += $conn.Value.displayName
+        $connRefs = Get-M365PropPath $app 'Internal.properties.connectionReferences'
+        if ($connRefs) {
+            foreach ($conn in $connRefs.PSObject.Properties) {
+                $dn = Get-M365PropValue $conn.Value 'displayName'
+                if ($dn) { $connections += $dn }
             }
         }
         $connectionsStr = if ($connections.Count -gt 0) { $connections -join "; " } else { "None" }
-        
+
         $obj = [PSCustomObject]@{
-            AppName = $app.DisplayName
-            AppId = $app.AppName
-            Environment = $app.EnvironmentName
+            AppName = Get-M365PropValue $app 'DisplayName'
+            AppId = Get-M365PropValue $app 'AppName'
+            Environment = Get-M365PropValue $app 'EnvironmentName'
             AppType = $appTypeValue
-            Owner = $app.Owner.DisplayName
-            OwnerEmail = $app.Owner.Email
-            CreatedTime = $app.CreatedTime
-            LastModifiedTime = $app.LastModifiedTime
+            Owner = Get-M365PropPath $app 'Owner.DisplayName'
+            OwnerEmail = Get-M365PropPath $app 'Owner.Email'
+            CreatedTime = Get-M365PropValue $app 'CreatedTime'
+            LastModifiedTime = Get-M365PropValue $app 'LastModifiedTime'
             Published = $isPublished
             SharedWithCount = $sharedCount
             SharedWithUsers = $sharedUsers
             Connections = $connectionsStr
-            AppVersion = $app.Internal.properties.appVersion
-            Description = $app.Internal.properties.description
+            AppVersion = Get-M365PropPath $app 'Internal.properties.appVersion'
+            Description = Get-M365PropPath $app 'Internal.properties.description'
         }
-        
+
         $script:Results += $obj
     }
-    
+
     Write-Progress -Activity "Processing Apps" -Completed
 }
 catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Export
@@ -203,23 +206,47 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Total Apps: $($script:Results.Count)" -ForegroundColor White
     Write-Host "  Canvas Apps: $canvasCount" -ForegroundColor Cyan
     Write-Host "  Model-Driven Apps: $modelDrivenCount" -ForegroundColor Cyan
-    Write-Host "  Published Apps: $(($script:Results | Where-Object { $_.Published -eq $true }).Count)" -ForegroundColor Green
-    
+    Write-Host "  Published Apps: $(@($script:Results | Where-Object { $_.Published -eq $true }).Count)" -ForegroundColor Green
+
     if ($IncludeSharedUsers) {
         Write-Host "  Total Shared Users: $(($script:Results | Measure-Object -Property SharedWithCount -Sum).Sum)" -ForegroundColor White
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table AppName, AppType, Owner, Published, SharedWithCount -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+
+    $appCols = @(
+        @{ Name='AppName'; Label='Uygulama adı' },
+        @{ Name='AppId'; Label='Uygulama kimliği' },
+        @{ Name='Environment'; Label='Ortam' },
+        @{ Name='AppType'; Label='Uygulama türü' },
+        @{ Name='Owner'; Label='Sahip' },
+        @{ Name='OwnerEmail'; Label='Sahip e-postası' },
+        @{ Name='CreatedTime'; Label='Oluşturulma' },
+        @{ Name='LastModifiedTime'; Label='Son değişiklik' },
+        @{ Name='Published'; Label='Yayınlandı' },
+        @{ Name='SharedWithCount'; Label='Paylaşılan kişi sayısı' },
+        @{ Name='SharedWithUsers'; Label='Paylaşılan kişiler' },
+        @{ Name='Connections'; Label='Bağlantılar' },
+        @{ Name='AppVersion'; Label='Sürüm' },
+        @{ Name='Description'; Label='Açıklama' }
+    )
+    $appSummary = @(
+        @{ Label='Toplam uygulama'; Value=$script:Results.Count },
+        @{ Label='Canvas'; Value=$canvasCount; Tone='info' },
+        @{ Label='Model-driven'; Value=$modelDrivenCount; Tone='info' },
+        @{ Label='Yayınlanan'; Value=@($script:Results | Where-Object { $_.Published -eq $true }).Count; Tone='ok' }
+    )
+    $appNotes = @('Sahibi ayrılmış uygulamaları ve geniş paylaşımlı uygulamaları düzenli gözden geçirin.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Power Apps Kullanım ve Benimseme Raporu' `
+        -Subtitle 'Uygulamalar, sahipler, paylaşım ve bağlantılar' `
+        -BaseName 'PowerApps_Kullanim' `
+        -Columns $appCols -Summary $appSummary -Notes $appNotes `
+        -BadgeRules @{ Published = @{ 'True' = 'ok'; 'False' = 'warn' }; AppType = @{ 'Canvas' = 'info'; 'ModelDriven' = 'info' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No apps found." -ForegroundColor Yellow
 }
 
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

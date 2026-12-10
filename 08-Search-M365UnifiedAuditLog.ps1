@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 8-Search-M365UnifiedAuditLog.ps1
 Description: Production-ready M365 reporting script
@@ -41,40 +41,40 @@ param(
     
     [Parameter(Mandatory=$false)]
     [int]$ResultSize = 5000,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Audit_Log_Search_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Unified Audit Log Search Tool" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Validate date range
@@ -97,18 +97,17 @@ Write-Host "  Start Date: $($StartDate.ToString('yyyy-MM-dd HH:mm:ss'))" -Foregr
 Write-Host "  End Date: $($EndDate.ToString('yyyy-MM-dd HH:mm:ss'))" -ForegroundColor White
 Write-Host "  Date Range: $dateRangeDays days`n" -ForegroundColor White
 
-# Connect to Exchange Online
+# Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Exchange Online (required for Unified Audit Log access)..." -ForegroundColor Cyan
 
 try {
-    # UseRPSSession avoids authentication broker issues
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Successfully connected to Exchange Online.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online. Error: $_" -ForegroundColor Red
+    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit
+    exit 1
 }
 
 # Build search parameters
@@ -149,7 +148,7 @@ try {
         $auditData = Search-UnifiedAuditLog @searchParams
         
         if ($auditData) {
-            $totalRecords += $auditData.Count
+            $totalRecords += @($auditData).Count
             
             foreach ($record in $auditData) {
                 try {
@@ -160,17 +159,17 @@ try {
                         UserIds = $record.UserIds
                         Operations = $record.Operations
                         RecordType = $record.RecordType
-                        Workload = $auditInfo.Workload
-                        ObjectId = $auditInfo.ObjectId
-                        UserId = $auditInfo.UserId
-                        ClientIP = $auditInfo.ClientIP
-                        UserAgent = $auditInfo.UserAgent
-                        SiteUrl = $auditInfo.SiteUrl
-                        SourceFileName = $auditInfo.SourceFileName
-                        DestinationFileName = $auditInfo.DestinationFileName
-                        ItemType = $auditInfo.ItemType
-                        EventSource = $auditInfo.EventSource
-                        ResultStatus = $auditInfo.ResultStatus
+                        Workload = Get-M365PropValue $auditInfo 'Workload'
+                        ObjectId = Get-M365PropValue $auditInfo 'ObjectId'
+                        UserId = Get-M365PropValue $auditInfo 'UserId'
+                        ClientIP = Get-M365PropValue $auditInfo 'ClientIP'
+                        UserAgent = Get-M365PropValue $auditInfo 'UserAgent'
+                        SiteUrl = Get-M365PropValue $auditInfo 'SiteUrl'
+                        SourceFileName = Get-M365PropValue $auditInfo 'SourceFileName'
+                        DestinationFileName = Get-M365PropValue $auditInfo 'DestinationFileName'
+                        ItemType = Get-M365PropValue $auditInfo 'ItemType'
+                        EventSource = Get-M365PropValue $auditInfo 'EventSource'
+                        ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
                         AuditDataJson = $record.AuditData
                     }
                     
@@ -187,7 +186,7 @@ try {
             $batchNumber++
         }
         
-    } while ($auditData -and $auditData.Count -eq $searchParams.ResultSize -and $totalRecords -lt 50000)
+    } while ($auditData -and @($auditData).Count -eq $searchParams.ResultSize -and $totalRecords -lt 50000)
     
     Write-Progress -Activity "Searching Audit Logs" -Completed
     
@@ -195,8 +194,7 @@ try {
 }
 catch {
     Write-Host "Error searching audit log: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export and display results
@@ -204,8 +202,8 @@ if ($results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Audit Log Search Summary:" -ForegroundColor Green
     Write-Host "  Total Records Retrieved: $($results.Count)" -ForegroundColor White
-    Write-Host "  Unique Users: $(($results | Select-Object -Unique UserId).Count)" -ForegroundColor White
-    Write-Host "  Unique Operations: $(($results | Select-Object -Unique Operations).Count)" -ForegroundColor White
+    Write-Host "  Unique Users: $(@($results | Select-Object -Unique UserId).Count)" -ForegroundColor White
+    Write-Host "  Unique Operations: $(@($results | Select-Object -Unique Operations).Count)" -ForegroundColor White
     Write-Host "  Date Range Searched: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))" -ForegroundColor White
     
     # Workload breakdown
@@ -214,25 +212,40 @@ if ($results.Count -gt 0) {
         Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display sample results
-    Write-Host "Sample Audit Records (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table CreationDate, UserIds, Operations, Workload -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $auditCols = @(
+        @{ Name='CreationDate'; Label='Zaman' },
+        @{ Name='UserIds'; Label='Kullanıcı(lar)' },
+        @{ Name='Operations'; Label='İşlem' },
+        @{ Name='RecordType'; Label='Kayıt türü' },
+        @{ Name='Workload'; Label='İş yükü' },
+        @{ Name='UserId'; Label='Kullanıcı kimliği' },
+        @{ Name='ObjectId'; Label='Nesne kimliği' },
+        @{ Name='ClientIP'; Label='İstemci IP' },
+        @{ Name='UserAgent'; Label='Tarayıcı/istemci' },
+        @{ Name='SiteUrl'; Label='Site URL' },
+        @{ Name='SourceFileName'; Label='Kaynak dosya' },
+        @{ Name='DestinationFileName'; Label='Hedef dosya' },
+        @{ Name='ItemType'; Label='Öğe türü' },
+        @{ Name='EventSource'; Label='Olay kaynağı' },
+        @{ Name='ResultStatus'; Label='Sonuç' }
+    )
+    $auditSummary = @(
+        @{ Label='Toplam kayıt'; Value=$results.Count },
+        @{ Label='Farklı kullanıcı'; Value=@($results | Select-Object -Unique UserId).Count; Tone='info' },
+        @{ Label='Farklı işlem'; Value=@($results | Select-Object -Unique Operations).Count; Tone='info' }
+    )
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Birleşik Denetim Günlüğü Raporu' `
+        -Subtitle "Denetim kaydı araması — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'M365_Denetim_Gunlugu' `
+        -Columns $auditCols -Summary $auditSummary `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No audit records found matching the search criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Exchange Online..." -ForegroundColor Cyan
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

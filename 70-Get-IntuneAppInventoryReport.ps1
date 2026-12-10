@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 70-Get-IntuneAppInventoryReport.ps1
-Description: Production-ready M365 reporting script
+Description: Intune application inventory (managed apps) report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,139 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_70_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
 
-Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "Intune App Inventory Report" -ForegroundColor Green
-Write-Host "==================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
 
-Write-Host "Connecting..." -ForegroundColor Cyan
-try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
-}
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
-$script:Results = @()
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
 
-try {
-    $data = [PSCustomObject]@{
-        ReportName = "Intune App Inventory Report"
-        ScriptNumber = 70
-        Generated = Get-Date
-        Status = "Production Ready"
-    }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
-}
-
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
-
-Disconnect-MgGraph | Out-Null
-
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
-
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
-}
-else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 70 completed.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+# Module validation
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Intune App Inventory Report" -ForegroundColor Green
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('DeviceAppManagement.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Retrieve managed apps
+Write-Host "Retrieving Intune managed apps..." -ForegroundColor Cyan
+$script:Results = @()
+$assignedCount = 0
+$unassignedCount = 0
+
+try {
+    $apps = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps')
+    $appTotal = $apps.Count
+
+    Write-Host "Found $appTotal app(s). Processing...`n" -ForegroundColor Green
+
+    $progressCounter = 0
+
+    foreach ($app in $apps) {
+        $progressCounter++
+        if ($appTotal -gt 0) {
+            Write-Progress -Activity "Processing Apps" -Status "App $progressCounter of $appTotal" -PercentComplete (($progressCounter / $appTotal) * 100)
+        }
+
+        $odataType = [string](Get-M365PropValue $app '@odata.type')
+        $appType = if ($odataType) { $odataType -replace '^#microsoft\.graph\.', '' } else { 'unknown' }
+
+        $isAssigned = [bool](Get-M365PropValue $app 'isAssigned')
+        if ($isAssigned) { $assignedCount++ } else { $unassignedCount++ }
+
+        $obj = [PSCustomObject]@{
+            AppName = Get-M365PropValue $app 'displayName'
+            AppType = $appType
+            Publisher = Get-M365PropValue $app 'publisher'
+            CreatedDateTime = Get-M365PropValue $app 'createdDateTime'
+            LastModifiedDateTime = Get-M365PropValue $app 'lastModifiedDateTime'
+            IsAssigned = $isAssigned
+            AppId = Get-M365PropValue $app 'id'
+        }
+
+        $script:Results += $obj
+    }
+
+    Write-Progress -Activity "Processing Apps" -Completed
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Export
+if ($script:Results.Count -gt 0) {
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Intune App Inventory Summary:" -ForegroundColor Green
+    Write-Host "  Total Apps: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Assigned: $assignedCount" -ForegroundColor Green
+    Write-Host "  Unassigned: $unassignedCount" -ForegroundColor Yellow
+
+    $script:Results | Group-Object AppType | Sort-Object Count -Descending | ForEach-Object {
+        Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
+    }
+
+    $invCols = @(
+        @{ Name='AppName'; Label='Uygulama adı' },
+        @{ Name='AppType'; Label='Tür' },
+        @{ Name='Publisher'; Label='Yayıncı' },
+        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
+        @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
+        @{ Name='IsAssigned'; Label='Atanmış' },
+        @{ Name='AppId'; Label='Uygulama kimliği' }
+    )
+    $invSummary = @(
+        @{ Label='Toplam uygulama'; Value=$script:Results.Count },
+        @{ Label='Atanmış'; Value=$assignedCount; Tone='ok' },
+        @{ Label='Atanmamış'; Value=$unassignedCount; Tone=$(if ($unassignedCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $invNotes = @('Atanmamış uygulamaları ve eski uygulama sürümlerini düzenli gözden geçirin.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Intune Uygulama Envanteri' `
+        -Subtitle 'Yönetilen uygulamalar, türleri ve atama durumu' `
+        -BaseName 'Intune_Uygulama_Envanteri' `
+        -Columns $invCols -Summary $invSummary -Notes $invNotes `
+        -BadgeRules @{ IsAssigned = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No managed apps found." -ForegroundColor Yellow
+}
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

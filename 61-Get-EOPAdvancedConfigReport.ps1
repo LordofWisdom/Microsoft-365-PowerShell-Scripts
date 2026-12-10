@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 61-Get-EOPAdvancedConfigReport.ps1
-Description: Production-ready M365 reporting script
+Description: Exchange Online Protection (EOP) policy configuration report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,167 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_61_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Exchange oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "EOP Advanced Config Report" -ForegroundColor Green
+Write-Host "EOP Advanced Configuration Report" -ForegroundColor Green
 Write-Host "==================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
-
-Write-Host "Connecting..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
+try {
+    Connect-M365ExchangeOnline
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+function New-M365EopRow {
+    param([string]$PolicyType, $Policy, [string[]]$Properties)
+    $settings = @()
+    foreach ($prop in $Properties) {
+        $value = Get-M365PropValue $Policy $prop
+        if ($null -eq $value -or "$value" -eq '') { continue }
+        if ($value -is [array]) { $value = ($value -join ', ') }
+        $settings += "$prop=$value"
+    }
+
+    $isEnabled = Get-M365PropValue $Policy 'IsEnabled'
+    if ($null -eq $isEnabled) { $isEnabled = Get-M365PropValue $Policy 'Enabled' }
+    if ($null -eq $isEnabled) { $isEnabled = Get-M365PropValue $Policy 'Enable' }
+
+    [PSCustomObject]@{
+        PolicyType = $PolicyType
+        Name = Get-M365PropValue $Policy 'Name'
+        IsDefault = Get-M365PropValue $Policy 'IsDefault'
+        Enabled = $isEnabled
+        Priority = Get-M365PropValue $Policy 'Priority'
+        KeySettings = if ($settings.Count -gt 0) { $settings -join '; ' } else { '' }
+        Identity = Get-M365PropValue $Policy 'Identity'
+    }
+}
+
 $script:Results = @()
 
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "EOP Advanced Config Report"
-        ScriptNumber = 61
-        Generated = Get-Date
-        Status = "Production Ready"
+    Write-Host "Retrieving EOP policies..." -ForegroundColor Cyan
+
+    $contentPolicies = @(Get-HostedContentFilterPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $contentPolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'İçerik filtresi (spam)' -Policy $p -Properties @('SpamAction', 'HighConfidenceSpamAction', 'PhishSpamAction', 'BulkSpamAction', 'QuarantineRetentionPeriod', 'EnableEndUserSpamNotifications')
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    $outboundPolicies = @(Get-HostedOutboundSpamFilterPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $outboundPolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'Giden spam filtresi' -Policy $p -Properties @('RecipientLimitExternalPerHour', 'RecipientLimitInternalPerHour', 'ActionWhenThresholdReached', 'AutoForwardingMode')
+    }
+
+    $malwarePolicies = @(Get-MalwareFilterPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $malwarePolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'Kötü amaçlı yazılım filtresi' -Policy $p -Properties @('EnableFileFilter', 'FileTypes', 'ZapEnabled', 'Action')
+    }
+
+    $safeLinksPolicies = @(Get-SafeLinksPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $safeLinksPolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'Güvenli Bağlantılar' -Policy $p -Properties @('TrackClicks', 'AllowClickThrough', 'ScanUrls', 'EnableForInternalSenders')
+    }
+
+    $safeAttachPolicies = @(Get-SafeAttachmentPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $safeAttachPolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'Güvenli Ekler' -Policy $p -Properties @('Action', 'Redirect', 'RedirectAddress')
+    }
+
+    $antiPhishPolicies = @(Get-AntiPhishPolicy -ErrorAction SilentlyContinue)
+    foreach ($p in $antiPhishPolicies) {
+        $script:Results += New-M365EopRow -PolicyType 'Kimlik avı önleme' -Policy $p -Properties @('PhishThresholdLevel', 'EnableMailboxIntelligence', 'EnableSpoofIntelligence', 'TargetedUserProtectionAction')
+    }
+
+    $transportConfig = Get-TransportConfig -ErrorAction SilentlyContinue
+    if ($transportConfig) {
+        $script:Results += New-M365EopRow -PolicyType 'Taşıma yapılandırması' -Policy $transportConfig -Properties @('SmtpClientAuthenticationDisabled', 'RejectDirectSend', 'ExternalPostmasterAddress')
+    }
+
+    Write-Host "Found $($script:Results.Count) policy/configuration record(s).`n" -ForegroundColor Green
+}
+catch {
+    Write-Host "Error retrieving EOP configuration: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
+    $policyTypes = @($script:Results | Group-Object PolicyType)
+
     Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
-
-Disconnect-MgGraph | Out-Null
-
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
-
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
+    Write-Host "EOP Configuration Summary:" -ForegroundColor Green
+    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
+    $policyTypes | ForEach-Object {
+        Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
 
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+    $eopCols = @(
+        @{ Name='PolicyType'; Label='İlke türü' },
+        @{ Name='Name'; Label='Ad' },
+        @{ Name='IsDefault'; Label='Varsayılan' },
+        @{ Name='Enabled'; Label='Etkin' },
+        @{ Name='Priority'; Label='Öncelik' },
+        @{ Name='KeySettings'; Label='Önemli ayarlar' },
+        @{ Name='Identity'; Label='Kimlik' }
+    )
+    $eopSummary = @(
+        @{ Label='Kayıt'; Value=$script:Results.Count },
+        @{ Label='İlke türü'; Value=$policyTypes.Count; Tone='info' }
+    )
+    foreach ($t in $policyTypes) {
+        $eopSummary += @{ Label=$t.Name; Value=$t.Count; Tone='info' }
+    }
+    $eopNotes = @(
+        'EOP ayarlarını kurumsal güvenlik politikasına göre düzenli gözden geçirin; değişiklikleri test kiracısında deneyin.',
+        'Varsayılan ilkeler tüm alıcılara uygulanır; özel ilkelerin öncelik sırasını doğrulayın.'
+    )
 
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Exchange Online Protection Yapılandırma Raporu' `
+        -Subtitle 'Spam, kötü amaçlı yazılım, kimlik avı ve güvenli bağlantı ilkeleri' `
+        -BaseName 'EOP_Yapilandirma' `
+        -Columns $eopCols -Summary $eopSummary -Notes $eopNotes `
+        -BadgeRules @{ PolicyType = @{ 'İçerik filtresi (spam)' = 'info'; 'Giden spam filtresi' = 'info'; 'Kötü amaçlı yazılım filtresi' = 'warn'; 'Güvenli Bağlantılar' = 'ok'; 'Güvenli Ekler' = 'ok'; 'Kimlik avı önleme' = 'warn'; 'Taşıma yapılandırması' = 'info' }; Enabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No EOP configuration found." -ForegroundColor Yellow
 }
-Write-Host "Script 61 completed.`n" -ForegroundColor Green
+
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

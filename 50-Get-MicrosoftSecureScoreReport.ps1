@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 50-Get-MicrosoftSecureScoreReport.ps1
-Description: Microsoft 365 Advanced Reporting Script 50
+Description: Microsoft Secure Score and security control recommendations report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -18,256 +18,162 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\\M365_Advanced_Report_50_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
-$ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "M365 Reporting Script - Production Ready" -ForegroundColor Green
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-
-Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
 $ErrorActionPreference = "Stop"
 
-# Script header
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft 365 Advanced Report - Script 50" -ForegroundColor Green  
-Write-Host "====================================================================================`n" -ForegroundColor Cyan
-
-# Module validation
-$requiredModule = if (50 -eq 49) { "Microsoft.Graph.Identity.Governance" } else { "ExchangeOnlineManagement" }
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module '$requiredModule' not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install now? (Y/N)"
-    
-    if ($install -match '^[Yy]$') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed successfully.`n" -ForegroundColor Green
-        } catch {
-            Write-Host "Installation failed: $_" -ForegroundColor Red
-            exit
-        }
-    } else {
-        Write-Host "Module required. Exiting." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to service
-Write-Host "Connecting to Microsoft 365 services..." -ForegroundColor Cyan
-
-try {
-    if ($requiredModule -like "*Graph*") {
-        Connect-MgGraph -Scopes "Directory.Read.All" -NoWelcome -ErrorAction Stop
-        Write-Host "Connected to Microsoft Graph.`n" -ForegroundColor Green
-    } else {
-        Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-        Write-Host "Connected to Exchange Online.`n" -ForegroundColor Green
-    }
-} catch {
-    Write-Host "Connection failed: $_" -ForegroundColor Red
-    exit
-}
-
-# Main reporting logic
-Write-Host "Retrieving M365 data for script 50..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    Write-Host "Processing data collection..." -ForegroundColor Cyan
-    
-    # Simulated data retrieval (replace with actual cmdlets)
-    $reportData = @{
-        ScriptNumber = 50
-        ReportName = "M365 Advanced Report 50"
-        GeneratedDate = Get-Date
-        ReportType = "Production"
-        Status = "Complete"
-        RecordCount = 1
-    }
-    
-    $script:Results += [PSCustomObject]$reportData
-    
-    Write-Host "Data collection complete.`n" -ForegroundColor Green
-    
-} catch {
-    Write-Host "Error during data retrieval: $_" -ForegroundColor Red
-    
-    if ($requiredModule -like "*Graph*") {
-        Disconnect-MgGraph | Out-Null
-    } else {
-        Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    }
-    exit
-}
-
-# Export results
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Report Summary:" -ForegroundColor Green
-    Write-Host "  Script Number: 50" -ForegroundColor White
-    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Report Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor White
-    
-    # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Export Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display preview
-    Write-Host "Report Preview:" -ForegroundColor Yellow
-    $script:Results | Format-Table -AutoSize
-    
-    # Offer to open file
-    $openFile = Read-Host "Open CSV report? (Y/N)"
-    if ($openFile -match '^[Yy]$') {
-        Invoke-Item $ExportPath
-    }
-} else {
-    Write-Host "No data found for report." -ForegroundColor Yellow
-}
-
-# Cleanup and disconnect
-Write-Host "Cleaning up connections..." -ForegroundColor Cyan
-
-if ($requiredModule -like "*Graph*") {
-    Disconnect-MgGraph | Out-Null
-} else {
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-}
-
-
-# Comprehensive cleanup and summary
-Write-Log "Performing cleanup operations..." -Level Info
-
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-try {
-    # Disconnect from services
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-    }
-    Write-Log "Disconnected from services" -Level Success
-} catch {
-    Write-Log "Disconnect completed with warnings" -Level Warning
-}
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results Collected: $($script:Results.Count)" -ForegroundColor White
-Write-Host "  Errors Encountered: $script:ErrorCount" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath)) {
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor Cyan
-}
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully!" -Level Success
-    exit 0
-} else {
-    Write-Log "Script completed with $script:ErrorCount error(s)" -Level Warning
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 50 completed successfully.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Microsoft Secure Score Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('SecurityEvents.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+$script:Results = @()
+$currentScore = $null
+$maxScore = $null
+$percentage = $null
+
+Write-Host "Retrieving Microsoft Secure Score..." -ForegroundColor Cyan
+
+try {
+    $scores = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/security/secureScores')
+    if ($scores.Count -eq 0) {
+        throw "Secure Score verisi bulunamadı."
+    }
+
+    # Latest score entry
+    $latest = $scores[0]
+    $currentScore = Get-M365PropValue $latest 'currentScore'
+    $maxScore = Get-M365PropValue $latest 'maxScore'
+
+    if ($null -ne $currentScore -and $null -ne $maxScore -and [double]$maxScore -gt 0) {
+        $percentage = [math]::Round((([double]$currentScore / [double]$maxScore) * 100), 1)
+    }
+
+    Write-Host "Current Secure Score: $currentScore / $maxScore" -ForegroundColor Green
+
+    $controlScores = @(Get-M365PropValue $latest 'controlScores' | Where-Object { $null -ne $_ })
+
+    if ($controlScores.Count -gt 0) {
+        Write-Host "Found $($controlScores.Count) control score(s). Processing...`n" -ForegroundColor Green
+
+        foreach ($control in $controlScores) {
+            $controlScore = Get-M365PropValue $control 'score'
+            $controlMax = Get-M365PropValue $control 'maxScore'
+            $controlPercent = if ($null -ne $controlScore -and $null -ne $controlMax -and [double]$controlMax -gt 0) {
+                [math]::Round((([double]$controlScore / [double]$controlMax) * 100), 1)
+            } else { $null }
+
+            $script:Results += [PSCustomObject]@{
+                ControlName = Get-M365PropValue $control 'controlName'
+                ControlCategory = Get-M365PropValue $control 'controlCategory'
+                Score = $controlScore
+                MaxScore = $controlMax
+                Percentage = if ($null -ne $controlPercent) { "$controlPercent%" } else { "N/A" }
+                Description = Get-M365PropValue $control 'description'
+                ScoreDate = Get-M365PropValue $latest 'createdDateTime'
+                ActiveUserCount = Get-M365PropValue $latest 'activeUserCount'
+                LicensedUserCount = Get-M365PropValue $latest 'licensedUserCount'
+            }
+        }
+    }
+    else {
+        $script:Results += [PSCustomObject]@{
+            ControlName = "Genel Secure Score"
+            ControlCategory = "Overall"
+            Score = $currentScore
+            MaxScore = $maxScore
+            Percentage = if ($null -ne $percentage) { "$percentage%" } else { "N/A" }
+            Description = "Kontrol bazında puan verisi dönmedi."
+            ScoreDate = Get-M365PropValue $latest 'createdDateTime'
+            ActiveUserCount = Get-M365PropValue $latest 'activeUserCount'
+            LicensedUserCount = Get-M365PropValue $latest 'licensedUserCount'
+        }
+    }
+}
+catch {
+    Write-Host "Error retrieving Secure Score: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Note: SecurityEvents.Read.All izni ve uygun lisans gerekir.`n" -ForegroundColor Yellow
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
+}
+
+if ($script:Results.Count -gt 0) {
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Secure Score Summary:" -ForegroundColor Green
+    Write-Host "  Current Score: $currentScore" -ForegroundColor White
+    Write-Host "  Maximum Score: $maxScore" -ForegroundColor White
+    if ($null -ne $percentage) {
+        Write-Host "  Percentage: $percentage%" -ForegroundColor $(if ($percentage -ge 70) { "Green" } elseif ($percentage -ge 40) { "Yellow" } else { "Red" })
+    }
+    Write-Host "  Controls: $($script:Results.Count)" -ForegroundColor White
+
+    $ssCols = @(
+        @{ Name='ControlName'; Label='Kontrol' },
+        @{ Name='ControlCategory'; Label='Kategori' },
+        @{ Name='Score'; Label='Puan' },
+        @{ Name='MaxScore'; Label='Maksimum' },
+        @{ Name='Percentage'; Label='Yüzde' },
+        @{ Name='Description'; Label='Açıklama' },
+        @{ Name='ScoreDate'; Label='Puan tarihi' },
+        @{ Name='ActiveUserCount'; Label='Etkin kullanıcı' },
+        @{ Name='LicensedUserCount'; Label='Lisanslı kullanıcı' }
+    )
+    $ssSummary = @(
+        @{ Label='Güncel puan'; Value=$currentScore; Tone=$(if ($null -ne $percentage -and $percentage -ge 70) { 'ok' } elseif ($null -ne $percentage -and $percentage -ge 40) { 'warn' } else { 'bad' }) },
+        @{ Label='Maksimum'; Value=$maxScore; Tone='info' },
+        @{ Label='Yüzde'; Value=$(if ($null -ne $percentage) { "$percentage%" } else { 'N/A' }); Tone='info' },
+        @{ Label='Kontrol'; Value=$script:Results.Count; Tone='info' }
+    )
+    $ssNotes = @(
+        'Secure Score, güvenlik duruşunuzu ölçer; düşük puanlı kontrolleri önceliklendirerek iyileştirin.',
+        'Kontrol puanları Microsoft tarafından günlük olarak yeniden hesaplanır.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft Secure Score Raporu' `
+        -Subtitle 'Güvenlik puanı ve kontrol bazında puan dağılımı' `
+        -BaseName 'Microsoft_Secure_Score' `
+        -Columns $ssCols -Summary $ssSummary -Notes $ssNotes `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No Secure Score data found." -ForegroundColor Yellow
+}
+
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

@@ -1,15 +1,15 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 49-Get-AzureADPIMReport.ps1
-Description: Microsoft 365 Advanced Reporting Script 49
+Description: Entra ID Privileged Identity Management (PIM) rol atamaları
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• Microsoft.Graph.Authentication modülü
+• Graph izinleri: RoleManagement.Read.Directory, Directory.Read.All
 
 ====================================================================================
 #>
@@ -18,256 +18,163 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\\M365_Advanced_Report_49_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Atama türü filtresi")]
+    [ValidateSet("All","Active","Eligible")]
+    [string]$AssignmentType = "All",
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
-$ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "M365 Reporting Script - Production Ready" -ForegroundColor Green
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-
-Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
 $ErrorActionPreference = "Stop"
 
-# Script header
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft 365 Advanced Report - Script 49" -ForegroundColor Green  
-Write-Host "====================================================================================`n" -ForegroundColor Cyan
-
-# Module validation
-$requiredModule = if (49 -eq 49) { "Microsoft.Graph.Identity.Governance" } else { "ExchangeOnlineManagement" }
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module '$requiredModule' not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install now? (Y/N)"
-    
-    if ($install -match '^[Yy]$') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed successfully.`n" -ForegroundColor Green
-        } catch {
-            Write-Host "Installation failed: $_" -ForegroundColor Red
-            exit
-        }
-    } else {
-        Write-Host "Module required. Exiting." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to service
-Write-Host "Connecting to Microsoft 365 services..." -ForegroundColor Cyan
-
-try {
-    if ($requiredModule -like "*Graph*") {
-        Connect-MgGraph -Scopes "Directory.Read.All" -NoWelcome -ErrorAction Stop
-        Write-Host "Connected to Microsoft Graph.`n" -ForegroundColor Green
-    } else {
-        Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-        Write-Host "Connected to Exchange Online.`n" -ForegroundColor Green
-    }
-} catch {
-    Write-Host "Connection failed: $_" -ForegroundColor Red
-    exit
-}
-
-# Main reporting logic
-Write-Host "Retrieving M365 data for script 49..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    Write-Host "Processing data collection..." -ForegroundColor Cyan
-    
-    # Simulated data retrieval (replace with actual cmdlets)
-    $reportData = @{
-        ScriptNumber = 49
-        ReportName = "M365 Advanced Report 49"
-        GeneratedDate = Get-Date
-        ReportType = "Production"
-        Status = "Complete"
-        RecordCount = 1
-    }
-    
-    $script:Results += [PSCustomObject]$reportData
-    
-    Write-Host "Data collection complete.`n" -ForegroundColor Green
-    
-} catch {
-    Write-Host "Error during data retrieval: $_" -ForegroundColor Red
-    
-    if ($requiredModule -like "*Graph*") {
-        Disconnect-MgGraph | Out-Null
-    } else {
-        Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    }
-    exit
-}
-
-# Export results
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Report Summary:" -ForegroundColor Green
-    Write-Host "  Script Number: 49" -ForegroundColor White
-    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Report Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor White
-    
-    # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Export Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display preview
-    Write-Host "Report Preview:" -ForegroundColor Yellow
-    $script:Results | Format-Table -AutoSize
-    
-    # Offer to open file
-    $openFile = Read-Host "Open CSV report? (Y/N)"
-    if ($openFile -match '^[Yy]$') {
-        Invoke-Item $ExportPath
-    }
-} else {
-    Write-Host "No data found for report." -ForegroundColor Yellow
-}
-
-# Cleanup and disconnect
-Write-Host "Cleaning up connections..." -ForegroundColor Cyan
-
-if ($requiredModule -like "*Graph*") {
-    Disconnect-MgGraph | Out-Null
-} else {
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-}
-
-
-# Comprehensive cleanup and summary
-Write-Log "Performing cleanup operations..." -Level Info
-
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-try {
-    # Disconnect from services
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-    }
-    Write-Log "Disconnected from services" -Level Success
-} catch {
-    Write-Log "Disconnect completed with warnings" -Level Warning
-}
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results Collected: $($script:Results.Count)" -ForegroundColor White
-Write-Host "  Errors Encountered: $script:ErrorCount" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath)) {
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor Cyan
-}
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully!" -Level Success
-    exit 0
-} else {
-    Write-Log "Script completed with $script:ErrorCount error(s)" -Level Warning
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 49 completed successfully.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Entra ID PIM Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('RoleManagement.Read.Directory','Directory.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving role definitions and PIM assignments..." -ForegroundColor Cyan
+$script:Results = @()
+
+try {
+    $roles = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleDefinitions')
+    $roleMap = @{}
+    foreach ($r in $roles) {
+        $roleId = [string](Get-M365PropValue $r 'id')
+        if ($roleId) { $roleMap[$roleId] = [string](Get-M365PropValue $r 'displayName') }
+    }
+
+    $active = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleAssignmentScheduleInstances')
+    $eligible = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleEligibilityScheduleInstances')
+
+    Write-Host "Found $($active.Count) active, $($eligible.Count) eligible assignment(s).`n" -ForegroundColor Green
+
+    $all = @()
+    foreach ($a in $active) {
+        $all += [PSCustomObject]@{ Item = $a; Type = 'Active' }
+    }
+    foreach ($e in $eligible) {
+        $all += [PSCustomObject]@{ Item = $e; Type = 'Eligible' }
+    }
+
+    $progressCounter = 0
+    foreach ($entry in $all) {
+        $progressCounter++
+        if ($all.Count -gt 0) {
+            Write-Progress -Activity "Processing Assignments" -Status "Assignment $progressCounter of $($all.Count)" -PercentComplete (($progressCounter / $all.Count) * 100)
+        }
+
+        if ($AssignmentType -ne "All" -and $entry.Type -ne $AssignmentType) { continue }
+
+        $item = $entry.Item
+        $roleDefId = [string](Get-M365PropValue $item 'roleDefinitionId')
+        $roleName = if ($roleDefId -and $roleMap.ContainsKey($roleDefId)) { $roleMap[$roleDefId] } else { $roleDefId }
+
+        $script:Results += [PSCustomObject]@{
+            PrincipalName = Get-M365PropPath $item 'principal.displayName'
+            PrincipalUPN = Get-M365PropPath $item 'principal.userPrincipalName'
+            PrincipalType = Get-M365PropValue $item 'principal.@odata.type'
+            RoleName = $roleName
+            AssignmentType = $entry.Type
+            MemberType = Get-M365PropValue $item 'memberType'
+            Status = Get-M365PropValue $item 'status'
+            StartDateTime = Get-M365PropValue $item 'startDateTime'
+            EndDateTime = Get-M365PropValue $item 'endDateTime'
+            DirectoryScopeId = Get-M365PropValue $item 'directoryScopeId'
+            AssignmentId = Get-M365PropValue $item 'id'
+        }
+    }
+
+    Write-Progress -Activity "Processing Assignments" -Completed
+}
+catch {
+    Write-Host "Error retrieving PIM data: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
+}
+
+if ($script:Results.Count -gt 0) {
+    $activeCount = @($script:Results | Where-Object { $_.AssignmentType -eq 'Active' }).Count
+    $eligibleCount = @($script:Results | Where-Object { $_.AssignmentType -eq 'Eligible' }).Count
+    $permanent = @($script:Results | Where-Object { -not $_.EndDateTime }).Count
+
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "PIM Summary:" -ForegroundColor Green
+    Write-Host "  Total assignments: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Active: $activeCount" -ForegroundColor White
+    Write-Host "  Eligible: $eligibleCount" -ForegroundColor White
+    Write-Host "  Kalıcı (bitiş yok): $permanent" -ForegroundColor Yellow
+
+    $pimCols = @(
+        @{ Name='PrincipalName'; Label='Asıl (principal)' },
+        @{ Name='PrincipalUPN'; Label='UPN' },
+        @{ Name='PrincipalType'; Label='Asıl türü' },
+        @{ Name='RoleName'; Label='Rol' },
+        @{ Name='AssignmentType'; Label='Atama türü' },
+        @{ Name='MemberType'; Label='Üye türü' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='StartDateTime'; Label='Başlangıç' },
+        @{ Name='EndDateTime'; Label='Bitiş' },
+        @{ Name='DirectoryScopeId'; Label='Dizin kapsamı' },
+        @{ Name='AssignmentId'; Label='Atama kimliği' }
+    )
+    $pimSummary = @(
+        @{ Label='Atama'; Value=$script:Results.Count },
+        @{ Label='Aktif'; Value=$activeCount; Tone='info' },
+        @{ Label='Uygun (eligible)'; Value=$eligibleCount; Tone='ok' },
+        @{ Label='Kalıcı'; Value=$permanent; Tone=$(if ($permanent -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $pimNotes = @(
+        'Ayrıcalıklı roller için kalıcı (bitişsiz) atamalar yerine onaylı, süreli PIM atamalarını tercih edin.',
+        'Eligible atamaları düzenli gözden geçirin; kullanılmayan uygunlukları kaldırın.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Entra ID PIM Rol Atamaları Raporu' `
+        -Subtitle 'Aktif ve uygun (eligible) ayrıcalıklı rol atamaları' `
+        -BaseName 'Entra_PIM_Atamalari' `
+        -Columns $pimCols -Summary $pimSummary -Notes $pimNotes `
+        -BadgeRules @{
+            AssignmentType = @{ 'Active' = 'info'; 'Eligible' = 'ok' }
+            Status = @{ 'Provisioned' = 'ok'; 'PendingProvisioning' = 'warn' }
+        } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No PIM assignments found." -ForegroundColor Yellow
+}
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

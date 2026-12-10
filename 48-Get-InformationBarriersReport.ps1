@@ -1,15 +1,15 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 48-Get-InformationBarriersReport.ps1
-Description: Microsoft 365 Advanced Reporting Script 48
+Description: Purview Bilgi Engelleri (Information Barriers) ilkeleri ve segmentleri
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• ExchangeOnlineManagement modülü
+• Security & Compliance (IPPS) uygun yönetici izinleri
 
 ====================================================================================
 #>
@@ -18,256 +18,135 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\\M365_Advanced_Report_48_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca etkin ilkeler")]
+    [switch]$EnabledOnly,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
-$ErrorActionPreference = "Stop"
-$script:StartTime = Get-Date
-$script:Results = @()
-$script:ErrorCount = 0
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "M365 Reporting Script - Production Ready" -ForegroundColor Green
-Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
-Write-Host "Started: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")" -ForegroundColor Cyan
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-
-Set-StrictMode -Version Latest
-
-# Comprehensive logging function
-function Write-Log {
-    param(
-        [Parameter(Mandatory=$true)]
-        [string]$Message,
-        [Parameter(Mandatory=$false)]
-        [ValidateSet("Info","Warning","Error","Success")]
-        [string]$Level = "Info"
-    )
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $color = switch ($Level) {
-        "Info" { "Cyan" }
-        "Warning" { "Yellow" }
-        "Error" { "Red" }
-        "Success" { "Green" }
-        default { "White" }
-    }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
-    if ($Level -eq "Error") {
-        $script:ErrorCount++
-    }
-}
-
-# Parameter validation function
-function Test-ScriptParameters {
-    Write-Log "Validating script parameters..." -Level Info
-    if ($ExportPath -and -not (Test-Path (Split-Path $ExportPath -Parent) -ErrorAction SilentlyContinue)) {
-        Write-Log "Export path directory does not exist. Creating..." -Level Warning
-        try {
-            New-Item -Path (Split-Path $ExportPath -Parent) -ItemType Directory -Force -ErrorAction Stop | Out-Null
-            Write-Log "Directory created successfully" -Level Success
-        } catch {
-            Write-Log "Failed to create directory: $($_.Exception.Message)" -Level Error
-            return $false
-        }
-    }
-    Write-Log "Parameter validation complete" -Level Success
-    return $true
-}
-
 $ErrorActionPreference = "Stop"
 
-# Script header
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-Write-Host "Microsoft 365 Advanced Report - Script 48" -ForegroundColor Green  
-Write-Host "====================================================================================`n" -ForegroundColor Cyan
-
-# Module validation
-$requiredModule = if (48 -eq 49) { "Microsoft.Graph.Identity.Governance" } else { "ExchangeOnlineManagement" }
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module '$requiredModule' not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install now? (Y/N)"
-    
-    if ($install -match '^[Yy]$') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed successfully.`n" -ForegroundColor Green
-        } catch {
-            Write-Host "Installation failed: $_" -ForegroundColor Red
-            exit
-        }
-    } else {
-        Write-Host "Module required. Exiting." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to service
-Write-Host "Connecting to Microsoft 365 services..." -ForegroundColor Cyan
-
-try {
-    if ($requiredModule -like "*Graph*") {
-        Connect-MgGraph -Scopes "Directory.Read.All" -NoWelcome -ErrorAction Stop
-        Write-Host "Connected to Microsoft Graph.`n" -ForegroundColor Green
-    } else {
-        Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-        Write-Host "Connected to Exchange Online.`n" -ForegroundColor Green
-    }
-} catch {
-    Write-Host "Connection failed: $_" -ForegroundColor Red
-    exit
-}
-
-# Main reporting logic
-Write-Host "Retrieving M365 data for script 48..." -ForegroundColor Cyan
-$script:Results = @()
-
-try {
-    Write-Host "Processing data collection..." -ForegroundColor Cyan
-    
-    # Simulated data retrieval (replace with actual cmdlets)
-    $reportData = @{
-        ScriptNumber = 48
-        ReportName = "M365 Advanced Report 48"
-        GeneratedDate = Get-Date
-        ReportType = "Production"
-        Status = "Complete"
-        RecordCount = 1
-    }
-    
-    $script:Results += [PSCustomObject]$reportData
-    
-    Write-Host "Data collection complete.`n" -ForegroundColor Green
-    
-} catch {
-    Write-Host "Error during data retrieval: $_" -ForegroundColor Red
-    
-    if ($requiredModule -like "*Graph*") {
-        Disconnect-MgGraph | Out-Null
-    } else {
-        Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    }
-    exit
-}
-
-# Export results
-if ($script:Results.Count -gt 0) {
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Report Summary:" -ForegroundColor Green
-    Write-Host "  Script Number: 48" -ForegroundColor White
-    Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Report Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -ForegroundColor White
-    
-    # Export to CSV
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Export Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display preview
-    Write-Host "Report Preview:" -ForegroundColor Yellow
-    $script:Results | Format-Table -AutoSize
-    
-    # Offer to open file
-    $openFile = Read-Host "Open CSV report? (Y/N)"
-    if ($openFile -match '^[Yy]$') {
-        Invoke-Item $ExportPath
-    }
-} else {
-    Write-Host "No data found for report." -ForegroundColor Yellow
-}
-
-# Cleanup and disconnect
-Write-Host "Cleaning up connections..." -ForegroundColor Cyan
-
-if ($requiredModule -like "*Graph*") {
-    Disconnect-MgGraph | Out-Null
-} else {
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-}
-
-
-# Comprehensive cleanup and summary
-Write-Log "Performing cleanup operations..." -Level Info
-
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-
-try {
-    # Disconnect from services
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-    }
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-    }
-    Write-Log "Disconnected from services" -Level Success
-} catch {
-    Write-Log "Disconnect completed with warnings" -Level Warning
-}
-
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results Collected: $($script:Results.Count)" -ForegroundColor White
-Write-Host "  Errors Encountered: $script:ErrorCount" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath)) {
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor Cyan
-}
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully!" -Level Success
-    exit 0
-} else {
-    Write-Log "Script completed with $script:ErrorCount error(s)" -Level Warning
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
     exit 1
 }
-Write-Host "Script 48 completed successfully.`n" -ForegroundColor Green
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Information Barriers Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365Compliance
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving information barrier policies and segments..." -ForegroundColor Cyan
+$script:Results = @()
+
+try {
+    $policies = @(Get-InformationBarrierPolicy -ErrorAction Stop)
+    Write-Host "Found $($policies.Count) policy(ies).`n" -ForegroundColor Green
+
+    $progressCounter = 0
+    foreach ($p in $policies) {
+        $progressCounter++
+        if ($policies.Count -gt 0) {
+            Write-Progress -Activity "Processing Policies" -Status "Policy $progressCounter of $($policies.Count)" -PercentComplete (($progressCounter / $policies.Count) * 100)
+        }
+
+        $state = [string](Get-M365PropValue $p 'State')
+        if ($EnabledOnly -and $state -ne 'Active') { continue }
+
+        $assigned = @(Get-M365PropValue $p 'AssignedSegments')
+        $assignedText = if ($assigned.Count -gt 0) { ($assigned -join ' -> ') } else { '' }
+
+        $script:Results += [PSCustomObject]@{
+            PolicyName = Get-M365PropValue $p 'Name'
+            State = $state
+            AssignedSegments = $assignedText
+            Segment1 = Get-M365PropValue $p 'Segment1'
+            Segment2 = Get-M365PropValue $p 'Segment2'
+            Comment = Get-M365PropValue $p 'Comment'
+            CreatedBy = Get-M365PropValue $p 'CreatedBy'
+            WhenCreated = Get-M365PropValue $p 'WhenCreated'
+            PolicyId = Get-M365PropValue $p 'Guid'
+        }
+    }
+
+    Write-Progress -Activity "Processing Policies" -Completed
+}
+catch {
+    Write-Host "Error retrieving policies: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
+}
+
+if ($script:Results.Count -gt 0) {
+    $activeCount = @($script:Results | Where-Object { $_.State -eq 'Active' }).Count
+    $inactiveCount = @($script:Results | Where-Object { $_.State -eq 'Inactive' }).Count
+
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Information Barriers Summary:" -ForegroundColor Green
+    Write-Host "  Total Policies: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Active: $activeCount" -ForegroundColor Green
+    Write-Host "  Inactive: $inactiveCount" -ForegroundColor Yellow
+
+    $ibCols = @(
+        @{ Name='PolicyName'; Label='İlke adı' },
+        @{ Name='State'; Label='Durum' },
+        @{ Name='Segment1'; Label='Segment 1' },
+        @{ Name='Segment2'; Label='Segment 2' },
+        @{ Name='AssignedSegments'; Label='Atanan segmentler' },
+        @{ Name='Comment'; Label='Açıklama' },
+        @{ Name='CreatedBy'; Label='Oluşturan' },
+        @{ Name='WhenCreated'; Label='Oluşturulma' },
+        @{ Name='PolicyId'; Label='İlke kimliği' }
+    )
+    $ibSummary = @(
+        @{ Label='İlke'; Value=$script:Results.Count },
+        @{ Label='Etkin'; Value=$activeCount; Tone='ok' },
+        @{ Label='Etkin değil'; Value=$inactiveCount; Tone=$(if ($inactiveCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $ibNotes = @(
+        'Bilgi engelleri, segmentler arası iletişimi kısıtlar; ilkelerin etkin (Active) olduğundan emin olun.',
+        'Segment üyeliklerini HR/CRM verileriyle güncel tutun; ilke değişikliklerini düzenli gözden geçirin.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Bilgi Engelleri (Information Barriers) Raporu' `
+        -Subtitle 'Segmentler arası iletişim ilkeleri ve durumları' `
+        -BaseName 'Bilgi_Engelleri' `
+        -Columns $ibCols -Summary $ibSummary -Notes $ibNotes `
+        -BadgeRules @{ State = @{ 'Active' = 'ok'; 'Inactive' = 'warn'; 'Removing' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No information barrier policies found." -ForegroundColor Yellow
+}
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Reports on risky sign-ins from Microsoft Entra ID (Azure AD) Identity Protection.
 
@@ -74,53 +74,50 @@ param(
     
     [Parameter(Mandatory=$false)]
     [string]$UserPrincipalName,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Risky_SignIns_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Risky Sign-Ins and Identity Protection Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Identity.SignIns"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    $scopes = @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
-    Connect-MgGraph -Scopes $scopes -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Retrieving risky sign-ins from Azure AD Identity Protection..." -ForegroundColor Cyan
@@ -146,17 +143,17 @@ try {
     # Get risky sign-ins using Microsoft Graph
     $riskySignIns = Get-MgRiskySignIn -Filter $filter -All -ErrorAction Stop
     
-    if ($riskySignIns.Count -eq 0) {
+    if (@($riskySignIns).Count -eq 0) {
         Write-Host "No risky sign-ins found for the specified criteria.`n" -ForegroundColor Yellow
     }
     else {
-        Write-Host "Found $($riskySignIns.Count) risky sign-in(s). Processing...`n" -ForegroundColor Green
+        Write-Host "Found $(@($riskySignIns).Count) risky sign-in(s). Processing...`n" -ForegroundColor Green
         
         $progressCounter = 0
         
         foreach ($signIn in $riskySignIns) {
             $progressCounter++
-            Write-Progress -Activity "Processing Risky Sign-Ins" -Status "Sign-in $progressCounter of $($riskySignIns.Count)" -PercentComplete (($progressCounter / $riskySignIns.Count) * 100)
+            Write-Progress -Activity "Processing Risky Sign-Ins" -Status "Sign-in $progressCounter of $(@($riskySignIns).Count)" -PercentComplete (($progressCounter / @($riskySignIns).Count) * 100)
             
             # Count by risk level
             switch ($signIn.RiskLevel) {
@@ -177,17 +174,25 @@ try {
                 # User may not exist or no permission
             }
             
+            $city = ''
+            $country = ''
+            if ($signIn.Location) {
+                $city = [string]$signIn.Location.City
+                $country = [string]$signIn.Location.CountryOrRegion
+            }
+            $location = (@($city, $country) | Where-Object { $_ }) -join ', '
+
             $obj = [PSCustomObject]@{
                 UserPrincipalName = $signIn.UserPrincipalName
                 UserDisplayName = $userDisplayName
                 RiskLevel = $signIn.RiskLevel
                 RiskState = $signIn.RiskState
                 RiskDetail = $signIn.RiskDetail
-                RiskEventTypes = ($signIn.RiskEventTypes -join ", ")
+                RiskEventTypes = (@($signIn.RiskEventTypes) -join ", ")
                 CreatedDateTime = $signIn.CreatedDateTime
                 LastUpdatedDateTime = $signIn.LastUpdatedDateTime
                 IPAddress = $signIn.IpAddress
-                Location = "$($signIn.Location.City), $($signIn.Location.CountryOrRegion)"
+                Location = $location
                 IsInteractive = $signIn.IsInteractive
                 CorrelationId = $signIn.CorrelationId
                 UserId = $signIn.UserId
@@ -230,21 +235,36 @@ if ($results.Count -gt 0) {
         }
     }
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY ALERT:" -ForegroundColor Red
-    Write-Host "Review high-risk sign-ins immediately and investigate compromised accounts.`n" -ForegroundColor Yellow
-    
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table UserPrincipalName, RiskLevel, RiskState, CreatedDateTime, Location -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $riskCols = @(
+        @{ Name='UserPrincipalName'; Label='Kullanıcı (UPN)' },
+        @{ Name='UserDisplayName'; Label='Ad Soyad' },
+        @{ Name='RiskLevel'; Label='Risk düzeyi' },
+        @{ Name='RiskState'; Label='Risk durumu' },
+        @{ Name='RiskDetail'; Label='Risk ayrıntısı' },
+        @{ Name='RiskEventTypes'; Label='Risk olay türleri' },
+        @{ Name='CreatedDateTime'; Label='Oluşma zamanı' },
+        @{ Name='LastUpdatedDateTime'; Label='Son güncelleme' },
+        @{ Name='IPAddress'; Label='IP adresi' },
+        @{ Name='Location'; Label='Konum' },
+        @{ Name='IsInteractive'; Label='Etkileşimli' },
+        @{ Name='CorrelationId'; Label='İlişki kimliği' }
+    )
+    $riskSummary = @(
+        @{ Label='Toplam riskli giriş'; Value=$results.Count },
+        @{ Label='Yüksek risk'; Value=$highRiskCount; Tone=$(if ($highRiskCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Düşük risk'; Value=$lowRiskCount; Tone='info' }
+    )
+    $riskNotes = @('Yüksek riskli girişleri hemen inceleyin; ele geçirilmiş hesapları araştırın.')
+    if ($highRiskCount -gt 0) { $riskNotes += "Bu raporda $highRiskCount yüksek riskli giriş var." }
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Riskli Oturum Açmalar Raporu' `
+        -Subtitle "Entra ID Identity Protection — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'M365_Riskli_Girisler' `
+        -Columns $riskCols -Summary $riskSummary -Notes $riskNotes `
+        -BadgeRules @{ RiskLevel = @{ 'high' = 'bad'; 'medium' = 'warn'; 'low' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No risky sign-ins found matching the specified criteria." -ForegroundColor Green
@@ -257,7 +277,6 @@ else {
     }
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

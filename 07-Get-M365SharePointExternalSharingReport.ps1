@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
-Script Name: 7-Get-M365SharePointExternalSharingReport.ps1
-Description: Production-ready M365 reporting script
+Script Name: 07-Get-M365SharePointExternalSharingReport.ps1
+Description: SharePoint Online external sharing and external user report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -9,7 +9,7 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+• Required modules (validated at runtime)
 
 ====================================================================================
 #>
@@ -21,218 +21,193 @@ REQUIREMENTS:
 param(
     [Parameter(Mandatory=$false)]
     [string]$SiteUrl,
-    
+
     [Parameter(Mandatory=$false)]
-    [ValidateSet("AnonymousAccess","Direct","Company","All")]
+    [ValidateSet("AnonymousAccess","Direct","All")]
     [string]$SharingLinkType = "All",
-    
-    [Parameter(Mandatory=$false)]
-    [switch]$ExpiredLinksOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeOneDrive,
-    
-    [Parameter(Mandatory=$false)]
-    [int]$DaysToExpiration = 30,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_SharePoint_External_Sharing_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="SharePoint yönetici URL'si (or. https://contoso-admin.sharepoint.com). Boşsa otomatik bulunur.")]
+    [string]$AdminUrl,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 SharePoint External Sharing Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Online.SharePoint.PowerShell"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
-
-# Get tenant admin URL
-Write-Host "Please enter your SharePoint Admin URL (e.g., https://contoso-admin.sharepoint.com):" -ForegroundColor Cyan
-$adminUrl = Read-Host
-
-while ([string]::IsNullOrWhiteSpace($adminUrl) -or $adminUrl -notmatch '^https://.*-admin\.sharepoint\.com$') {
-    Write-Host "Invalid URL format. Please enter a valid SharePoint Admin URL:" -ForegroundColor Yellow
-    $adminUrl = Read-Host
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Connect to SharePoint Online
-Write-Host "`nConnecting to SharePoint Online..." -ForegroundColor Cyan
-
+Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
 try {
-    Connect-SPOService -Url $adminUrl -ErrorAction Stop
-    Write-Host "Successfully connected to SharePoint Online.`n" -ForegroundColor Green
+    Connect-M365SharePoint -AdminUrl $AdminUrl
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to SharePoint Online. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Determine sites to check
 Write-Host "Retrieving SharePoint sites..." -ForegroundColor Cyan
 $results = @()
-$expiringLinksCount = 0
 $anonymousLinksCount = 0
 
 try {
     if ($SiteUrl) {
-        $sites = Get-SPOSite -Identity $SiteUrl
+        $sites = @(Get-SPOSite -Identity $SiteUrl)
+    }
+    elseif ($IncludeOneDrive) {
+        $sites = @(Get-SPOSite -Limit All)
     }
     else {
-        $filter = if (-not $IncludeOneDrive) {
-            "Template -ne 'SPSPERS#10'"
-        } else {
-            $null
-        }
-        
-        if ($filter) {
-            $sites = Get-SPOSite -Limit All -Filter $filter
-        }
-        else {
-            $sites = Get-SPOSite -Limit All
-        }
+        $sites = @(Get-SPOSite -Limit All -Filter "Template -ne 'SPSPERS#10'")
     }
-    
-    Write-Host "Found $($sites.Count) site(s). Analyzing external sharing...`n" -ForegroundColor Green
-    
+
+    $siteTotal = $sites.Count
+    Write-Host "Found $siteTotal site(s). Analyzing external sharing...`n" -ForegroundColor Green
+
     $progressCounter = 0
-    $expirationThreshold = (Get-Date).AddDays($DaysToExpiration)
-    
+
     foreach ($site in $sites) {
         $progressCounter++
-        Write-Progress -Activity "Analyzing Site Sharing" -Status "Site $progressCounter of $($sites.Count): $($site.Url)" -PercentComplete (($progressCounter / $sites.Count) * 100)
-        
+        if ($siteTotal -gt 0) {
+            Write-Progress -Activity "Analyzing Site Sharing" -Status "Site $progressCounter of $siteTotal" -PercentComplete (($progressCounter / $siteTotal) * 100)
+        }
+
+        $siteUrlValue = [string](Get-M365PropValue $site 'Url')
+        $siteTitle = [string](Get-M365PropValue $site 'Title')
+        $sharingCapability = [string](Get-M365PropValue $site 'SharingCapability')
+        $allowsAnonymous = ($sharingCapability -eq "ExternalUserAndGuestSharing")
+
         try {
-            # Get sharing links for the site
-            $sharingLinks = Get-SPOSiteFileVersionExpirationReportJobProgress -Identity $site.Url -ErrorAction SilentlyContinue
-            
-            # Get external users
-            $externalUsers = Get-SPOExternalUser -SiteUrl $site.Url -ErrorAction SilentlyContinue
-            
-            # Site sharing capability check
-            $sharingCapability = $site.SharingCapability
-            $allowsAnonymous = ($sharingCapability -eq "ExternalUserAndGuestSharing")
-            
-            # Process external users
-            if ($externalUsers) {
+            # Direct external users on this site collection
+            $externalUsers = @(Get-SPOExternalUser -SiteUrl $siteUrlValue -ErrorAction SilentlyContinue)
+            if ($SharingLinkType -eq "All" -or $SharingLinkType -eq "Direct") {
                 foreach ($externalUser in $externalUsers) {
-                    $obj = [PSCustomObject]@{
-                        SiteUrl = $site.Url
-                        SiteTitle = $site.Title
-                        ShareType = "Direct External User"
-                        ExternalUser = $externalUser.Email
-                        DisplayName = $externalUser.DisplayName
-                        AcceptedAs = $externalUser.AcceptedAs
-                        WhenCreated = $externalUser.WhenCreated
-                        InvitedBy = $externalUser.InvitedBy
-                        ExpirationDate = "N/A"
-                        DaysToExpiration = "N/A"
-                        IsExpired = $false
+                    $results += [PSCustomObject]@{
+                        SiteUrl = $siteUrlValue
+                        SiteTitle = $siteTitle
+                        ShareType = "Doğrudan harici kullanıcı"
+                        ExternalUser = Get-M365PropValue $externalUser 'Email'
+                        DisplayName = Get-M365PropValue $externalUser 'DisplayName'
+                        InvitedBy = Get-M365PropValue $externalUser 'InvitedBy'
+                        WhenCreated = Get-M365PropValue $externalUser 'WhenCreated'
                         SharingCapability = $sharingCapability
                         AllowsAnonymous = $allowsAnonymous
                         RiskLevel = if ($allowsAnonymous) { "High" } else { "Medium" }
                     }
-                    
-                    $results += $obj
                 }
             }
-            
-            # Simulate sharing link discovery (SPO doesn't expose all links via cmdlets easily)
-            # In production, you'd use PnP PowerShell or SharePoint CSOM for detailed link enumeration
-            $anonymousSharingEnabled = ($site.SharingCapability -in @("ExternalUserAndGuestSharing", "ExternalUserSharingOnly"))
-            
-            if ($anonymousSharingEnabled) {
+
+            # Site-level anonymous sharing capability
+            if ($allowsAnonymous) {
                 $anonymousLinksCount++
-                
-                if ($SharingLinkType -eq "AnonymousAccess" -or $SharingLinkType -eq "All") {
-                    $obj = [PSCustomObject]@{
-                        SiteUrl = $site.Url
-                        SiteTitle = $site.Title
-                        ShareType = "Anonymous Sharing Enabled"
+                if ($SharingLinkType -eq "All" -or $SharingLinkType -eq "AnonymousAccess") {
+                    $results += [PSCustomObject]@{
+                        SiteUrl = $siteUrlValue
+                        SiteTitle = $siteTitle
+                        ShareType = "Anonim paylaşım açık"
                         ExternalUser = "N/A"
                         DisplayName = "N/A"
-                        AcceptedAs = "N/A"
-                        WhenCreated = "N/A"
                         InvitedBy = "N/A"
-                        ExpirationDate = "N/A"
-                        DaysToExpiration = "N/A"
-                        IsExpired = $false
+                        WhenCreated = "N/A"
                         SharingCapability = $sharingCapability
-                        AllowsAnonymous = $anonymousSharingEnabled
+                        AllowsAnonymous = $true
                         RiskLevel = "High"
                     }
-                    
-                    $results += $obj
                 }
             }
         }
         catch {
-            Write-Warning "Error processing site $($site.Url): $_"
+            Write-Warning "Error processing site $siteUrlValue`: $($_.Exception.Message)"
         }
     }
-    
+
     Write-Progress -Activity "Analyzing Site Sharing" -Completed
 }
 catch {
-    Write-Host "Error retrieving sites or sharing information: $_" -ForegroundColor Red
-    Disconnect-SPOService
-    exit
+    Write-Host "Error retrieving sites or sharing information: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Export and display results
 if ($results.Count -gt 0) {
+    $highRisk = @($results | Where-Object { $_.RiskLevel -eq 'High' }).Count
+    $directUsers = @($results | Where-Object { $_.ShareType -eq 'Doğrudan harici kullanıcı' }).Count
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "External Sharing Analysis Summary:" -ForegroundColor Green
     Write-Host "  Total Sharing Entries Found: $($results.Count)" -ForegroundColor White
     Write-Host "  Sites with Anonymous Sharing Enabled: $anonymousLinksCount" -ForegroundColor Yellow
-    Write-Host "  High Risk Configurations: $(($results | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
-    Write-Host "  Direct External Users: $(($results | Where-Object { $_.ShareType -eq 'Direct External User' }).Count)" -ForegroundColor White
-    
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "SECURITY RECOMMENDATION:" -ForegroundColor Red
-    Write-Host "Review anonymous sharing settings and external user permissions regularly.`n" -ForegroundColor Yellow
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table SiteTitle, ShareType, ExternalUser, RiskLevel -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    Write-Host "  High Risk Configurations: $highRisk" -ForegroundColor Red
+    Write-Host "  Direct External Users: $directUsers" -ForegroundColor White
+
+    $shareCols = @(
+        @{ Name='SiteUrl'; Label='Site URL' },
+        @{ Name='SiteTitle'; Label='Site adı' },
+        @{ Name='ShareType'; Label='Paylaşım türü' },
+        @{ Name='ExternalUser'; Label='Harici kullanıcı' },
+        @{ Name='DisplayName'; Label='Görünen ad' },
+        @{ Name='InvitedBy'; Label='Davet eden' },
+        @{ Name='WhenCreated'; Label='Oluşturulma' },
+        @{ Name='SharingCapability'; Label='Paylaşım yeteneği' },
+        @{ Name='AllowsAnonymous'; Label='Anonim izinli' },
+        @{ Name='RiskLevel'; Label='Risk düzeyi' }
+    )
+    $shareSummary = @(
+        @{ Label='Kayıt'; Value=$results.Count },
+        @{ Label='Harici kullanıcı'; Value=$directUsers; Tone='info' },
+        @{ Label='Anonim paylaşım açık site'; Value=$anonymousLinksCount; Tone=$(if ($anonymousLinksCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Yüksek risk'; Value=$highRisk; Tone=$(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $shareNotes = @(
+        'Anonim paylaşım bağlantılarını ve harici kullanıcı erişimlerini düzenli gözden geçirin.',
+        'Not: Bağlantı bazında son kullanma tarihi SharePoint yönetim cmdlet''leriyle listelenemez; gerekiyorsa PnP PowerShell ile ayrıca denetleyin.'
+    )
+
+    $null = Export-M365Report -Data $results `
+        -Title 'SharePoint Harici Paylaşım Raporu' `
+        -Subtitle 'Harici kullanıcılar ve anonim paylaşım yapılandırması' `
+        -BaseName 'SharePoint_Harici_Paylasim' `
+        -Columns $shareCols -Summary $shareSummary -Notes $shareNotes `
+        -BadgeRules @{ ShareType = @{ 'Doğrudan harici kullanıcı' = 'warn'; 'Anonim paylaşım açık' = 'bad' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn' }; AllowsAnonymous = @{ 'True' = 'bad'; 'False' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No external sharing configurations found." -ForegroundColor Green
 }
 
-# Cleanup
-Write-Host "Disconnecting from SharePoint Online..." -ForegroundColor Cyan
-Disconnect-SPOService
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

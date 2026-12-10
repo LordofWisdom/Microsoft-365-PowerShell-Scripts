@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 34-Get-AzureADConditionalAccessSignInLogs.ps1
 Description: Azure AD Conditional Access sign-in logs and policy evaluations
@@ -33,56 +33,57 @@ param(
     
     [Parameter(Mandatory=$false)]
     [switch]$FailedOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\AzureAD_CA_SignIn_Logs_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Azure AD Conditional Access Sign-In Logs Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Reports"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Reports")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
     Write-Host "ERROR: Invalid date range." -ForegroundColor Red
-    exit
+    exit 1
 }
 
-# Connect
+# Connect (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "AuditLog.Read.All", "Directory.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    $context = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Directory.Read.All")
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Retrieve sign-in logs
@@ -103,16 +104,22 @@ try {
     
     $signIns = Get-MgAuditLogSignIn -Filter $filter -All -ErrorAction Stop
     
-    Write-Host "Found $($signIns.Count) sign-in record(s). Processing...`n" -ForegroundColor Green
+    Write-Host "Found $(@($signIns).Count) sign-in record(s). Processing...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($signIn in $signIns) {
         $progressCounter++
-        Write-Progress -Activity "Processing Sign-Ins" -Status "Record $progressCounter of $($signIns.Count)" -PercentComplete (($progressCounter / $signIns.Count) * 100)
+        Write-Progress -Activity "Processing Sign-Ins" -Status "Record $progressCounter of $(@($signIns).Count)" -PercentComplete (($progressCounter / @($signIns).Count) * 100)
         
-        $status = if ($signIn.Status.ErrorCode -eq 0) { "Success" } else { "Failure" }
-        
+        $errorCode = $null
+        $failureReason = ''
+        if ($signIn.Status) {
+            $errorCode = $signIn.Status.ErrorCode
+            $failureReason = [string]$signIn.Status.FailureReason
+        }
+        $status = if ($errorCode -eq 0) { "Success" } else { "Failure" }
+
         if ($status -eq "Success") { $successCount++ } else { $failureCount++ }
         
         if ($FailedOnly -and $status -eq "Success") { continue }
@@ -130,20 +137,33 @@ try {
             $caResult = $caPolicies -join "; "
         }
         
+        $browser = ''
+        $os = ''
+        if ($signIn.DeviceDetail) {
+            $browser = [string]$signIn.DeviceDetail.Browser
+            $os = [string]$signIn.DeviceDetail.OperatingSystem
+        }
+        $city = ''
+        $country = ''
+        if ($signIn.Location) {
+            $city = [string]$signIn.Location.City
+            $country = [string]$signIn.Location.CountryOrRegion
+        }
+
         $obj = [PSCustomObject]@{
             CreatedDateTime = $signIn.CreatedDateTime
             UserPrincipalName = $signIn.UserPrincipalName
             UserDisplayName = $signIn.UserDisplayName
             AppDisplayName = $signIn.AppDisplayName
             ClientAppUsed = $signIn.ClientAppUsed
-            DeviceDetailBrowser = $signIn.DeviceDetail.Browser
-            DeviceDetailOS = $signIn.DeviceDetail.OperatingSystem
-            Location = $signIn.Location.City
-            Country = $signIn.Location.CountryOrRegion
+            DeviceDetailBrowser = $browser
+            DeviceDetailOS = $os
+            Location = $city
+            Country = $country
             IPAddress = $signIn.IpAddress
             SignInStatus = $status
-            ErrorCode = $signIn.Status.ErrorCode
-            FailureReason = $signIn.Status.FailureReason
+            ErrorCode = $errorCode
+            FailureReason = $failureReason
             ConditionalAccessPolicies = $caResult
             IsInteractive = $signIn.IsInteractive
             RiskLevel = $signIn.RiskLevelDuringSignIn
@@ -158,31 +178,58 @@ try {
 }
 catch {
     Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
+    exit 1
 }
 
 # Export
 if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Sign-In Log Summary:" -ForegroundColor Green
-    Write-Host "  Total Sign-Ins: $($signIns.Count)" -ForegroundColor White
+    Write-Host "  Total Sign-Ins: $(@($signIns).Count)" -ForegroundColor White
     Write-Host "  Successful: $successCount" -ForegroundColor Green
     Write-Host "  Failed: $failureCount" -ForegroundColor Red
     Write-Host "  With CA Policies Applied: $caAppliedCount" -ForegroundColor Cyan
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table CreatedDateTime, UserPrincipalName, AppDisplayName, SignInStatus, IPAddress -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+    $siCols = @(
+        @{ Name='CreatedDateTime'; Label='Zaman' },
+        @{ Name='UserPrincipalName'; Label='Kullanıcı (UPN)' },
+        @{ Name='UserDisplayName'; Label='Ad Soyad' },
+        @{ Name='AppDisplayName'; Label='Uygulama' },
+        @{ Name='ClientAppUsed'; Label='İstemci uygulaması' },
+        @{ Name='DeviceDetailBrowser'; Label='Tarayıcı' },
+        @{ Name='DeviceDetailOS'; Label='İşletim sistemi' },
+        @{ Name='Location'; Label='Şehir' },
+        @{ Name='Country'; Label='Ülke' },
+        @{ Name='IPAddress'; Label='IP adresi' },
+        @{ Name='SignInStatus'; Label='Durum' },
+        @{ Name='ErrorCode'; Label='Hata kodu' },
+        @{ Name='FailureReason'; Label='Başarısızlık nedeni' },
+        @{ Name='ConditionalAccessPolicies'; Label='Koşullu erişim sonucu' },
+        @{ Name='IsInteractive'; Label='Etkileşimli' },
+        @{ Name='RiskLevel'; Label='Risk düzeyi' },
+        @{ Name='RiskState'; Label='Risk durumu' }
+    )
+    $siSummary = @(
+        @{ Label='Toplam giriş'; Value=@($signIns).Count },
+        @{ Label='Başarılı'; Value=$successCount; Tone='ok' },
+        @{ Label='Başarısız'; Value=$failureCount; Tone=$(if ($failureCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='KA ilkesi uygulanan'; Value=$caAppliedCount; Tone='info' }
+    )
+    $siNotes = @()
+    if ($failureCount -gt 0) { $siNotes += "$failureCount başarısız giriş var; başarısızlık nedenlerini inceleyin." }
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Azure AD Koşullu Erişim Giriş Günlükleri' `
+        -Subtitle "Giriş kayıtları — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'AzureAD_KA_Giris_Loglari' `
+        -Columns $siCols -Summary $siSummary -Notes $siNotes `
+        -BadgeRules @{ SignInStatus = @{ 'Success' = 'ok'; 'Failure' = 'bad' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No sign-in logs found." -ForegroundColor Yellow
 }
 
-Disconnect-MgGraph | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

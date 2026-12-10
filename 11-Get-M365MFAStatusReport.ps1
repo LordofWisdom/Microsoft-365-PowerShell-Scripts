@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: Get-M365MFAStatusReport.ps1
 Description: Multi-Factor Authentication status and enforcement report
@@ -27,51 +27,50 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$UserPrincipalName,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_MFA_Status_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 MFA Status Report Generator" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "UserAuthenticationMethod.Read.All", "User.Read.All", "Directory.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
+
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("UserAuthenticationMethod.Read.All", "User.Read.All", "Directory.Read.All")
+    Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
 
 # Retrieve users
 Write-Host "Retrieving user accounts and MFA status..." -ForegroundColor Cyan
@@ -162,7 +161,7 @@ try {
                 AccountEnabled = $user.AccountEnabled
                 MFAStatus = $mfaStatus
                 MFAMethods = ($mfaMethods | Select-Object -Unique) -join "; "
-                MethodCount = ($mfaMethods | Select-Object -Unique).Count
+                MethodCount = @($mfaMethods | Select-Object -Unique).Count
                 PhoneAuth = $phoneCount
                 EmailAuth = $emailCount
                 AuthenticatorApp = $appCount
@@ -194,11 +193,9 @@ if ($results.Count -gt 0) {
     Write-Host "  Users with MFA Registered: $registeredCount" -ForegroundColor Green
     Write-Host "  Users without MFA: $unregisteredCount" -ForegroundColor Red
     Write-Host "  MFA Registration Rate: $([math]::Round(($registeredCount / $results.Count) * 100, 2))%" -ForegroundColor White
-    Write-Host "  High Risk Users (No MFA + Enabled): $(($results | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
+    Write-Host "  High Risk Users (No MFA + Enabled): $(@($results | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
     
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
     if ($unregisteredCount -gt 0) {
@@ -210,16 +207,46 @@ if ($results.Count -gt 0) {
     Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
     $results | Select-Object -First 10 | Format-Table DisplayName, UserPrincipalName, MFAStatus, MFAMethods, RiskLevel -AutoSize
     
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $mfaCols = @(
+        @{ Name = 'DisplayName';       Label = 'Ad Soyad' },
+        @{ Name = 'UserPrincipalName'; Label = 'Kullanıcı adı (UPN)' },
+        @{ Name = 'AccountEnabled';    Label = 'Hesap aktif' },
+        @{ Name = 'UserType';          Label = 'Kullanıcı türü' },
+        @{ Name = 'MFAStatus';         Label = 'MFA durumu' },
+        @{ Name = 'MFAMethods';        Label = 'MFA yöntemleri' },
+        @{ Name = 'MethodCount';       Label = 'Yöntem sayısı' },
+        @{ Name = 'PhoneAuth';         Label = 'Telefon' },
+        @{ Name = 'AuthenticatorApp';  Label = 'Authenticator' },
+        @{ Name = 'FIDO2Key';          Label = 'FIDO2 anahtar' },
+        @{ Name = 'RiskLevel';         Label = 'Risk' }
+    )
+    $highRisk = @($results | Where-Object { $_.RiskLevel -eq 'High' }).Count
+    $mfaRate  = [math]::Round(($registeredCount / $results.Count) * 100, 1)
+    $mfaSummary = @(
+        @{ Label = 'İncelenen kullanıcı'; Value = $results.Count },
+        @{ Label = 'MFA kayıtlı';         Value = $registeredCount;   Tone = 'ok' },
+        @{ Label = 'MFA kayıtsız';        Value = $unregisteredCount; Tone = $(if ($unregisteredCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label = 'MFA kayıt oranı (%)'; Value = $mfaRate; Tone = $(if ($mfaRate -ge 95) { 'ok' } elseif ($mfaRate -ge 80) { 'warn' } else { 'bad' }) },
+        @{ Label = 'Yüksek risk (aktif + MFA yok)'; Value = $highRisk; Tone = $(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
+    )
+    $mfaNotes = @()
+    if ($unregisteredCount -gt 0) { $mfaNotes += 'MFA kaydı olmayan hesaplar için MFA zorunluluğu (Conditional Access / güvenlik varsayılanları) etkinleştirilmelidir.' }
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 MFA Durum Raporu' `
+        -Subtitle 'Kullanıcıların çok faktörlü kimlik doğrulama kayıt durumu' `
+        -BaseName 'M365_MFA_Durumu' `
+        -Columns $mfaCols -Summary $mfaSummary -Notes $mfaNotes `
+        -BadgeRules @{ MFAStatus = @{ 'Registered' = 'ok'; 'Not Registered' = 'bad' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+
 }
 else {
     Write-Host "No users found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Write-Host ""
+Close-M365Session -Disconnect:$Disconnect
+
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -1,182 +1,208 @@
-<#
-.SYNOPSIS
-    Generates a report of application (app role) and delegated (OAuth2) permission grants
-    held by service principals in Microsoft Entra ID (Azure AD).
+﻿<#
+====================================================================================
+Script Name: 60-Get-ServicePrincipalPermissionsReport.ps1
+Description: Service principal inventory and delegated/application permissions report
+Version: 2.0 - Production Ready
+Last Updated: 2026-07-15
+====================================================================================
 
-.DESCRIPTION
-    Connects to Microsoft Graph and enumerates all service principals in the tenant.
-    For each service principal it collects:
-      - Application permissions granted to it via app role assignments
-        (Get-MgServicePrincipalAppRoleAssignment).
-      - Delegated permissions granted to it via OAuth2 permission grants
-        (Get-MgOauth2PermissionGrant).
-    Each granted permission is emitted as one row and the combined result set is
-    exported to a timestamped CSV file. Service principals that have no permission
-    grants produce no rows.
+REQUIREMENTS:
+• PowerShell 5.1 or higher
+• Appropriate M365 administrator permissions
+• Required modules (validated at runtime)
 
-    Errors encountered while processing an individual service principal are reported
-    and skipped so that one problematic object does not abort the entire report.
-
-.PARAMETER ExportPath
-    Path to the CSV file that will be created. Defaults to a timestamped file name
-    in the current directory (Report_60_yyyyMMdd_HHmmss.csv).
-
-.EXAMPLE
-    .\60-Get-ServicePrincipalPermissionsReport.ps1
-    Generates the report using the default timestamped output path.
-
-.EXAMPLE
-    .\60-Get-ServicePrincipalPermissionsReport.ps1 -ExportPath 'C:\Reports\SPPerms.csv'
-    Generates the report and writes it to the specified path.
-
-.NOTES
-    Author:        Ryan Adams
-    Version:       3.0
-    Last Updated:  2026-07-13
-    Requires:      Microsoft.Graph.Applications, Microsoft.Graph.Identity.SignIns, Microsoft.Graph.Authentication
-    Permissions:   Application.Read.All, Directory.Read.All (delegated, admin-consented)
-
-.OUTPUTS
-    None. This script writes a CSV file to disk and displays progress to the host.
+====================================================================================
 #>
 
 #Requires -Version 5.1
 
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_60_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false)]
+    [switch]$IncludeAppRoles,
 
-Write-Host "`n================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Service Principal Permissions Report" -ForegroundColor Green
-Write-Host "================================================================================`n" -ForegroundColor Cyan
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
 
-# Ensure the required Microsoft Graph modules are available
-$requiredModules = @('Microsoft.Graph.Applications','Microsoft.Graph.Identity.SignIns','Microsoft.Graph.Authentication')
-foreach ($requiredModule in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-        $install = Read-Host "Required module '$requiredModule' is not installed. Install it now? (Y/N)"
-        if ($install -match '^[Yy]$') {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed $requiredModule.`n" -ForegroundColor Green
-        } else {
-            Write-Host "Cannot continue without $requiredModule. Exiting." -ForegroundColor Red
-            exit
-        }
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "Application.Read.All","Directory.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed to connect to Microsoft Graph: $_" -ForegroundColor Red
-    exit
+    $null = Connect-M365GraphService -Scopes @('Application.Read.All','Directory.Read.All','DelegatedPermissionGrant.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving service principals..." -ForegroundColor Cyan
 $script:Results = @()
+$microsoftOwned = 0
+$customOwned = 0
+$disabledCount = 0
+
+Write-Host "Retrieving service principals..." -ForegroundColor Cyan
 
 try {
-    $servicePrincipals = Get-MgServicePrincipal -All -ErrorAction Stop
-    Write-Host "Found $($servicePrincipals.Count) service principal(s). Evaluating permission grants...`n" -ForegroundColor Green
+    $spUri = 'https://graph.microsoft.com/v1.0/servicePrincipals?$select=id,appId,displayName,servicePrincipalType,accountEnabled,appOwnerOrganizationId'
+    $servicePrincipals = @(Get-M365GraphAll -Uri $spUri)
+    $spTotal = $servicePrincipals.Count
+    Write-Host "Found $spTotal service principal(s). Processing...`n" -ForegroundColor Green
 
-    # Cache resource service principals (the API/resource being granted access to)
-    # so we can resolve app role and scope names without repeated lookups.
-    $resourceCache = @{}
-    function Get-ResourceSp {
-        param([string]$ResourceId)
-        if ([string]::IsNullOrEmpty($ResourceId)) { return $null }
-        if ($resourceCache.ContainsKey($ResourceId)) { return $resourceCache[$ResourceId] }
-        try {
-            $sp = Get-MgServicePrincipal -ServicePrincipalId $ResourceId -ErrorAction Stop
-        } catch {
-            $sp = $null
+    Write-Host "Retrieving delegated permission grants..." -ForegroundColor Cyan
+    $grants = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/oauth2PermissionGrants')
+
+    # Map grants by clientId
+    $grantMap = @{}
+    foreach ($grant in $grants) {
+        $clientId = [string](Get-M365PropValue $grant 'clientId')
+        if (-not $clientId) { continue }
+        if (-not $grantMap.ContainsKey($clientId)) {
+            $grantMap[$clientId] = New-Object System.Collections.ArrayList
         }
-        $resourceCache[$ResourceId] = $sp
-        return $sp
+        $null = $grantMap[$clientId].Add($grant)
     }
 
-    $total = $servicePrincipals.Count
-    $index = 0
+    $progressCounter = 0
+
     foreach ($sp in $servicePrincipals) {
-        $index++
-        Write-Progress -Activity "Evaluating service principal permissions" -Status "$($sp.DisplayName) ($index of $total)" -PercentComplete (($index / [math]::Max($total,1)) * 100)
+        $progressCounter++
+        if ($spTotal -gt 0) {
+            Write-Progress -Activity "Processing Service Principals" -Status "SP $progressCounter of $spTotal" -PercentComplete (($progressCounter / $spTotal) * 100)
+        }
 
-        try {
-            # --- Application permissions (app role assignments) ---
-            $appRoleAssignments = Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $sp.Id -All -ErrorAction Stop
-            foreach ($assignment in $appRoleAssignments) {
-                $resourceSp = Get-ResourceSp -ResourceId $assignment.ResourceId
-                $permissionValue = $null
-                if ($resourceSp) {
-                    $role = $resourceSp.AppRoles | Where-Object { $_.Id -eq $assignment.AppRoleId }
-                    if ($role) { $permissionValue = $role.Value }
-                }
+        $spType = [string](Get-M365PropValue $sp 'servicePrincipalType')
+        $ownerTenant = [string](Get-M365PropValue $sp 'appOwnerOrganizationId')
+        $isMicrosoft = ($ownerTenant -eq '72f988bf-86f1-41af-91ab-2d7cd011db47')
+        if ($isMicrosoft) { $microsoftOwned++ } else { $customOwned++ }
 
-                $script:Results += [PSCustomObject]@{
-                    ServicePrincipalDisplayName = $sp.DisplayName
-                    ServicePrincipalId          = $sp.Id
-                    AppId                       = $sp.AppId
-                    ServicePrincipalType        = $sp.ServicePrincipalType
-                    PermissionType              = 'Application'
-                    ResourceDisplayName         = $assignment.ResourceDisplayName
-                    ResourceId                  = $assignment.ResourceId
-                    Permission                  = $permissionValue
-                    ConsentType                 = 'AdminConsent'
-                    PrincipalId                 = $null
-                    GrantId                     = $assignment.Id
-                }
-            }
+        $isEnabled = Get-M365PropValue $sp 'accountEnabled'
+        if ($isEnabled -eq $false) { $disabledCount++ }
 
-            # --- Delegated permissions (OAuth2 permission grants) ---
-            $oauthGrants = Get-MgOauth2PermissionGrant -Filter "clientId eq '$($sp.Id)'" -All -ErrorAction Stop
-            foreach ($grant in $oauthGrants) {
-                $resourceSp = Get-ResourceSp -ResourceId $grant.ResourceId
-                $resourceName = if ($resourceSp) { $resourceSp.DisplayName } else { $null }
-                $scopes = @()
-                if (-not [string]::IsNullOrWhiteSpace($grant.Scope)) {
-                    $scopes = $grant.Scope.Trim() -split '\s+'
-                }
-                foreach ($scope in $scopes) {
-                    $script:Results += [PSCustomObject]@{
-                        ServicePrincipalDisplayName = $sp.DisplayName
-                        ServicePrincipalId          = $sp.Id
-                        AppId                       = $sp.AppId
-                        ServicePrincipalType        = $sp.ServicePrincipalType
-                        PermissionType              = 'Delegated'
-                        ResourceDisplayName         = $resourceName
-                        ResourceId                  = $grant.ResourceId
-                        Permission                  = $scope
-                        ConsentType                 = $grant.ConsentType
-                        PrincipalId                 = $grant.PrincipalId
-                        GrantId                     = $grant.Id
+        $spObjectId = [string](Get-M365PropValue $sp 'id')
+        $delegatedScopes = @()
+        $grantCount = 0
+        if ($grantMap.ContainsKey($spObjectId)) {
+            $spGrants = @($grantMap[$spObjectId])
+            $grantCount = $spGrants.Count
+            foreach ($g in $spGrants) {
+                $scope = [string](Get-M365PropValue $g 'scope')
+                if ($scope) {
+                    foreach ($s in ($scope -split '\s+')) {
+                        if ($s -and -not ($delegatedScopes -contains $s)) { $delegatedScopes += $s }
                     }
                 }
             }
-        } catch {
-            Write-Warning "Failed to process service principal '$($sp.DisplayName)' ($($sp.Id)): $_"
-            continue
+        }
+
+        $appRoleCount = 0
+        if ($IncludeAppRoles) {
+            try {
+                $roleUri = "https://graph.microsoft.com/v1.0/servicePrincipals/$spObjectId/appRoleAssignments"
+                $appRoles = @(Get-M365GraphAll -Uri $roleUri)
+                $appRoleCount = $appRoles.Count
+            }
+            catch {
+                $appRoleCount = 0
+            }
+        }
+
+        $script:Results += [PSCustomObject]@{
+            DisplayName = Get-M365PropValue $sp 'displayName'
+            AppId = Get-M365PropValue $sp 'appId'
+            ServicePrincipalType = $spType
+            AccountEnabled = $isEnabled
+            OwnerType = if ($isMicrosoft) { "Microsoft" } else { "Kurum" }
+            DelegatedGrantCount = $grantCount
+            DelegatedScopes = if ($delegatedScopes.Count -gt 0) { $delegatedScopes -join ', ' } else { 'None' }
+            AppRoleCount = $appRoleCount
+            AppOwnerTenantId = $ownerTenant
+            ObjectId = $spObjectId
         }
     }
-    Write-Progress -Activity "Evaluating service principal permissions" -Completed
-    Write-Host "Permission grant evaluation complete.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error retrieving service principal data: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    Write-Progress -Activity "Processing Service Principals" -Completed
+}
+catch {
+    Write-Host "Error retrieving service principals: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) permission grant record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-} else {
-    Write-Host "No service principal permission grants were found." -ForegroundColor Yellow
+    $withGrants = @($script:Results | Where-Object { $_.DelegatedGrantCount -gt 0 }).Count
+
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Service Principal Summary:" -ForegroundColor Green
+    Write-Host "  Total Service Principals: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Microsoft-owned: $microsoftOwned" -ForegroundColor White
+    Write-Host "  Custom apps: $customOwned" -ForegroundColor White
+    Write-Host "  With delegated grants: $withGrants" -ForegroundColor Yellow
+    Write-Host "  Disabled: $disabledCount" -ForegroundColor Red
+
+    $spCols = @(
+        @{ Name='DisplayName'; Label='Ad' },
+        @{ Name='AppId'; Label='Uygulama kimliği' },
+        @{ Name='ServicePrincipalType'; Label='Tür' },
+        @{ Name='AccountEnabled'; Label='Etkin' },
+        @{ Name='OwnerType'; Label='Sahip' },
+        @{ Name='DelegatedGrantCount'; Label='Temsili izin sayısı' },
+        @{ Name='DelegatedScopes'; Label='Temsili kapsamlar' },
+        @{ Name='AppRoleCount'; Label='Uygulama rolü sayısı' },
+        @{ Name='AppOwnerTenantId'; Label='Sahip kiracı kimliği' },
+        @{ Name='ObjectId'; Label='Nesne kimliği' }
+    )
+    $spSummary = @(
+        @{ Label='Servis sorumlusu'; Value=$script:Results.Count },
+        @{ Label='Kurum uygulaması'; Value=$customOwned; Tone='info' },
+        @{ Label='İzinli'; Value=$withGrants; Tone=$(if ($withGrants -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $spNotes = @(
+        'Geniş temsili izinlere (ör. Mail.ReadWrite, Directory.ReadWrite.All) sahip uygulamaları düzenli gözden geçirin.',
+        'Uygulama rolleri yalnızca -IncludeAppRoles ile toplanır ve servis sorumlusu başına ek çağrı yapar.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Servis Sorumlusu İzinleri Raporu' `
+        -Subtitle 'Uygulama kimlikleri, temsili izinler ve uygulama rolleri' `
+        -BaseName 'Servis_Sorumlusu_Izinleri' `
+        -Columns $spCols -Summary $spSummary -Notes $spNotes `
+        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' }; OwnerType = @{ 'Microsoft' = 'info'; 'Kurum' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+else {
+    Write-Host "No service principals found." -ForegroundColor Yellow
 }
 
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

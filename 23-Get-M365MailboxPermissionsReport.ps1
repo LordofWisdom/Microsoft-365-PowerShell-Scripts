@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 23-Get-M365MailboxPermissionsReport.ps1
 Description: Mailbox Delegation and Permissions Audit Report
@@ -27,50 +27,52 @@ param(
     
     [Parameter(Mandatory=$false)]
     [switch]$SharedMailboxesOnly,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Mailbox_Permissions_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Mailbox Permissions Audit" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
-}
-
-# Connect
-Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+# Connect (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
+try {
+    Connect-M365ExchangeOnline
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Retrieve mailboxes
@@ -92,13 +94,13 @@ try {
         $mailboxes = Get-Mailbox -ResultSize Unlimited
     }
     
-    Write-Host "Found $($mailboxes.Count) mailbox(es). Checking permissions...`n" -ForegroundColor Green
+    Write-Host "Found $(@($mailboxes).Count) mailbox(es). Checking permissions...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($mailbox in $mailboxes) {
         $progressCounter++
-        Write-Progress -Activity "Checking Permissions" -Status "Mailbox $progressCounter of $($mailboxes.Count)" -PercentComplete (($progressCounter / $mailboxes.Count) * 100)
+        Write-Progress -Activity "Checking Permissions" -Status "Mailbox $progressCounter of $(@($mailboxes).Count)" -PercentComplete (($progressCounter / @($mailboxes).Count) * 100)
         
         try {
             # FullAccess permissions
@@ -163,8 +165,7 @@ try {
 }
 catch {
     Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export
@@ -172,22 +173,38 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Permissions Summary:" -ForegroundColor Green
     Write-Host "  Total Permissions: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  FullAccess: $(($script:Results | Where-Object { $_.PermissionType -eq 'FullAccess' }).Count)" -ForegroundColor White
-    Write-Host "  SendAs: $(($script:Results | Where-Object { $_.PermissionType -eq 'SendAs' }).Count)" -ForegroundColor White
-    Write-Host "  SendOnBehalf: $(($script:Results | Where-Object { $_.PermissionType -eq 'SendOnBehalf' }).Count)" -ForegroundColor White
+    Write-Host "  FullAccess: $(@($script:Results | Where-Object { $_.PermissionType -eq 'FullAccess' }).Count)" -ForegroundColor White
+    Write-Host "  SendAs: $(@($script:Results | Where-Object { $_.PermissionType -eq 'SendAs' }).Count)" -ForegroundColor White
+    Write-Host "  SendOnBehalf: $(@($script:Results | Where-Object { $_.PermissionType -eq 'SendOnBehalf' }).Count)" -ForegroundColor White
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table Mailbox, User, PermissionType, AccessRights -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+    $permCols = @(
+        @{ Name='Mailbox'; Label='Posta kutusu' },
+        @{ Name='MailboxType'; Label='Posta kutusu türü' },
+        @{ Name='User'; Label='Yetkili kullanıcı' },
+        @{ Name='PermissionType'; Label='İzin türü' },
+        @{ Name='AccessRights'; Label='Erişim hakları' },
+        @{ Name='IsInherited'; Label='Devralınan' },
+        @{ Name='Deny'; Label='Reddet' }
+    )
+    $permSummary = @(
+        @{ Label='Toplam izin'; Value=$script:Results.Count },
+        @{ Label='FullAccess'; Value=@($script:Results | Where-Object { $_.PermissionType -eq 'FullAccess' }).Count; Tone='warn' },
+        @{ Label='SendAs'; Value=@($script:Results | Where-Object { $_.PermissionType -eq 'SendAs' }).Count; Tone='warn' },
+        @{ Label='SendOnBehalf'; Value=@($script:Results | Where-Object { $_.PermissionType -eq 'SendOnBehalf' }).Count; Tone='info' }
+    )
+    $permNotes = @('Posta kutusu delegasyonlarını gözden geçirin; gereksiz FullAccess/SendAs izinlerini kaldırın.')
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Posta Kutusu İzinleri Raporu' `
+        -Subtitle 'Posta kutusu delegasyonu ve erişim izinleri' `
+        -BaseName 'M365_Posta_Kutusu_Izinleri' `
+        -Columns $permCols -Summary $permSummary -Notes $permNotes `
+        -BadgeRules @{ PermissionType = @{ 'FullAccess' = 'warn'; 'SendAs' = 'warn'; 'SendOnBehalf' = 'info' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No mailbox permissions found." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Completed.`n" -ForegroundColor Green

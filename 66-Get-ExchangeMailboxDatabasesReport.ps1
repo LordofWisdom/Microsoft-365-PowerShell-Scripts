@@ -1,209 +1,162 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 66-Get-ExchangeMailboxDatabasesReport.ps1
-Description: Production-ready M365 reporting script
+Description: Exchange Online posta kutusu dağılımı (veritabanı yerleşimi) özeti
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
 
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
-
 REQUIREMENTS:
 • PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+• ExchangeOnlineManagement modülü
+• View-Only Recipients veya eşdeğer izinler
 
 ====================================================================================
 #>
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_66_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca arşivi etkin posta kutuları sayılsın")]
+    [switch]$ArchiveOnly,
 
-Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-Write-Host "Exchange Mailbox Databases Report" -ForegroundColor Green
-Write-Host "==================================================================================`n" -ForegroundColor Cyan
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Exchange oturumunu kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
 }
+. $script:CommonOutput
 
-Write-Host "Connecting..." -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+Write-Host "Exchange Online Mailbox Distribution Report" -ForegroundColor Green
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
+
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365ExchangeOnline
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving mailboxes..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "Exchange Mailbox Databases Report"
-        ScriptNumber = 66
-        Generated = Get-Date
-        Status = "Production Ready"
+    $mailboxes = @(Get-Mailbox -ResultSize Unlimited -ErrorAction Stop)
+    Write-Host "Found $($mailboxes.Count) mailbox(es). Aggregating by database...`n" -ForegroundColor Green
+
+    $groups = $mailboxes | Group-Object -Property { [string](Get-M365PropValue $_ 'Database') }
+
+    $progressCounter = 0
+    foreach ($g in $groups) {
+        $progressCounter++
+        if ($groups.Count -gt 0) {
+            Write-Progress -Activity "Processing Databases" -Status "Database $progressCounter of $($groups.Count)" -PercentComplete (($progressCounter / $groups.Count) * 100)
+        }
+
+        $dbName = if ($g.Name) { $g.Name } else { 'Exchange Online (atanmamış)' }
+        $userMbx = 0; $sharedMbx = 0; $archiveEnabled = 0; $autoExpanding = 0; $total = 0
+
+        foreach ($mbx in $g.Group) {
+            $archiveStatus = [string](Get-M365PropValue $mbx 'ArchiveStatus')
+            $isArchive = ($archiveStatus -and $archiveStatus -ne 'None')
+            if ($ArchiveOnly -and -not $isArchive) { continue }
+
+            $total++
+            $type = [string](Get-M365PropValue $mbx 'RecipientTypeDetails')
+            if ($type -eq 'UserMailbox') { $userMbx++ }
+            if ($type -eq 'SharedMailbox') { $sharedMbx++ }
+            if ($isArchive) { $archiveEnabled++ }
+            if ([bool](Get-M365PropValue $mbx 'AutoExpandingArchiveEnabled')) { $autoExpanding++ }
+        }
+
+        if ($total -eq 0) { continue }
+
+        $script:Results += [PSCustomObject]@{
+            Database = $dbName
+            MailboxCount = $total
+            UserMailboxCount = $userMbx
+            SharedMailboxCount = $sharedMbx
+            ArchiveEnabledCount = $archiveEnabled
+            AutoExpandingArchiveCount = $autoExpanding
+            OtherMailboxCount = ($total - $userMbx - $sharedMbx)
+        }
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+
+    Write-Progress -Activity "Processing Databases" -Completed
+}
+catch {
+    Write-Host "Error retrieving mailboxes: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
-    Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    $totalMailboxes = ($script:Results | Measure-Object -Property MailboxCount -Sum).Sum
+    $totalArchive = ($script:Results | Measure-Object -Property ArchiveEnabledCount -Sum).Sum
 
-Disconnect-MgGraph | Out-Null
+    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+    Write-Host "Mailbox Distribution Summary:" -ForegroundColor Green
+    Write-Host "  Databases: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total mailboxes: $totalMailboxes" -ForegroundColor White
+    Write-Host "  Archive enabled: $totalArchive" -ForegroundColor White
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
+    $mbxCols = @(
+        @{ Name='Database'; Label='Veritabanı' },
+        @{ Name='MailboxCount'; Label='Posta kutusu' },
+        @{ Name='UserMailboxCount'; Label='Kullanıcı' },
+        @{ Name='SharedMailboxCount'; Label='Paylaşılan' },
+        @{ Name='OtherMailboxCount'; Label='Diğer' },
+        @{ Name='ArchiveEnabledCount'; Label='Arşiv etkin' },
+        @{ Name='AutoExpandingArchiveCount'; Label='Otomatik genişleyen arşiv' }
+    )
+    $mbxSummary = @(
+        @{ Label='Veritabanı'; Value=$script:Results.Count },
+        @{ Label='Posta kutusu'; Value=$totalMailboxes; Tone='info' },
+        @{ Label='Arşiv'; Value=$totalArchive; Tone='ok' }
+    )
+    $mbxNotes = @(
+        'Exchange Online bulut mimarisinde fiziksel veritabanı yönetimi Microsoft tarafından yapılır; bu rapor posta kutusu yerleşimini özetler.',
+        'Arşiv etkin kullanıcı oranını ve otomatik genişleyen arşiv kullanımını düzenli izleyin.'
+    )
 
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Exchange Online Posta Kutusu Dağılımı Raporu' `
+        -Subtitle 'Posta kutularının veritabanı yerleşimi ve arşiv durumu' `
+        -BaseName 'Exchange_PostaKutusu_Dagilimi' `
+        -Columns $mbxCols -Summary $mbxSummary -Notes $mbxNotes `
+        -BadgeRules @{ ArchiveEnabledCount = @{ '0' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No mailboxes found." -ForegroundColor Yellow
 }
-Write-Host "Script 66 completed.`n" -ForegroundColor Green
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

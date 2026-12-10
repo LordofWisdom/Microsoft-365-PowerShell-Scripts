@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 21-Audit-M365LicenseAssignmentChanges.ps1
 Description: License Assignment Change Tracking and Audit Report
@@ -30,8 +30,14 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$AdminUser,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_License_Changes_Audit_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
@@ -50,30 +56,26 @@ Write-Host "" -ForegroundColor Cyan
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 License Assignment Changes Audit" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Module '$requiredModule' not installed." -ForegroundColor Yellow
-    $install = Read-Host "Install now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-            Write-Host "Installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Installation failed: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Validate dates
@@ -93,12 +95,12 @@ Write-Host "Search range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToS
 # Connect
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $_" -ForegroundColor Red
-    exit
+    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 # Search audit log
@@ -123,7 +125,7 @@ try {
     
     $auditRecords = Search-UnifiedAuditLog @searchParams
     
-    Write-Host "Found $($auditRecords.Count) audit record(s).`n" -ForegroundColor Green
+    Write-Host "Found $(@($auditRecords).Count) audit record(s).`n" -ForegroundColor Green
     
     foreach ($record in $auditRecords) {
         try {
@@ -133,10 +135,10 @@ try {
                 TimeStamp = $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
-                TargetUser = $auditData.ObjectId
-                Workload = $auditData.Workload
-                ClientIP = $auditData.ClientIP
-                ResultStatus = $auditData.ResultStatus
+                TargetUser = Get-M365PropValue $auditData 'ObjectId'
+                Workload = Get-M365PropValue $auditData 'Workload'
+                ClientIP = Get-M365PropValue $auditData 'ClientIP'
+                ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
                 AuditDataJson = $record.AuditData
             }
         }
@@ -147,8 +149,7 @@ try {
 }
 catch {
     Write-Host "Search error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export
@@ -156,23 +157,36 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Audit Summary:" -ForegroundColor Green
     Write-Host "  Total Changes: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Unique Admins: $(($script:Results | Select-Object -Unique AdminUser).Count)" -ForegroundColor White
-    Write-Host "  Unique Users Affected: $(($script:Results | Select-Object -Unique TargetUser).Count)" -ForegroundColor White
+    Write-Host "  Unique Admins: $(@($script:Results | Select-Object -Unique AdminUser).Count)" -ForegroundColor White
+    Write-Host "  Unique Users Affected: $(@($script:Results | Select-Object -Unique TargetUser).Count)" -ForegroundColor White
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $script:Results | Select-Object -First 10 | Format-Table TimeStamp, AdminUser, Operation, TargetUser -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -eq 'Y' -or $open -eq 'y') { Invoke-Item $ExportPath }
+    $licCols = @(
+        @{ Name='TimeStamp'; Label='Zaman' },
+        @{ Name='AdminUser'; Label='İşlemi yapan' },
+        @{ Name='Operation'; Label='İşlem' },
+        @{ Name='TargetUser'; Label='Etkilenen kullanıcı' },
+        @{ Name='Workload'; Label='İş yükü' },
+        @{ Name='ClientIP'; Label='İstemci IP' },
+        @{ Name='ResultStatus'; Label='Sonuç' }
+    )
+    $licSummary = @(
+        @{ Label='Toplam değişiklik'; Value=$script:Results.Count },
+        @{ Label='Farklı yönetici'; Value=@($script:Results | Select-Object -Unique AdminUser).Count; Tone='info' },
+        @{ Label='Etkilenen kullanıcı'; Value=@($script:Results | Select-Object -Unique TargetUser).Count; Tone='info' }
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Lisans Atama Değişiklikleri Denetimi' `
+        -Subtitle "Lisans değişiklikleri — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'M365_Lisans_Degisiklikleri' `
+        -Columns $licCols -Summary $licSummary `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No license changes found in the specified period." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

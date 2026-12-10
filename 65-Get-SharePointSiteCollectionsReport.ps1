@@ -1,26 +1,10 @@
-# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY VERSION 2.0
-# Enterprise-grade reporting with comprehensive error handling and logging
-# Designed for production environments with full audit trail
-# ====================================================================================
-#
-<#
+﻿<#
 ====================================================================================
 Script Name: 65-Get-SharePointSiteCollectionsReport.ps1
-Description: Production-ready M365 reporting script
+Description: SharePoint Online site collections inventory report
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -32,178 +16,156 @@ REQUIREMENTS:
 
 #Requires -Version 5.1
 
-# USAGE NOTES:
-# This script provides production-ready reporting capabilities
-# - Run with appropriate M365 administrator permissions
-# - Supports MFA and modern authentication
-# - Generates timestamped CSV reports for audit compliance
-# - Includes comprehensive error handling and logging
-# - Use -Verbose for detailed execution information
-#
-
 [CmdletBinding()]
-param([string]$ExportPath = ".\Report_65_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv")
+param(
+    [Parameter(Mandatory=$false)]
+    [switch]$IncludeOneDrive,
+
+    [Parameter(Mandatory=$false, HelpMessage="SharePoint yönetici URL'si (or. https://contoso-admin.sharepoint.com). Boşsa otomatik bulunur.")]
+    [string]$AdminUrl,
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda oturumları kapat")]
+    [switch]$Disconnect
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
 Write-Host "SharePoint Site Collections Report" -ForegroundColor Green
 Write-Host "==================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Reports"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install $requiredModule? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-        Write-Host "Installed.`n" -ForegroundColor Green
-    } else { exit }
-}
-
-Write-Host "Connecting..." -ForegroundColor Cyan
 try {
-    Connect-MgGraph -Scopes "Directory.Read.All","Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Failed: $_" -ForegroundColor Red
-    exit
+    Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Retrieving data..." -ForegroundColor Cyan
+Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
+try {
+    Connect-M365SharePoint -AdminUrl $AdminUrl
+    Write-Host ""
+}
+catch {
+    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Retrieving site collections..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $data = [PSCustomObject]@{
-        ReportName = "SharePoint Site Collections Report"
-        ScriptNumber = 65
-        Generated = Get-Date
-        Status = "Production Ready"
+    if ($IncludeOneDrive) {
+        $sites = @(Get-SPOSite -Limit All)
     }
-    $script:Results += $data
-    Write-Host "Data retrieved.`n" -ForegroundColor Green
-} catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    else {
+        $sites = @(Get-SPOSite -Limit All -Filter "Template -ne 'SPSPERS#10'")
+    }
+
+    $siteTotal = $sites.Count
+    Write-Host "Found $siteTotal site collection(s). Processing...`n" -ForegroundColor Green
+
+    $progressCounter = 0
+
+    foreach ($site in $sites) {
+        $progressCounter++
+        if ($siteTotal -gt 0) {
+            Write-Progress -Activity "Processing Sites" -Status "Site $progressCounter of $siteTotal" -PercentComplete (($progressCounter / $siteTotal) * 100)
+        }
+
+        $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
+        $storageQuotaMB = [double](Get-M365PropValue $site 'StorageQuota')
+        $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+        $template = [string](Get-M365PropValue $site 'Template')
+
+        $script:Results += [PSCustomObject]@{
+            SiteUrl = Get-M365PropValue $site 'Url'
+            Title = Get-M365PropValue $site 'Title'
+            Owner = Get-M365PropValue $site 'Owner'
+            Template = $template
+            StorageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
+            StorageQuotaGB = [math]::Round($storageQuotaMB / 1024, 2)
+            SharingCapability = Get-M365PropValue $site 'SharingCapability'
+            LockState = Get-M365PropValue $site 'LockState'
+            Status = Get-M365PropValue $site 'Status'
+            LastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
+            DaysSinceModified = if ($lastModifiedRaw) { (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days } else { 999 }
+            IsOneDrive = ($template -eq 'SPSPERS#10')
+        }
+    }
+
+    Write-Progress -Activity "Processing Sites" -Completed
+}
+catch {
+    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
+    $totalStorage = [math]::Round((($script:Results | Measure-Object -Property StorageUsedGB -Sum).Sum), 2)
+    $oneDriveCount = @($script:Results | Where-Object { $_.IsOneDrive -eq $true }).Count
+    $externalSharingCount = @($script:Results | Where-Object { $_.SharingCapability -and $_.SharingCapability -ne 'Disabled' }).Count
+
     Write-Host "`n==================================================================================`n" -ForegroundColor Cyan
-    Write-Host "Summary: $($script:Results.Count) record(s)" -ForegroundColor Green
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "Report: $ExportPath" -ForegroundColor White
-    Write-Host "==================================================================================`n" -ForegroundColor Cyan
-    $script:Results | Format-Table -AutoSize
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
-}
+    Write-Host "Summary:" -ForegroundColor Green
+    Write-Host "  Total Sites: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  OneDrive Sites: $oneDriveCount" -ForegroundColor White
+    Write-Host "  External Sharing Enabled: $externalSharingCount" -ForegroundColor Yellow
+    Write-Host "  Total Storage Used: $totalStorage GB" -ForegroundColor White
 
-Disconnect-MgGraph | Out-Null
+    $siteCols = @(
+        @{ Name='SiteUrl'; Label='Site URL' },
+        @{ Name='Title'; Label='Başlık' },
+        @{ Name='Owner'; Label='Sahip' },
+        @{ Name='Template'; Label='Şablon' },
+        @{ Name='StorageUsedGB'; Label='Kullanılan (GB)' },
+        @{ Name='StorageQuotaGB'; Label='Kota (GB)' },
+        @{ Name='SharingCapability'; Label='Paylaşım yeteneği' },
+        @{ Name='LockState'; Label='Kilit durumu' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='LastModified'; Label='Son değişiklik' },
+        @{ Name='DaysSinceModified'; Label='Değişiklikten gün' },
+        @{ Name='IsOneDrive'; Label='OneDrive' }
+    )
+    $siteSummary = @(
+        @{ Label='Site'; Value=$script:Results.Count },
+        @{ Label='OneDrive'; Value=$oneDriveCount; Tone='info' },
+        @{ Label='Harici paylaşım'; Value=$externalSharingCount; Tone=$(if ($externalSharingCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Toplam alan (GB)'; Value=$totalStorage; Tone='info' }
+    )
+    $siteNotes = @(
+        'Kullanılmayan veya kota sınırına yaklaşan site koleksiyonlarını gözden geçirin.',
+        'OneDrive alanlarını da listelemek için -IncludeOneDrive parametresini kullanın.'
+    )
 
-# ===== CLEANUP AND SUMMARY SECTION =====
-Write-Log "Performing cleanup operations..." -Level Info
-
-# Calculate execution metrics
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
-$script:DurationMinutes = [math]::Round($script:Duration.TotalMinutes, 2)
-$script:DurationSeconds = [math]::Round($script:Duration.TotalSeconds, 2)
-
-# Disconnect from M365 services
-try {
-    Write-Log "Disconnecting from M365 services..." -Level Info
-    
-    # Microsoft Graph
-    if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Graph" -Level Verbose
-        } catch {
-            Write-Log "Graph disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Exchange Online
-    if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Exchange Online" -Level Verbose
-        } catch {
-            Write-Log "Exchange disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Microsoft Teams
-    if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Microsoft Teams" -Level Verbose
-        } catch {
-            Write-Log "Teams disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # SharePoint Online
-    if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from SharePoint Online" -Level Verbose
-        } catch {
-            Write-Log "SharePoint disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    # Security & Compliance
-    if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) {
-        try {
-            Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
-            Write-Log "Disconnected from Security & Compliance" -Level Verbose
-        } catch {
-            Write-Log "Compliance disconnect: $($_.Exception.Message)" -Level Verbose
-        }
-    }
-    
-    Write-Log "Service disconnection complete" -Level Success
-}
-catch {
-    Write-Log "Disconnect completed with warnings: $($_.Exception.Message)" -Level Warning
-}
-
-# Display comprehensive execution summary
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-Write-Host "EXECUTION SUMMARY" -ForegroundColor Green
-Write-Host "====================================================================================\n" -ForegroundColor Cyan
-Write-Host "Script Information:" -ForegroundColor Yellow
-Write-Host "  Script Name      : $($MyInvocation.MyCommand.Name)" -ForegroundColor White
-Write-Host "  Version          : 2.0 - Production Ready" -ForegroundColor White
-Write-Host "  Execution Date   : $(Get-Date -Format "yyyy-MM-dd")" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Execution Metrics:" -ForegroundColor Yellow
-Write-Host "  Start Time       : $($script:StartTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  End Time         : $($script:EndTime.ToString("yyyy-MM-dd HH:mm:ss"))" -ForegroundColor White
-Write-Host "  Duration         : $script:DurationMinutes minutes ($script:DurationSeconds seconds)" -ForegroundColor White
-Write-Host "  Items Processed  : $script:ProcessedCount" -ForegroundColor White
-Write-Host "" -ForegroundColor White
-Write-Host "Results:" -ForegroundColor Yellow
-Write-Host "  Total Results    : $($script:Results.Count)" -ForegroundColor White
-if ($ExportPath -and (Test-Path $ExportPath -ErrorAction SilentlyContinue)) {
-    $fileSize = (Get-Item $ExportPath).Length
-    $fileSizeKB = [math]::Round($fileSize / 1KB, 2)
-    Write-Host "  Export Location  : $ExportPath" -ForegroundColor Cyan
-    Write-Host "  Export Size      : $fileSizeKB KB" -ForegroundColor White
-}
-Write-Host "" -ForegroundColor White
-Write-Host "Status:" -ForegroundColor Yellow
-Write-Host "  Errors           : $script:ErrorCount" -ForegroundColor $(if ($script:ErrorCount -eq 0) { "Green" } else { "Red" })
-Write-Host "  Warnings         : $script:WarningCount" -ForegroundColor $(if ($script:WarningCount -eq 0) { "Green" } else { "Yellow" })
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
-
-# Final status message
-if ($script:ErrorCount -eq 0) {
-    Write-Log "Script completed successfully! All operations finished without errors." -Level Success
-    Write-Host "✓ STATUS: SUCCESS\n" -ForegroundColor Green
-    exit 0
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'SharePoint Site Koleksiyonları Raporu' `
+        -Subtitle 'Site envanteri, alan kullanımı ve paylaşım yapılandırması' `
+        -BaseName 'SharePoint_Site_Koleksiyonlari' `
+        -Columns $siteCols -Summary $siteSummary -Notes $siteNotes `
+        -BadgeRules @{ SharingCapability = @{ 'Disabled' = 'ok'; 'ExistingExternalUserSharingOnly' = 'info'; 'ExternalUserSharingOnly' = 'warn'; 'ExternalUserAndGuestSharing' = 'bad' }; LockState = @{ 'Unlock' = 'ok'; 'ReadOnly' = 'warn'; 'NoAccess' = 'bad' }; IsOneDrive = @{ 'True' = 'info'; 'False' = '' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Log "Script completed with $script:ErrorCount error(s). Please review the log above." -Level Warning
-    Write-Host "⚠ STATUS: COMPLETED WITH ERRORS\n" -ForegroundColor Yellow
-    exit 1
+    Write-Host "No site collections found." -ForegroundColor Yellow
 }
-Write-Host "Script 65 completed.`n" -ForegroundColor Green
+
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 14-Get-M365PrivilegedRoleAssignmentsReport.ps1
 Description: Production-ready M365 reporting script
@@ -31,11 +31,25 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$UserPrincipalName,
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Privileged_Role_Assignments_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 $ErrorActionPreference = "Stop"
 
 # Module validation and installation
@@ -43,42 +57,27 @@ Write-Host "`n==================================================================
 Write-Host "Microsoft 365 Privileged Role Assignments Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModules = @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
-
-foreach ($module in $requiredModules) {
-    if (-not (Get-Module -ListAvailable -Name $module)) {
-        Write-Host "Required module '$module' is not installed." -ForegroundColor Yellow
-        $install = Read-Host "Would you like to install it now? (Y/N)"
-        
-        if ($install -eq 'Y' -or $install -eq 'y') {
-            try {
-                Write-Host "Installing $module..." -ForegroundColor Cyan
-                Install-Module -Name $module -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-                Write-Host "$module installed successfully.`n" -ForegroundColor Green
-            }
-            catch {
-                Write-Host "Failed to install $module. Error: $_" -ForegroundColor Red
-                exit
-            }
-        }
-        else {
-            Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-            exit
-        }
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
+# Module validation (eksikse otomatik kurulur)
 try {
-    Connect-MgGraph -Scopes "RoleManagement.Read.Directory", "Directory.Read.All", "User.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
+
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $context = Connect-M365GraphService -Scopes @("RoleManagement.Read.Directory", "Directory.Read.All", "User.Read.All")
+    Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
 
 # Retrieve directory roles
 Write-Host "Retrieving Azure AD directory roles..." -ForegroundColor Cyan
@@ -222,9 +221,9 @@ if ($results.Count -gt 0) {
     Write-Host "Privileged Role Assignment Summary:" -ForegroundColor Green
     Write-Host "  Total Role Assignments: $($results.Count)" -ForegroundColor White
     Write-Host "  Global Administrators: $globalAdminCount" -ForegroundColor Red
-    Write-Host "  User Assignments: $(($results | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
-    Write-Host "  Group-Based Assignments: $(($results | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
-    Write-Host "  Critical Risk Assignments: $(($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count)" -ForegroundColor Red
+    Write-Host "  User Assignments: $(@($results | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
+    Write-Host "  Group-Based Assignments: $(@($results | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
+    Write-Host "  Critical Risk Assignments: $(@($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count)" -ForegroundColor Red
     
     # Role distribution
     Write-Host "`n  Top 5 Most Assigned Roles:" -ForegroundColor Cyan
@@ -232,9 +231,7 @@ if ($results.Count -gt 0) {
         Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
     
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
     Write-Host "SECURITY RECOMMENDATION:" -ForegroundColor Red
@@ -244,16 +241,40 @@ if ($results.Count -gt 0) {
     Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
     $results | Select-Object -First 10 | Format-Table RoleName, DisplayName, UserPrincipalName, MemberType, RiskLevel -AutoSize
     
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $roleCols = @(
+        @{ Name = 'RoleName';          Label = 'Rol' },
+        @{ Name = 'DisplayName';       Label = 'Ad Soyad / Grup' },
+        @{ Name = 'UserPrincipalName'; Label = 'Kullanıcı adı (UPN)' },
+        @{ Name = 'MemberType';        Label = 'Üye türü' },
+        @{ Name = 'UserType';          Label = 'Kullanıcı türü' },
+        @{ Name = 'AccountEnabled';    Label = 'Hesap aktif' },
+        @{ Name = 'AssignmentType';    Label = 'Atama türü' },
+        @{ Name = 'IsPrivileged';      Label = 'Ayrıcalıklı' },
+        @{ Name = 'RiskLevel';         Label = 'Risk' }
+    )
+    $criticalCount = @($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count
+    $roleSummary = @(
+        @{ Label = 'Toplam rol ataması';  Value = $results.Count },
+        @{ Label = 'Global Yönetici';     Value = $globalAdminCount; Tone = $(if ($globalAdminCount -gt 5) { 'bad' } elseif ($globalAdminCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label = 'Kritik riskli atama'; Value = $criticalCount;    Tone = $(if ($criticalCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label = 'Farklı rol sayısı';   Value = @($results | Select-Object -ExpandProperty RoleName -Unique).Count }
+    )
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Ayrıcalıklı Rol Atamaları Raporu' `
+        -Subtitle 'Yönetici rollerine atanmış kullanıcı ve gruplar' `
+        -BaseName 'M365_Ayricalikli_Roller' `
+        -Columns $roleCols -Summary $roleSummary `
+        -Notes @('Ayrıcalıklı rol atamaları düzenli olarak gözden geçirilmeli ve en az yetki ilkesi uygulanmalıdır.') `
+        -BadgeRules @{ RiskLevel = @{ 'Critical' = 'bad'; 'High' = 'warn'; 'Medium' = 'info' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+
 }
 else {
     Write-Host "No role assignments found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Write-Host ""
+Close-M365Session -Disconnect:$Disconnect
+
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

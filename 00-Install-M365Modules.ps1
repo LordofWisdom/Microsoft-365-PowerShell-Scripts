@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 00-Install-M365Modules.ps1
 Description: Master module installer for all M365 PowerShell scripts

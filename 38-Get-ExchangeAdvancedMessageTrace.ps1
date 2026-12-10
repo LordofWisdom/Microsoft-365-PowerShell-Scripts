@@ -1,4 +1,4 @@
-# ====================================================================================
+﻿# ====================================================================================
 # M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
 # This script provides comprehensive reporting capabilities for Microsoft 365
 # Designed for enterprise environments with proper error handling
@@ -40,8 +40,14 @@ param(
     [ValidateSet("Delivered","Failed","Pending","All")]
     [string]$Status = "All",
     
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\Exchange_Advanced_Message_Trace_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 # Initialize comprehensive error handling
@@ -61,10 +67,19 @@ function Write-Log {
         "Error" { "Red" }
         "Success" { "Green" }
     }
-    Write-Host "[$timestamp] $Level: $Message" -ForegroundColor $color
+    Write-Host "[$timestamp] ${Level}: $Message" -ForegroundColor $color
 }
 
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
+
 $script:StartTime = Get-Date
 $script:Results = @()
 $script:ErrorCount = 0
@@ -78,20 +93,21 @@ Write-Host "`n" -NoNewline; Write-Host "="*80 -ForegroundColor Cyan
 Write-Host "Exchange Online Advanced Message Trace Report" -ForegroundColor Green
 Write-Host "="*80 -ForegroundColor Cyan; Write-Host ""
 
-$requiredModule = "ExchangeOnlineManagement"
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    $install = Read-Host "Install module? (Y/N)"
-    if ($install -match '^[Yy]$') {
-        Install-Module -Name $requiredModule -Scope CurrentUser -Force -AllowClobber
-    } else { exit }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 try {
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Connected.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 } catch {
-    Write-Host "Failed: $_" -ForegroundColor Red; exit
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; exit 1
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -125,7 +141,7 @@ try {
     }
     
     if ($messages) {
-        Write-Host "Found $($messages.Count) message(s). Processing...`n" -ForegroundColor Green
+        Write-Host "Found $(@($messages).Count) message(s). Processing...`n" -ForegroundColor Green
         
         foreach ($msg in $messages) {
             $script:Results += [PSCustomObject]@{
@@ -144,30 +160,46 @@ try {
     }
 } catch {
     Write-Host "Error: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
     Write-Host "`n" -NoNewline; Write-Host "="*80 -ForegroundColor Cyan
     Write-Host "Message Trace Summary:" -ForegroundColor Green
     Write-Host "  Total Messages: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Delivered: $(($script:Results | Where-Object { $_.Status -eq 'Delivered' }).Count)" -ForegroundColor Green
-    Write-Host "  Failed: $(($script:Results | Where-Object { $_.Status -eq 'Failed' }).Count)" -ForegroundColor Red
+    Write-Host "  Delivered: $(@($script:Results | Where-Object { $_.Status -eq 'Delivered' }).Count)" -ForegroundColor Green
+    Write-Host "  Failed: $(@($script:Results | Where-Object { $_.Status -eq 'Failed' }).Count)" -ForegroundColor Red
     
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    Write-Host "  Report: $ExportPath" -ForegroundColor White
-    Write-Host "="*80 -ForegroundColor Cyan; Write-Host ""
-    
-    $script:Results | Select-Object -First 10 | Format-Table Received, SenderAddress, RecipientAddress, Status, Size -AutoSize
-    
-    $open = Read-Host "Open CSV? (Y/N)"
-    if ($open -match '^[Yy]$') { Invoke-Item $ExportPath }
+    $mtCols = @(
+        @{ Name='Received'; Label='Alınma zamanı' },
+        @{ Name='SenderAddress'; Label='Gönderen' },
+        @{ Name='RecipientAddress'; Label='Alıcı' },
+        @{ Name='Subject'; Label='Konu' },
+        @{ Name='Status'; Label='Durum' },
+        @{ Name='FromIP'; Label='Kaynak IP' },
+        @{ Name='ToIP'; Label='Hedef IP' },
+        @{ Name='Size'; Label='Boyut' },
+        @{ Name='MessageId'; Label='İleti kimliği' },
+        @{ Name='MessageTraceId'; Label='İz kimliği' }
+    )
+    $mtSummary = @(
+        @{ Label='Toplam ileti'; Value=$script:Results.Count },
+        @{ Label='Teslim edildi'; Value=@($script:Results | Where-Object { $_.Status -eq 'Delivered' }).Count; Tone='ok' },
+        @{ Label='Başarısız'; Value=@($script:Results | Where-Object { $_.Status -eq 'Failed' }).Count; Tone=$(if (@($script:Results | Where-Object { $_.Status -eq 'Failed' }).Count -gt 0) { 'bad' } else { 'ok' }) }
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Exchange Online Gelişmiş İleti İzleme Raporu' `
+        -Subtitle "İleti izleme — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
+        -BaseName 'Exchange_Ileti_Izleme' `
+        -Columns $mtCols -Summary $mtSummary `
+        -BadgeRules @{ Status = @{ 'Delivered' = 'ok'; 'Failed' = 'bad'; 'Pending' = 'warn' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 } else {
     Write-Host "No messages found or historical search queued." -ForegroundColor Yellow
 }
 
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

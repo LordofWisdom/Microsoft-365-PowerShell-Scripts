@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 1-Get-M365UserLicenseReport.ps1
 Description: Comprehensive Microsoft 365 user license assignment and usage report
@@ -44,11 +44,25 @@ param(
     [Parameter(Mandatory=$false, HelpMessage="Show service plans for each license")]
     [switch]$ShowServicePlans,
 
-    [Parameter(Mandatory=$false, HelpMessage="Export CSV path")]
-    [string]$ExportPath = ".\M365_User_Licenses_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
@@ -60,51 +74,22 @@ Write-Host "Microsoft 365 User License Report Generator" -ForegroundColor Green
 Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-# Module validation
-$requiredModules = @(
-    "Microsoft.Graph.Users",
-    "Microsoft.Graph.Identity.DirectoryManagement"
-)
-
+# Module validation (eksikse otomatik kurulur)
 Write-Host "Validating required modules..." -ForegroundColor Cyan
-
-foreach ($requiredModule in $requiredModules) {
-    try {
-        if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-            Write-Host "ERROR: Required module '$requiredModule' is not installed." -ForegroundColor Red
-            Write-Host "Please run: Install-Module -Name $requiredModule -Scope CurrentUser" -ForegroundColor Yellow
-            exit 1
-        }
-        else {
-            $moduleInfo = Get-Module -ListAvailable -Name $requiredModule |
-                Sort-Object Version -Descending |
-                Select-Object -First 1
-            Write-Host "  ✓ $requiredModule (v$($moduleInfo.Version))" -ForegroundColor Green
-        }
-    }
-    catch {
-        Write-Host "ERROR validating module '$requiredModule': $($_.Exception.Message)" -ForegroundColor Red
-        exit 1
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Users", "Microsoft.Graph.Identity.DirectoryManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host ""
 
-# Connect to Microsoft Graph
+# Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
 try {
-    $context = Get-MgContext -ErrorAction SilentlyContinue
-
-    if (-not $context) {
-        Connect-MgGraph -Scopes "User.Read.All", "Directory.Read.All" -NoWelcome -ErrorAction Stop
-        Write-Host "Successfully connected to Microsoft Graph." -ForegroundColor Green
-    }
-    else {
-        Write-Host "Already connected to Microsoft Graph as $($context.Account)" -ForegroundColor Green
-    }
-
-    $context = Get-MgContext
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "Directory.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }
@@ -114,28 +99,54 @@ catch {
 }
 
 # License SKU friendly name mapping
+# NOT: SKU kodlari her zaman urun adiyla ayni degildir!
+#   O365_BUSINESS_PREMIUM  = Microsoft 365 Business STANDARD (eski ad; icinde PREMIUM gecer)
+#   SPB                    = Microsoft 365 Business PREMIUM
 $skuMappings = @{
-    "SPE_E3" = "Microsoft 365 E3"
-    "SPE_E5" = "Microsoft 365 E5"
-    "ENTERPRISEPREMIUM" = "Office 365 E5"
-    "ENTERPRISEPACK" = "Office 365 E3"
-    "STANDARDPACK" = "Office 365 E1"
-    "DESKLESSPACK" = "Microsoft 365 F3"
-    "SPB" = "Microsoft 365 Business Premium"
-    "POWER_BI_PRO" = "Power BI Pro"
-    "POWER_BI_STANDARD" = "Power BI Free"
-    "TEAMS_EXPLORATORY" = "Teams Exploratory"
-    "PROJECTPROFESSIONAL" = "Project Plan 5"
-    "PROJECTESSENTIALS" = "Project Plan 1"
-    "VISIOCLIENT" = "Visio Plan 2"
-    "VISIONLINE" = "Visio Plan 1"
-    "EXCHANGESTANDARD" = "Exchange Online Plan 1"
-    "EXCHANGEENTERPRISE" = "Exchange Online Plan 2"
-    "SHAREPOINTSTANDARD" = "SharePoint Online Plan 1"
-    "SHAREPOINTENTERPRISE" = "SharePoint Online Plan 2"
-    "STREAM" = "Microsoft Stream"
-    "FLOW_FREE" = "Power Automate Free"
-    "POWERAPPS_VIRAL" = "Power Apps Trial"
+    # --- Isletme (Business) paketleri ---
+    "O365_BUSINESS_ESSENTIALS" = "Microsoft 365 Business Basic"
+    "O365_BUSINESS_PREMIUM"    = "Microsoft 365 Business Standard"
+    "SPB"                      = "Microsoft 365 Business Premium"
+    "O365_BUSINESS"            = "Microsoft 365 Apps for business"
+    "SMB_BUSINESS"             = "Microsoft 365 Business (eski)"
+    "SMB_BUSINESS_ESSENTIALS"  = "Microsoft 365 Business Basic (eski)"
+    "SMB_BUSINESS_PREMIUM"     = "Microsoft 365 Business Premium (eski)"
+
+    # --- Kurumsal (Enterprise) paketleri ---
+    "SPE_E3"                   = "Microsoft 365 E3"
+    "SPE_E5"                   = "Microsoft 365 E5"
+    "SPE_F1"                   = "Microsoft 365 F1"
+    "DESKLESSPACK"             = "Microsoft 365 F3"
+    "ENTERPRISEPREMIUM"        = "Office 365 E5"
+    "ENTERPRISEPACK"           = "Office 365 E3"
+    "STANDARDPACK"             = "Office 365 E1"
+
+    # --- Guvenlik / kimlik ---
+    "AAD_PREMIUM"              = "Microsoft Entra ID P1"
+    "AAD_PREMIUM_P2"           = "Microsoft Entra ID P2"
+    "EMS"                      = "Enterprise Mobility + Security E3"
+    "EMSPREMIUM"               = "Enterprise Mobility + Security E5"
+    "INTUNE_A"                 = "Microsoft Intune Plan 1"
+    "ATP_ENTERPRISE"           = "Microsoft Defender for Office 365 P1"
+    "THREAT_INTELLIGENCE"      = "Microsoft Defender for Office 365 P2"
+
+    # --- Tekil servis paketleri ---
+    "EXCHANGESTANDARD"         = "Exchange Online (Plan 1)"
+    "EXCHANGEENTERPRISE"       = "Exchange Online (Plan 2)"
+    "SHAREPOINTSTANDARD"       = "SharePoint Online (Plan 1)"
+    "SHAREPOINTENTERPRISE"     = "SharePoint Online (Plan 2)"
+    "TEAMS_EXPLORATORY"        = "Microsoft Teams Exploratory"
+    "POWER_BI_PRO"             = "Power BI Pro"
+    "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
+    "POWER_BI_STANDARD"        = "Power BI Free"
+    "PROJECTPROFESSIONAL"      = "Project Plan 3"
+    "PROJECTPREMIUM"           = "Project Plan 5"
+    "PROJECTESSENTIALS"        = "Project Plan 1"
+    "VISIOCLIENT"              = "Visio Plan 2"
+    "VISIONLINE"               = "Visio Plan 1"
+    "STREAM"                   = "Microsoft Stream"
+    "FLOW_FREE"                = "Power Automate Free"
+    "POWERAPPS_VIRAL"          = "Power Apps Trial"
 }
 
 # Retrieve organization license SKUs ONCE (critical: no API calls in loops)
@@ -155,7 +166,7 @@ try {
 catch {
     Write-Host "Error retrieving license SKUs: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Ensure you have Directory.Read.All permissions." -ForegroundColor Yellow
-    try { Disconnect-MgGraph -ErrorAction SilentlyContinue } catch {}
+    # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
     exit 1
 }
 
@@ -179,11 +190,12 @@ try {
 
         $users = Get-MgUser -Filter $filter `
             -ConsistencyLevel eventual `
+            -CountVariable userCount `
             -All `
             -Property DisplayName, UserPrincipalName, AccountEnabled, AssignedLicenses, LicenseAssignmentStates `
             -ErrorAction Stop
 
-        Write-Host "Retrieved $($users.Count) licensed user(s)." -ForegroundColor Green
+        Write-Host "Retrieved $(@($users).Count) licensed user(s)." -ForegroundColor Green
     }
 
     Write-Host "Processing users...`n" -ForegroundColor Cyan
@@ -193,8 +205,8 @@ try {
     foreach ($user in $users) {
         $progressCounter++
         Write-Progress -Activity "Processing Users" `
-            -Status "User $progressCounter of $($users.Count): $($user.UserPrincipalName)" `
-            -PercentComplete (($progressCounter / $users.Count) * 100)
+            -Status "User $progressCounter of $(@($users).Count): $($user.UserPrincipalName)" `
+            -PercentComplete (($progressCounter / @($users).Count) * 100)
 
         if ($user.AssignedLicenses.Count -gt 0) {
             foreach ($license in $user.AssignedLicenses) {
@@ -253,7 +265,7 @@ try {
 catch {
     Write-Host "Error retrieving or processing users: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Processing Users" -Completed
-    try { Disconnect-MgGraph -ErrorAction SilentlyContinue } catch {}
+    # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
     exit 1
 }
 
@@ -262,8 +274,8 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "License Assignment Summary:" -ForegroundColor Green
     Write-Host "  Total License Assignments: $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  Unique Users: $(($script:Results | Select-Object -Unique UserPrincipalName).Count)" -ForegroundColor White
-    Write-Host "  Unique License Types: $(($script:Results | Select-Object -Unique LicenseSKU).Count)" -ForegroundColor White
+    Write-Host "  Unique Users: $(@($script:Results | Select-Object -Unique UserPrincipalName).Count)" -ForegroundColor White
+    Write-Host "  Unique License Types: $(@($script:Results | Select-Object -Unique LicenseSKU).Count)" -ForegroundColor White
 
     # License breakdown
     Write-Host "`n  Assignments by License Type:" -ForegroundColor Cyan
@@ -271,14 +283,6 @@ if ($script:Results.Count -gt 0) {
         Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
 
-    try {
-        $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
-        Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-        Write-Host "  Report exported successfully." -ForegroundColor Green
-    }
-    catch {
-        Write-Host "`n  ERROR exporting report: $($_.Exception.Message)" -ForegroundColor Red
-    }
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
@@ -287,32 +291,43 @@ if ($script:Results.Count -gt 0) {
     $script:Results | Select-Object -First 10 |
         Format-Table DisplayName, UserPrincipalName, LicenseName, AccountEnabled -AutoSize
 
-    if (Test-Path $ExportPath) {
-        $openFile = Read-Host "`nWould you like to open the CSV report? (Y/N)"
-        if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-            try {
-                Invoke-Item $ExportPath
-            }
-            catch {
-                Write-Host "Could not open file: $($_.Exception.Message)" -ForegroundColor Yellow
-            }
-        }
-    }
+    $licenseCols = @(
+        @{ Name = 'DisplayName';       Label = 'Ad Soyad' },
+        @{ Name = 'UserPrincipalName'; Label = 'Kullanıcı adı (UPN)' },
+        @{ Name = 'AccountEnabled';    Label = 'Hesap aktif' },
+        @{ Name = 'LicenseName';       Label = 'Lisans' },
+        @{ Name = 'LicenseSKU';        Label = 'Lisans kodu (SKU)' },
+        @{ Name = 'ConsumedUnits';     Label = 'Kullanılan adet' },
+        @{ Name = 'TotalUnits';        Label = 'Toplam adet' },
+        @{ Name = 'AvailableUnits';    Label = 'Boş adet' }
+    )
+    if ($ShowServicePlans) { $licenseCols += @{ Name = 'ServicePlans'; Label = 'Hizmet planları' } }
+
+    $disabledWithLicense = @($script:Results | Where-Object { -not $_.AccountEnabled }).Count
+    $licenseSummary = @(
+        @{ Label = 'Toplam lisans ataması'; Value = $script:Results.Count },
+        @{ Label = 'Lisanslı kullanıcı';    Value = @($script:Results | Select-Object -ExpandProperty UserPrincipalName -Unique).Count },
+        @{ Label = 'Farklı lisans türü';    Value = @($script:Results | Select-Object -ExpandProperty LicenseSKU -Unique).Count },
+        @{ Label = 'Devre dışı hesapta lisans'; Value = $disabledWithLicense; Tone = $(if ($disabledWithLicense -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $licenseNotes = @()
+    if ($disabledWithLicense -gt 0) { $licenseNotes += "Devre dışı $disabledWithLicense hesapta lisans atanmış görünüyor; lisans geri alınarak maliyet azaltılabilir." }
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Kullanıcı Lisans Raporu' `
+        -Subtitle 'Kullanıcılara atanmış lisanslar ve kullanım durumu' `
+        -BaseName 'M365_Lisans_Raporu' `
+        -Columns $licenseCols -Summary $licenseSummary -Notes $licenseNotes `
+        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "`nNo licensed users found matching the specified criteria." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "`nDisconnecting from Microsoft Graph..." -ForegroundColor Cyan
-
-try {
-    Disconnect-MgGraph -ErrorAction Stop | Out-Null
-    Write-Host "Disconnected successfully." -ForegroundColor Green
-}
-catch {
-    Write-Host "Disconnect completed." -ForegroundColor Green
-}
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Write-Host ""
+Close-M365Session -Disconnect:$Disconnect
 
 Write-Host "`nScript completed successfully.`n" -ForegroundColor Green
 exit 0

@@ -1,20 +1,10 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 57-Get-M365UsageAnalyticsReport.ps1
-Description: Microsoft 365 usage analytics and adoption metrics across all workloads
+Description: Microsoft 365 usage analytics and adoption metrics across workloads
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
-
-SCRIPT HIGHLIGHTS:
-• Production-ready M365 reporting solution
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long-running operations
-• CSV export with timestamped filenames
-• MFA-compatible authentication
-• Script-scoped variables for data isolation
-• Detailed logging and status updates
-• Parameter validation for all inputs
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
@@ -31,56 +21,57 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("7","30","90","180")]
     [string]$Period = "30",
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeStorageMetrics,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$IncludeTrendAnalysis,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$DetailedBreakdown,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Usage_Analytics_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Usage Analytics Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-$requiredModule = "Microsoft.Graph.Reports"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+try {
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-
 try {
-    Connect-MgGraph -Scopes "Reports.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    $null = Connect-M365GraphService -Scopes @('Reports.Read.All')
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 $script:Results = @()
@@ -89,113 +80,117 @@ $exchangeUsers = 0
 $teamsUsers = 0
 $sharePointUsers = 0
 $oneDriveUsers = 0
+$growthRate = $null
+$storageGB = $null
 
 Write-Host "Retrieving M365 usage data for period: D$Period..." -ForegroundColor Cyan
 Write-Host "This may take a few moments...`n" -ForegroundColor Yellow
 
+function ConvertTo-M365Int {
+    param($Value)
+    if ($null -eq $Value -or "$Value" -eq '') { return [long]0 }
+    $n = [long]0
+    if ([long]::TryParse([string]$Value, [ref]$n)) { return $n }
+    $d = [double]0
+    if ([double]::TryParse([string]$Value, [ref]$d)) { return [long]$d }
+    return [long]0
+}
+
 try {
-    # Get active user counts
-    $activeUsersUri = "https://graph.microsoft.com/v1.0/reports/getOffice365ActiveUserCounts(period='D$Period')"
-    $activeUsers = Invoke-MgGraphRequest -Method GET -Uri $activeUsersUri -ErrorAction Stop
-    
-    # Get services user counts
+    # Get services user counts (CSV)
     $servicesUri = "https://graph.microsoft.com/v1.0/reports/getOffice365ServicesUserCounts(period='D$Period')"
-    $services = Invoke-MgGraphRequest -Method GET -Uri $servicesUri -ErrorAction Stop
-    
-    if ($services) {
-        $serviceData = $services | ConvertFrom-Csv
-        
-        Write-Host "Found $($serviceData.Count) usage record(s). Processing...`n" -ForegroundColor Green
-        
-        $progressCounter = 0
-        
-        foreach ($record in $serviceData) {
-            $progressCounter++
-            
-            if ($progressCounter % 10 -eq 0) {
-                Write-Progress -Activity "Processing Usage Data" -Status "Record $progressCounter of $($serviceData.Count)" -PercentComplete (($progressCounter / $serviceData.Count) * 100)
-            }
-            
-            # Parse active user counts
-            $exchangeActive = if ($record.'Exchange Active') { [int]$record.'Exchange Active' } else { 0 }
-            $oneDriveActive = if ($record.'OneDrive Active') { [int]$record.'OneDrive Active' } else { 0 }
-            $sharePointActive = if ($record.'SharePoint Active') { [int]$record.'SharePoint Active' } else { 0 }
-            $teamsActive = if ($record.'Teams Active') { [int]$record.'Teams Active' } else { 0 }
-            $yammerActive = if ($record.'Yammer Active') { [int]$record.'Yammer Active' } else { 0 }
-            $office365Active = if ($record.'Office 365 Active') { [int]$record.'Office 365 Active' } else { 0 }
-            
-            # Track latest counts
-            if ($progressCounter -eq 1) {
-                $totalActiveUsers = $office365Active
-                $exchangeUsers = $exchangeActive
-                $teamsUsers = $teamsActive
-                $sharePointUsers = $sharePointActive
-                $oneDriveUsers = $oneDriveActive
-            }
-            
-            # Calculate adoption percentages
-            $exchangeAdoption = if ($office365Active -gt 0) { [math]::Round(($exchangeActive / $office365Active) * 100, 1) } else { 0 }
-            $teamsAdoption = if ($office365Active -gt 0) { [math]::Round(($teamsActive / $office365Active) * 100, 1) } else { 0 }
-            $sharePointAdoption = if ($office365Active -gt 0) { [math]::Round(($sharePointActive / $office365Active) * 100, 1) } else { 0 }
-            $oneDriveAdoption = if ($office365Active -gt 0) { [math]::Round(($oneDriveActive / $office365Active) * 100, 1) } else { 0 }
-            
-            $obj = [PSCustomObject]@{
-                ReportDate = $record.'Report Date'
-                ReportPeriod = "D$Period"
-                Office365Active = $office365Active
-                ExchangeActive = $exchangeActive
-                ExchangeAdoption = "$exchangeAdoption%"
-                TeamsActive = $teamsActive
-                TeamsAdoption = "$teamsAdoption%"
-                SharePointActive = $sharePointActive
-                SharePointAdoption = "$sharePointAdoption%"
-                OneDriveActive = $oneDriveActive
-                OneDriveAdoption = "$oneDriveAdoption%"
-                YammerActive = $yammerActive
-            }
-            
-            $script:Results += $obj
+    $servicesCsv = Invoke-MgGraphRequest -Method GET -Uri $servicesUri -ErrorAction Stop
+    $serviceData = @($servicesCsv | ConvertFrom-Csv)
+    $recordTotal = $serviceData.Count
+
+    Write-Host "Found $recordTotal usage record(s). Processing...`n" -ForegroundColor Green
+
+    $progressCounter = 0
+
+    foreach ($record in $serviceData) {
+        $progressCounter++
+
+        if ($progressCounter % 10 -eq 0 -and $recordTotal -gt 0) {
+            Write-Progress -Activity "Processing Usage Data" -Status "Record $progressCounter of $recordTotal" -PercentComplete (($progressCounter / $recordTotal) * 100)
         }
-        
-        Write-Progress -Activity "Processing Usage Data" -Completed
+
+        $exchangeActive = ConvertTo-M365Int (Get-M365PropValue $record 'Exchange Active')
+        $oneDriveActive = ConvertTo-M365Int (Get-M365PropValue $record 'OneDrive Active')
+        $sharePointActive = ConvertTo-M365Int (Get-M365PropValue $record 'SharePoint Active')
+        $teamsActive = ConvertTo-M365Int (Get-M365PropValue $record 'Teams Active')
+        $yammerActive = ConvertTo-M365Int (Get-M365PropValue $record 'Yammer Active')
+        $office365Active = ConvertTo-M365Int (Get-M365PropValue $record 'Office 365 Active')
+
+        # Use the first (latest) record for headline numbers
+        if ($progressCounter -eq 1) {
+            $totalActiveUsers = $office365Active
+            $exchangeUsers = $exchangeActive
+            $teamsUsers = $teamsActive
+            $sharePointUsers = $sharePointActive
+            $oneDriveUsers = $oneDriveActive
+        }
+
+        # Calculate adoption percentages
+        $exchangeAdoption = if ($office365Active -gt 0) { [math]::Round(($exchangeActive / $office365Active) * 100, 1) } else { 0 }
+        $teamsAdoption = if ($office365Active -gt 0) { [math]::Round(($teamsActive / $office365Active) * 100, 1) } else { 0 }
+        $sharePointAdoption = if ($office365Active -gt 0) { [math]::Round(($sharePointActive / $office365Active) * 100, 1) } else { 0 }
+        $oneDriveAdoption = if ($office365Active -gt 0) { [math]::Round(($oneDriveActive / $office365Active) * 100, 1) } else { 0 }
+
+        $script:Results += [PSCustomObject]@{
+            ReportDate = Get-M365PropValue $record 'Report Date'
+            ReportPeriod = "D$Period"
+            Office365Active = $office365Active
+            ExchangeActive = $exchangeActive
+            ExchangeAdoption = "$exchangeAdoption%"
+            TeamsActive = $teamsActive
+            TeamsAdoption = "$teamsAdoption%"
+            SharePointActive = $sharePointActive
+            SharePointAdoption = "$sharePointAdoption%"
+            OneDriveActive = $oneDriveActive
+            OneDriveAdoption = "$oneDriveAdoption%"
+            YammerActive = $yammerActive
+        }
     }
-    
+
+    Write-Progress -Activity "Processing Usage Data" -Completed
+
     # Get storage metrics if requested
     if ($IncludeStorageMetrics) {
         Write-Host "Retrieving storage metrics..." -ForegroundColor Cyan
-        
+
         try {
             $storageUri = "https://graph.microsoft.com/v1.0/reports/getOneDriveUsageStorage(period='D$Period')"
-            $storage = Invoke-MgGraphRequest -Method GET -Uri $storageUri -ErrorAction SilentlyContinue
-            
-            if ($storage) {
-                $storageData = $storage | ConvertFrom-Csv
-                Write-Host "Storage data retrieved: $($storageData.Count) record(s)`n" -ForegroundColor Green
+            $storageCsv = Invoke-MgGraphRequest -Method GET -Uri $storageUri -ErrorAction SilentlyContinue
+            $storageData = @($storageCsv | ConvertFrom-Csv)
+            if ($storageData.Count -gt 0) {
+                $usedBytes = ConvertTo-M365Int (Get-M365PropValue $storageData[0] 'Storage Used (Byte)')
+                $storageGB = [math]::Round($usedBytes / 1GB, 2)
+                Write-Host "OneDrive storage used: $storageGB GB`n" -ForegroundColor Green
             }
         }
         catch {
             Write-Host "Storage metrics unavailable.`n" -ForegroundColor Yellow
         }
     }
-    
+
     # Trend analysis if requested
     if ($IncludeTrendAnalysis -and $script:Results.Count -gt 1) {
         Write-Host "Calculating trend analysis..." -ForegroundColor Cyan
-        
+
         $firstRecord = $script:Results | Select-Object -Last 1
         $latestRecord = $script:Results | Select-Object -First 1
-        
+
         $growthRate = if ($firstRecord.Office365Active -gt 0) {
             [math]::Round((($latestRecord.Office365Active - $firstRecord.Office365Active) / $firstRecord.Office365Active) * 100, 1)
         } else { 0 }
-        
+
         Write-Host "User growth rate: $growthRate%`n" -ForegroundColor $(if ($growthRate -gt 0) { "Green" } else { "Yellow" })
     }
 }
 catch {
-    Write-Host "Error retrieving usage data: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    Write-Host "Error retrieving usage data: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 if ($script:Results.Count -gt 0) {
@@ -208,37 +203,50 @@ if ($script:Results.Count -gt 0) {
     Write-Host "    Teams Active Users: $teamsUsers" -ForegroundColor White
     Write-Host "    SharePoint Active Users: $sharePointUsers" -ForegroundColor White
     Write-Host "    OneDrive Active Users: $oneDriveUsers" -ForegroundColor White
-    
-    # Calculate adoption percentages
-    if ($totalActiveUsers -gt 0) {
-        Write-Host "`n  Adoption Rates:" -ForegroundColor Cyan
-        Write-Host "    Exchange: $([math]::Round(($exchangeUsers / $totalActiveUsers) * 100, 1))%" -ForegroundColor Green
-        Write-Host "    Teams: $([math]::Round(($teamsUsers / $totalActiveUsers) * 100, 1))%" -ForegroundColor Green
-        Write-Host "    SharePoint: $([math]::Round(($sharePointUsers / $totalActiveUsers) * 100, 1))%" -ForegroundColor Green
-        Write-Host "    OneDrive: $([math]::Round(($oneDriveUsers / $totalActiveUsers) * 100, 1))%" -ForegroundColor Green
+
+    $usageCols = @(
+        @{ Name='ReportDate'; Label='Rapor tarihi' },
+        @{ Name='ReportPeriod'; Label='Dönem' },
+        @{ Name='Office365Active'; Label='Office 365 etkin' },
+        @{ Name='ExchangeActive'; Label='Exchange etkin' },
+        @{ Name='ExchangeAdoption'; Label='Exchange benimseme' },
+        @{ Name='TeamsActive'; Label='Teams etkin' },
+        @{ Name='TeamsAdoption'; Label='Teams benimseme' },
+        @{ Name='SharePointActive'; Label='SharePoint etkin' },
+        @{ Name='SharePointAdoption'; Label='SharePoint benimseme' },
+        @{ Name='OneDriveActive'; Label='OneDrive etkin' },
+        @{ Name='OneDriveAdoption'; Label='OneDrive benimseme' },
+        @{ Name='YammerActive'; Label='Yammer etkin' }
+    )
+    $usageSummary = @(
+        @{ Label='Dönem'; Value="Son $Period gün"; Tone='info' },
+        @{ Label='Etkin kullanıcı'; Value=$totalActiveUsers; Tone='ok' },
+        @{ Label='Exchange'; Value=$exchangeUsers; Tone='info' },
+        @{ Label='Teams'; Value=$teamsUsers; Tone='info' },
+        @{ Label='SharePoint'; Value=$sharePointUsers; Tone='info' },
+        @{ Label='OneDrive'; Value=$oneDriveUsers; Tone='info' }
+    )
+    if ($null -ne $growthRate) {
+        $usageSummary += @{ Label='Büyüme'; Value="$growthRate%"; Tone=$(if ($growthRate -ge 0) { 'ok' } else { 'warn' }) }
     }
-    
-    $script:Results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "`n  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    Write-Host "INSIGHTS:" -ForegroundColor Cyan
-    Write-Host "Use this data to optimize license allocation and drive adoption.`n" -ForegroundColor Yellow
-    
-    if ($DetailedBreakdown) {
-        Write-Host "Sample Usage Data (First 10 records):" -ForegroundColor Yellow
-        $script:Results | Select-Object -First 10 | Format-Table ReportDate, Office365Active, ExchangeActive, TeamsActive, SharePointActive -AutoSize
+    if ($null -ne $storageGB) {
+        $usageSummary += @{ Label='OneDrive depolama (GB)'; Value=$storageGB; Tone='info' }
     }
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $usageNotes = @(
+        'Etkin kullanıcı sayıları Microsoft 365 kullanım raporlarından alınır; veriler 24-48 saat gecikmeli olabilir.',
+        'Benimseme oranları, ilgili hizmetin etkin kullanıcı sayısının Office 365 etkin kullanıcı sayısına oranıdır.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft 365 Kullanım Analitiği Raporu' `
+        -Subtitle "Hizmet bazında etkin kullanıcılar ve benimseme — son $Period gün" `
+        -BaseName 'M365_Kullanim_Analitigi' `
+        -Columns $usageCols -Summary $usageSummary -Notes $usageNotes `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No usage data found for the specified period." -ForegroundColor Yellow
 }
 
-Disconnect-MgGraph | Out-Null
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -1,7 +1,7 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 10-Get-M365TeamsMeetingAttendanceReport.ps1
-Description: Production-ready M365 reporting script
+Description: Teams toplantı/çağrı kayıtları (callRecords) katılım raporu
 Version: 2.0 - Production Ready
 Last Updated: 2026-07-15
 ====================================================================================
@@ -9,7 +9,8 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+• Required modules (validated at runtime)
+• Graph izni: CallRecords.Read.All (Microsoft 365 E5 / Teams Premium gerekir)
 
 ====================================================================================
 #>
@@ -17,31 +18,43 @@ REQUIREMENTS:
 #Requires -Version 5.1
 
 [CmdletBinding()]
-
 param(
     [Parameter(Mandatory=$false)]
     [datetime]$StartDate = (Get-Date).AddDays(-7),
-    
+
     [Parameter(Mandatory=$false)]
     [datetime]$EndDate = (Get-Date),
-    
-    [Parameter(Mandatory=$false)]
-    [ValidatePattern("^[\w\.-]+@[\w\.-]+\.\w+$")]
+
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca bu düzenleyicinin toplantıları (e-posta veya görünen ad)")]
     [string]$OrganizerEmail,
-    
+
     [Parameter(Mandatory=$false)]
     [switch]$ExternalParticipantsOnly,
-    
+
     [Parameter(Mandatory=$false)]
     [ValidateRange(1, 1440)]
     [int]$MinimumDurationMinutes,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Teams_Meeting_Attendance_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Validate date range
 if ($StartDate -gt $EndDate) {
@@ -49,141 +62,158 @@ if ($StartDate -gt $EndDate) {
     exit 1
 }
 
-# Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Teams Meeting Attendance Report" -ForegroundColor Green
-Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-
-$requiredModule = "Microsoft.Graph.CloudCommunications"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
-}
-
-# Connect to Microsoft Graph
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+Write-Host "====================================================================================`n" -ForegroundColor Cyan
 
 try {
-    Connect-MgGraph -Scopes "OnlineMeetings.Read.All", "OnlineMeetingArtifact.Read.All" -NoWelcome -ErrorAction Stop
-    Write-Host "Successfully connected to Microsoft Graph.`n" -ForegroundColor Green
+    Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph. Error: $_" -ForegroundColor Red
-    exit
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
+try {
+    $null = Connect-M365GraphService -Scopes @('CallRecords.Read.All')
+    Write-Host ""
+}
+catch {
+    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
-Write-Host "  Start Date: $($StartDate.ToString('yyyy-MM-dd'))" -ForegroundColor White
-Write-Host "  End Date: $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor White
+Write-Host "  Start Date: $($StartDate.ToString('yyyy-MM-dd HH:mm'))" -ForegroundColor White
+Write-Host "  End Date: $($EndDate.ToString('yyyy-MM-dd HH:mm'))`n" -ForegroundColor White
 
-# Retrieve Teams meeting data
-Write-Host "Retrieving Teams meeting attendance data..." -ForegroundColor Cyan
-Write-Host "Note: This requires appropriate licensing and audit permissions.`n" -ForegroundColor Yellow
+Write-Host "Retrieving Teams call records..." -ForegroundColor Cyan
+Write-Host "Note: Call records require Microsoft 365 E5 / Teams Premium licensing.`n" -ForegroundColor Yellow
 
-$results = @()
+$script:Results = @()
+$skipped = 0
 
 try {
-    # Note: Direct meeting attendance via Graph API requires specific permissions
-    # This is a simulated structure as actual implementation depends on tenant configuration
-    
-    Write-Host "Simulated meeting data retrieval..." -ForegroundColor Yellow
-    Write-Host "In production, this would query Teams admin APIs or Power BI reports.`n" -ForegroundColor Yellow
-    
-    # Example structure for Teams meeting attendance
-    $meetings = @()
-    
-    # In real implementation, you would:
-    # 1. Use Get-CsOnlineUser and related cmdlets
-    # 2. Query Teams admin center reports
-    # 3. Use Graph API callRecords endpoints
-    # 4. Access Teams usage analytics
-    
+    $from = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $to = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $uri = "https://graph.microsoft.com/beta/communications/callRecords?`$filter=startDateTime ge $from and startDateTime le $to"
+
+    $records = @(Get-M365GraphAll -Uri $uri)
+    Write-Host "Found $($records.Count) call record(s).`n" -ForegroundColor Green
+
     $progressCounter = 0
-    
-    foreach ($meeting in $meetings) {
+    foreach ($rec in $records) {
         $progressCounter++
-        Write-Progress -Activity "Processing Meeting Records" -Status "Meeting $progressCounter" -PercentComplete (($progressCounter / $meetings.Count) * 100)
-        
-        try {
-            $obj = [PSCustomObject]@{
-                MeetingId = $meeting.Id
-                Subject = $meeting.Subject
-                Organizer = $meeting.Organizer
-                StartTime = $meeting.StartTime
-                EndTime = $meeting.EndTime
-                DurationMinutes = $meeting.Duration
-                TotalParticipants = $meeting.ParticipantCount
-                ExternalParticipants = $meeting.ExternalCount
-                UniqueParticipants = $meeting.UniqueCount
-                AverageAttendanceDuration = $meeting.AvgDuration
-                JoinUrl = $meeting.JoinUrl
-            }
-            
-            $results += $obj
+        if ($records.Count -gt 0) {
+            Write-Progress -Activity "Processing Call Records" -Status "Record $progressCounter of $($records.Count)" -PercentComplete (($progressCounter / $records.Count) * 100)
         }
-        catch {
-            Write-Warning "Error processing meeting record: $_"
+
+        $startRaw = Get-M365PropValue $rec 'startDateTime'
+        $endRaw = Get-M365PropValue $rec 'endDateTime'
+        $durationMinutes = 0
+        if ($startRaw -and $endRaw) {
+            try {
+                $durationMinutes = [math]::Round((([datetime]$endRaw) - ([datetime]$startRaw)).TotalMinutes, 1)
+            }
+            catch {
+                $durationMinutes = 0
+            }
+        }
+
+        if ($MinimumDurationMinutes -and $durationMinutes -lt $MinimumDurationMinutes) {
+            $skipped++
+            continue
+        }
+
+        $organizerName = [string](Get-M365PropPath $rec 'organizer.user.displayName')
+        if (-not $organizerName) { $organizerName = [string](Get-M365PropPath $rec 'organizer.user.id') }
+
+        if ($OrganizerEmail) {
+            $orgId = [string](Get-M365PropPath $rec 'organizer.user.id')
+            $match = ($organizerName -like "*$OrganizerEmail*") -or ($orgId -like "*$OrganizerEmail*")
+            if (-not $match) { continue }
+        }
+
+        $participants = @((Get-M365PropValue $rec 'participants') | Where-Object { $null -ne $_ })
+        $externalCount = 0
+        foreach ($p in $participants) {
+            if ($null -ne (Get-M365PropPath $p 'identity.guest')) { $externalCount++ }
+        }
+        if ($ExternalParticipantsOnly -and $externalCount -eq 0) { continue }
+
+        $script:Results += [PSCustomObject]@{
+            CallId = Get-M365PropValue $rec 'id'
+            CallType = Get-M365PropValue $rec 'type'
+            Organizer = $organizerName
+            StartTime = $startRaw
+            EndTime = $endRaw
+            DurationMinutes = $durationMinutes
+            TotalParticipants = $participants.Count
+            ExternalParticipants = $externalCount
+            JoinWebUrl = Get-M365PropValue $rec 'joinWebUrl'
         }
     }
-    
-    Write-Progress -Activity "Processing Meeting Records" -Completed
+
+    Write-Progress -Activity "Processing Call Records" -Completed
+    if ($skipped -gt 0) {
+        Write-Host "Filtered out $skipped record(s) shorter than $MinimumDurationMinutes minute(s)." -ForegroundColor Yellow
+    }
 }
 catch {
-    Write-Host "Error retrieving meeting data: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    Write-Host "Error retrieving call records: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
-# Export and display results
-if ($results.Count -gt 0) {
+if ($script:Results.Count -gt 0) {
+    $totalParticipants = ($script:Results | Measure-Object -Property TotalParticipants -Sum).Sum
+    $avgDuration = [math]::Round(($script:Results | Measure-Object -Property DurationMinutes -Average).Average, 1)
+    $withExternal = @($script:Results | Where-Object { $_.ExternalParticipants -gt 0 }).Count
+
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Teams Meeting Attendance Summary:" -ForegroundColor Green
-    Write-Host "  Total Meetings Analyzed: $($results.Count)" -ForegroundColor White
-    Write-Host "  Total Participants: $(($results | Measure-Object -Property TotalParticipants -Sum).Sum)" -ForegroundColor White
-    Write-Host "  Average Meeting Duration: $(($results | Measure-Object -Property DurationMinutes -Average).Average) minutes" -ForegroundColor White
-    Write-Host "  Meetings with External Participants: $(($results | Where-Object { $_.ExternalParticipants -gt 0 }).Count)" -ForegroundColor White
-    
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    # Display sample results
-    Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table Subject, Organizer, StartTime, TotalParticipants, DurationMinutes -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    Write-Host "  Total Meetings Analyzed: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Participants: $totalParticipants" -ForegroundColor White
+    Write-Host "  Average Meeting Duration: $avgDuration minutes" -ForegroundColor White
+    Write-Host "  Meetings with External Participants: $withExternal" -ForegroundColor White
+
+    $mtCols = @(
+        @{ Name='CallId'; Label='Çağrı kimliği' },
+        @{ Name='CallType'; Label='Çağrı türü' },
+        @{ Name='Organizer'; Label='Düzenleyici' },
+        @{ Name='StartTime'; Label='Başlangıç' },
+        @{ Name='EndTime'; Label='Bitiş' },
+        @{ Name='DurationMinutes'; Label='Süre (dk)' },
+        @{ Name='TotalParticipants'; Label='Katılımcı sayısı' },
+        @{ Name='ExternalParticipants'; Label='Harici katılımcı' },
+        @{ Name='JoinWebUrl'; Label='Katılım bağlantısı' }
+    )
+    $mtSummary = @(
+        @{ Label='Toplantı'; Value=$script:Results.Count },
+        @{ Label='Ortalama süre (dk)'; Value=$avgDuration; Tone='info' },
+        @{ Label='Harici katılımlı'; Value=$withExternal; Tone=$(if ($withExternal -gt 0) { 'warn' } else { 'ok' }) }
+    )
+    $mtNotes = @(
+        'Katılım verisi Graph callRecords üzerinden okunur; E5/Teams Premium ve CallRecords.Read.All izni gerekir.',
+        'Harici katılımcılar guest kimliğiyle işaretlenmiştir; düzenli toplantılarda gözden geçirin.'
+    )
+
+    $null = Export-M365Report -Data $script:Results `
+        -Title 'Microsoft Teams Toplantı Katılım Raporu' `
+        -Subtitle 'Çağrı kayıtları, katılımcı sayıları ve süreler' `
+        -BaseName 'Teams_Toplanti_Katilimi' `
+        -Columns $mtCols -Summary $mtSummary -Notes $mtNotes `
+        -BadgeRules @{ CallType = @{ 'groupCall' = 'info'; 'peerToPeer' = 'ok' }; ExternalParticipants = @{ '0' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No meeting data found for the specified date range." -ForegroundColor Yellow
     Write-Host "`nNOTE: Teams meeting attendance reporting requires:" -ForegroundColor Cyan
     Write-Host "  - Microsoft Teams Premium or Microsoft 365 E5 licensing" -ForegroundColor White
     Write-Host "  - Teams admin center meeting reports enabled" -ForegroundColor White
-    Write-Host "  - Appropriate Graph API permissions" -ForegroundColor White
-    Write-Host "  - Alternative: Use Teams admin center or Power BI reports`n" -ForegroundColor White
+    Write-Host "  - Appropriate Graph API permissions`n" -ForegroundColor White
 }
 
-# Cleanup
-Write-Host "Disconnecting from Microsoft Graph..." -ForegroundColor Cyan
-Disconnect-MgGraph | Out-Null
-Write-Host "Script completed successfully.`n" -ForegroundColor Green
+Close-M365Session -Disconnect:$Disconnect
+Write-Host "Completed.`n" -ForegroundColor Green

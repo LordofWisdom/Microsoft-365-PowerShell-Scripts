@@ -1,4 +1,4 @@
-<#
+﻿<#
 ====================================================================================
 Script Name: 9-Get-M365RoomMailboxUsageReport.ps1
 Description: Comprehensive room and resource mailbox usage analysis
@@ -47,13 +47,27 @@ param(
     
     [Parameter(Mandatory=$false)]
     [int]$ReportDays = 30,
-    
-    [Parameter(Mandatory=$false)]
-    [string]$ExportPath = ".\M365_Room_Mailbox_Usage_Report_$(Get-Date -Format 'yyyyMMdd_HHmmss').csv"
+
+    [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
+    [string]$OutputDirectory,
+
+    [Parameter(Mandatory=$false, HelpMessage="Soru sormadan Masaüstüne kaydet")]
+    [switch]$NoPrompt,
+
+    [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
+    [switch]$Disconnect
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
+$script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'
+if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
+    Write-Host "HATA: Ortak modul bulunamadi: $script:CommonOutput" -ForegroundColor Red
+    exit 1
+}
+. $script:CommonOutput
 
 # Initialize script variables
 $script:Results = @()
@@ -65,42 +79,26 @@ Write-Host "`n==================================================================
 
 # Module validation
 
-$requiredModule = "ExchangeOnlineManagement"
-
-if (-not (Get-Module -ListAvailable -Name $requiredModule)) {
-    Write-Host "Required module '$requiredModule' is not installed." -ForegroundColor Yellow
-    $install = Read-Host "Would you like to install it now? (Y/N)"
-    
-    if ($install -eq 'Y' -or $install -eq 'y') {
-        try {
-            Write-Host "Installing $requiredModule..." -ForegroundColor Cyan
-            Install-Module -Name $requiredModule -Scope CurrentUser -Repository PSGallery -Force -AllowClobber
-            Write-Host "$requiredModule installed successfully.`n" -ForegroundColor Green
-        }
-        catch {
-            Write-Host "Failed to install $requiredModule. Error: $_" -ForegroundColor Red
-            exit
-        }
-    }
-    else {
-        Write-Host "Module installation declined. Script cannot continue." -ForegroundColor Red
-        exit
-    }
+# Module validation (eksikse otomatik kurulur)
+try {
+    Assert-M365Modules -Modules @("ExchangeOnlineManagement")
+}
+catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
 }
 
-
-# Connect to Exchange Online
+# Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
 
 try {
-    # UseRPSSession avoids authentication broker issues
-    Connect-ExchangeOnline -ShowBanner:$false -UseRPSSession -ErrorAction Stop
-    Write-Host "Successfully connected to Exchange Online.`n" -ForegroundColor Green
+    Connect-M365ExchangeOnline
+    Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online. Error: $_" -ForegroundColor Red
+    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit
+    exit 1
 }
 
 # Retrieve room mailboxes
@@ -116,13 +114,13 @@ try {
     
     $mailboxes = Get-Mailbox -Filter $filter -ResultSize Unlimited
     
-    Write-Host "Found $($mailboxes.Count) mailbox(es). Retrieving usage statistics...`n" -ForegroundColor Green
+    Write-Host "Found $(@($mailboxes).Count) mailbox(es). Retrieving usage statistics...`n" -ForegroundColor Green
     
     $progressCounter = 0
     
     foreach ($mailbox in $mailboxes) {
         $progressCounter++
-        Write-Progress -Activity "Retrieving Room Statistics" -Status "Mailbox $progressCounter of $($mailboxes.Count): $($mailbox.DisplayName)" -PercentComplete (($progressCounter / $mailboxes.Count) * 100)
+        Write-Progress -Activity "Retrieving Room Statistics" -Status "Mailbox $progressCounter of $(@($mailboxes).Count): $($mailbox.DisplayName)" -PercentComplete (($progressCounter / @($mailboxes).Count) * 100)
         
         try {
             $place = Get-Place -Identity $mailbox.PrimarySmtpAddress -ErrorAction SilentlyContinue
@@ -156,8 +154,7 @@ try {
 }
 catch {
     Write-Host "Error retrieving mailboxes: $_" -ForegroundColor Red
-    Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    exit 1
 }
 
 # Export results
@@ -167,24 +164,42 @@ if ($results.Count -gt 0) {
     Write-Host "  Total Room Mailboxes: $($results.Count)" -ForegroundColor White
     Write-Host "  Average Capacity: $(($results | Where-Object { $_.Capacity -gt 0 } | Measure-Object -Property Capacity -Average).Average)" -ForegroundColor White
     
-    $results | Export-Csv -Path $ExportPath -NoTypeInformation -Encoding UTF8
-    
-    Write-Host "  Report Location: $ExportPath" -ForegroundColor White
-    Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
-    
-    $results | Select-Object -First 10 | Format-Table DisplayName, Location, Capacity, AutomateProcessing -AutoSize
-    
-    $openFile = Read-Host "Would you like to open the CSV report? (Y/N)"
-    if ($openFile -eq 'Y' -or $openFile -eq 'y') {
-        Invoke-Item $ExportPath
-    }
+    $roomCols = @(
+        @{ Name='DisplayName'; Label='Ad' },
+        @{ Name='PrimarySmtpAddress'; Label='Birincil adres' },
+        @{ Name='MailboxType'; Label='Posta kutusu türü' },
+        @{ Name='Location'; Label='Şehir/konum' },
+        @{ Name='Building'; Label='Bina' },
+        @{ Name='Capacity'; Label='Kapasite' },
+        @{ Name='AutomateProcessing'; Label='Otomatik işleme' },
+        @{ Name='AllowConflicts'; Label='Çakışmaya izin' },
+        @{ Name='BookingWindowInDays'; Label='Rezervasyon penceresi (gün)' },
+        @{ Name='MaximumDurationInMinutes'; Label='Maks. süre (dk)' },
+        @{ Name='AllBookInPolicy'; Label='Herkes rezerve edebilir' },
+        @{ Name='Delegates'; Label='Temsilciler' },
+        @{ Name='BookInPolicy'; Label='Doğrudan rezerve edebilenler' },
+        @{ Name='RequestInPolicy'; Label='Onay gerektirenler' }
+    )
+    $roomSummary = @(
+        @{ Label='Oda/satış kaynağı'; Value=$results.Count },
+        @{ Label='Ortalama kapasite'; Value=[math]::Round((($results | Where-Object { $_.Capacity -gt 0 } | Measure-Object -Property Capacity -Average).Average), 1) },
+        @{ Label='Otomatik kabul'; Value=@($results | Where-Object { $_.AutomateProcessing -eq 'AutoAccept' }).Count; Tone='ok' }
+    )
+    $roomNotes = @('Otomatik kabul (AutoAccept) olmayan odalar için işlem ayarlarını gözden geçirin.')
+
+    $null = Export-M365Report -Data $results `
+        -Title 'Microsoft 365 Toplantı Odası Kullanım Raporu' `
+        -Subtitle 'Oda ve ekipman posta kutuları — yapılandırma ve kapasite' `
+        -BaseName 'M365_Toplanti_Odalari' `
+        -Columns $roomCols -Summary $roomSummary -Notes $roomNotes `
+        -BadgeRules @{ AutomateProcessing = @{ 'AutoAccept' = 'ok'; 'AutoUpdate' = 'info'; 'None' = 'warn' }; AllowConflicts = @{ 'True' = 'warn'; 'False' = 'ok' } } `
+        -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No room mailboxes found." -ForegroundColor Yellow
 }
 
-# Cleanup
-Write-Host "Disconnecting from Exchange Online..." -ForegroundColor Cyan
-Disconnect-ExchangeOnline -Confirm:$false | Out-Null
+# Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
+Close-M365Session -Disconnect:$Disconnect
 Write-Host "Script completed successfully.`n" -ForegroundColor Green
 
