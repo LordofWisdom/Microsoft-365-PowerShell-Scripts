@@ -8,7 +8,7 @@ Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan
 
 > Scriptler "olduğu gibi" sunulur; kullanım sorumluluğu çalıştırana aittir.
 
-> **Fork notu:** Bu depo [Mustafa Gültekin (@WisdomLord)](https://github.com/WisdomLord) tarafından sürdürülmektedir. Özgün projenin yazarı Ryan Adams'tır ([Ryan-Adams57](https://github.com/Ryan-Adams57)). Fork'a eklenen ortak çıktı katmanı, raporları oturum açmış kullanıcının Masaüstüne yazar ve tüm rapor scriptlerini canlı veri kaynaklarına bağlar. Uygulama ayrıntıları ve script bazlı durum tablosu için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
+> **Fork notu:** Bu depo [Mustafa Gültekin (@LordofWisdom)](https://github.com/LordofWisdom) tarafından sürdürülmektedir. Özgün projenin yazarı Ryan Adams'tır ([Ryan-Adams57](https://github.com/Ryan-Adams57)). Fork'a eklenen ortak çıktı katmanı, raporları oturum açmış kullanıcının Masaüstüne yazar ve tüm rapor scriptlerini canlı veri kaynaklarına bağlar. Uygulama ayrıntıları ve script bazlı durum tablosu için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
 
 ## İçindekiler
 
@@ -56,7 +56,7 @@ Fork'taki bağlantı yardımcıları (`Connect-M365GraphService`, `Connect-M365E
 ## Kurulum
 
 ```powershell
-git clone https://github.com/WisdomLord/Microsoft-365-PowerShell-Scripts.git
+git clone https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts.git
 cd Microsoft-365-PowerShell-Scripts
 .\00-Install-M365Modules.ps1
 ```
