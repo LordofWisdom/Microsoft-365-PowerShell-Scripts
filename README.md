@@ -1,14 +1,14 @@
 # Microsoft 365 PowerShell Rapor Scriptleri
 
-Microsoft 365 kiracılarını yönetmek, denetlemek ve raporlamak için hazırlanmış **76 PowerShell scripti** (`00`–`75`). Koleksiyon; Entra ID (Azure AD), Exchange Online, SharePoint/OneDrive, Microsoft Teams, Intune, Microsoft Defender, Microsoft Purview/Uyumluluk ve Power Platform alanlarını kapsar.
+Bu depo, Microsoft 365 kiracılarında yönetim, denetim ve raporlama amacıyla kullanılan PowerShell scriptlerini bir araya getirir. Numaralandırma `00`–`75` arasındadır ve toplam 76 dosya bulunur. Kapsam; Entra ID (Azure AD), Exchange Online, SharePoint/OneDrive, Microsoft Teams, Intune, Microsoft Defender, Microsoft Purview/Uyumluluk ve Power Platform hizmetlerine yayılır.
 
-Bu fork'ta **75 rapor scriptinin tamamı** ortak bir HTML + Excel çıktı katmanına bağlanmıştır ve canlı Microsoft 365 veri kaynaklarını sorgular. Ancak scriptler şu ana kadar **yalnızca sahte (mock) veriyle** test edilmiştir; gerçek bir kiracıya karşı henüz doğrulanmamıştır.
+Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts) deposundan türetilmiştir. Özgün projede scriptler raporları CSV olarak dışa aktarırken, bu fork'ta 75 rapor scriptinin tamamı HTML ve Excel (.xlsx) üreten ortak bir katmana bağlanmıştır. Scriptler canlı Microsoft 365 verisini okuyacak şekilde yazılmıştır; ancak bugüne kadar yalnızca sahte (mock) veriyle çalıştırılıp doğrulanmıştır. Gerçek bir kiracıda izin, lisans ve beta API davranışları henüz sınanmamıştır.
 
-> ⚠️ **Geliştirme durumu: ön sürüm (pre-release) / üretimde test edilmedi.** Scriptler gerçek bir Microsoft 365 kiracısında doğrulanmamıştır. İzin, lisans, istek sınırlama (throttling) ve beta API sorunlarıyla karşılaşabilirsiniz. Üretimde kullanmadan önce her scripti üretim dışı bir ortamda test edin.
+> **Uyarı — ön sürüm:** Scriptler üretim ortamında test edilmemiştir. Gerçek kiracıda izin kapsamları, lisans gereksinimleri, istek sınırlaması (throttling) ve beta uç noktaları nedeniyle beklenmeyen hatalar oluşabilir. Üretimde kullanmadan önce her scripti ayrı ayrı inceleyin ve üretim dışı bir ortamda deneyin.
 
-> Scriptler "olduğu gibi" sunulur. Üretimde çalıştırmadan önce her birini inceleyip test edin.
+> Scriptler "olduğu gibi" sunulur; kullanım sorumluluğu çalıştırana aittir.
 
-> **Fork notu:** Bu fork, Ryan Adams'ın özgün projesinden ([Ryan-Adams57/Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts)) türetilmiştir ve [Mustafa Gültekin (@WisdomLord)](https://github.com/WisdomLord) tarafından sürdürülmektedir. Fork; raporları oturum açmış kullanıcının Masaüstüne yazan ortak bir HTML/Excel çıktı katmanı ekler ve 75 rapor scriptinin tamamını canlı Microsoft 365 veri kaynaklarına bağlar. Ayrıntılar için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
+> **Fork notu:** Bu depo [Mustafa Gültekin (@WisdomLord)](https://github.com/WisdomLord) tarafından sürdürülmektedir. Özgün projenin yazarı Ryan Adams'tır ([Ryan-Adams57](https://github.com/Ryan-Adams57)). Fork'a eklenen ortak çıktı katmanı, raporları oturum açmış kullanıcının Masaüstüne yazar ve tüm rapor scriptlerini canlı veri kaynaklarına bağlar. Uygulama ayrıntıları ve script bazlı durum tablosu için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
 
 ## İçindekiler
 
@@ -28,106 +28,100 @@ Bu fork'ta **75 rapor scriptinin tamamı** ortak bir HTML + Excel çıktı katma
 
 ## Genel Bakış
 
-Bu depo, Microsoft 365 yöneticileri için `00`–`75` arası numaralandırılmış 76 raporlama ve denetim scripti içerir. Scriptler kiracı yapılandırmasını veya etkinlik verilerini okur ve sonucu **okunabilir bir HTML raporu** ile **Excel (.xlsx) dosyası** olarak kaydeder. Bu sayede raporlar zamanlanmış raporlama, güvenlik incelemeleri ve uyumluluk denetimleri için kullanılabilir.
+Depo iki katmandan oluşur. Üst katmanda, her biri tek bir raporu üreten bağımsız scriptler yer alır; alt katmanda ise bu scriptlerin ortak kullandığı çıktı modülü (`_Common/M365-ReportOutput.ps1`) bulunur. Rapor scriptleri veriyi Microsoft Graph, Exchange Online, SharePoint, Teams, Power BI veya Power Platform üzerinden toplar; biçimlendirme, dosya üretimi ve kayıt konumu işlerini ortak katmana bırakır.
 
-Scriptler; tekrarlanabilir ve script tabanlı raporlama isteyen Microsoft 365 yöneticileri, güvenlik/uyumluluk ekipleri ve danışmanlar için tasarlanmıştır.
+Bu yaklaşımın pratik sonucu şudur: her script aynı görünümde, aynı özet kartlarıyla ve aynı arama/sıralama davranışıyla rapor üretir. Yeni bir script eklerken yalnızca veri toplama ve sütun tanımları yazılır; HTML/Excel üretimi tekrar tekrar kodlanmaz.
 
-Bu fork'ın öne çıkan özellikleri:
-
-- **Türkçe sunum:** Rapor başlıkları, sütun adları, özet kartları ve notlar Türkçe üretilir.
-- **Tek tip çıktı:** Tüm scriptler aynı HTML + Excel katmanını (`_Common/M365-ReportOutput.ps1`) kullanır.
-- **Harici modül gerekmez:** Çıktı katmanı ImportExcel veya Excel kurulumu istemez; doğrudan OpenXML yazar.
-- **Doğru konum:** Rapor, scripti çalıştıran kişi değil, **oturumu açık kullanıcının Masaüstüne** kaydedilir (OneDrive'a taşınmış Masaüstü dahil).
+Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya benzeri bir bağımlılık kullanılmadan, doğrudan OpenXML biçiminde yazılır; bu nedenle PowerShell 5.1 ve 7+ üzerinde ek kurulum yapmadan çalışır.
 
 ## Ön Koşullar
 
 - **PowerShell 5.1** veya **PowerShell 7+** (7+ önerilir).
-- Çalıştıracağınız scriptlere göre ilgili Microsoft modülleri:
-  - **Microsoft Graph PowerShell SDK** (`Microsoft.Graph.*`) — scriptlerin çoğu tarafından kullanılır.
-  - **Exchange Online Management** (`ExchangeOnlineManagement`) — Exchange ve bazı uyumluluk scriptleri tarafından kullanılır (`Connect-IPPSSession` dahil).
-  - **Microsoft Teams** (`MicrosoftTeams`), **SharePoint Online** (`Microsoft.Online.SharePoint.PowerShell`), **Power BI** (`MicrosoftPowerBIMgmt`), **Power Platform** (`Microsoft.PowerApps.Administration.PowerShell`) ve Intune modülleri — ilgili hizmetleri hedefleyen scriptler için.
-- Uygun Microsoft 365 yönetici rolleri ve gerektiğinde ilgili lisanslar (örneğin bazı Identity Protection ve Privileged Identity Management verileri uygun Microsoft Entra ID lisansını gerektirir).
+- Çalıştırılacak scriptlere göre ilgili Microsoft modülleri:
+  - **Microsoft Graph PowerShell SDK** (`Microsoft.Graph.*`): scriptlerin büyük bölümü.
+  - **Exchange Online Management** (`ExchangeOnlineManagement`): Exchange ve bazı uyumluluk scriptleri; `Connect-IPPSSession` bu modülle gelir.
+  - **Microsoft Teams** (`MicrosoftTeams`), **SharePoint Online** (`Microsoft.Online.SharePoint.PowerShell`), **Power BI** (`MicrosoftPowerBIMgmt`), **Power Platform** (`Microsoft.PowerApps.Administration.PowerShell`) ve Intune modülleri: ilgili hizmetleri hedefleyen scriptler.
+- Uygun Microsoft 365 yönetici rolleri. Identity Protection, Privileged Identity Management ve benzeri veri kümeleri için ek Entra ID lisansı gerekebilir.
 
-Eksik modüller script çalışırken **otomatik olarak kurulur** (`Assert-M365Modules`, varsayılan olarak `CurrentUser` kapsamı). Toplu kurulum için `00-Install-M365Modules.ps1` scripti de kullanılabilir.
+Eksik modüller script çalışırken `Assert-M365Modules` tarafından tespit edilir ve varsayılan olarak `CurrentUser` kapsamına kurulur. Kurulumu tek seferde yapmak isteyenler `00-Install-M365Modules.ps1` scriptini kullanabilir.
 
 ## Kimlik Doğrulama ve İzinler
 
-Scriptler hedefledikleri hizmete uygun bağlantı yöntemini kullanır: `Connect-MgGraph` (Microsoft Graph), `Connect-ExchangeOnline`, `Connect-IPPSSession` (Güvenlik ve Uyumluluk), `Connect-MicrosoftTeams`, `Connect-SPOService`, `Connect-PowerBIServiceAccount` veya `Add-PowerAppsAccount` (Power Platform). Script Dizini tablosundaki **Bağlantı** sütunu her scriptin kullandığı yöntemi gösterir.
+Her script, hedeflediği hizmete uygun bağlantı yöntemini kullanır: `Connect-MgGraph`, `Connect-ExchangeOnline`, `Connect-IPPSSession`, `Connect-MicrosoftTeams`, `Connect-SPOService`, `Connect-PowerBIServiceAccount` veya `Add-PowerAppsAccount`. Hangi scriptin hangi yöntemi kullandığı, aşağıdaki Script Dizini tablosunun **Bağlantı** sütununda belirtilmiştir.
 
-Mevcut bir oturum varsa yeniden kullanılır; scriptler varsayılan olarak oturumu **kapatmaz**. Oturumu kapatmak için scripte `-Disconnect` parametresini ekleyin.
+Fork'taki bağlantı yardımcıları (`Connect-M365GraphService`, `Connect-M365ExchangeOnline` vb.) açık bir oturumu yeniden kullanır; aynı oturumda birden fazla script çalıştırıldığında tekrar kimlik doğrulaması istenmez. Scriptler iş bitiminde oturumu kapatmaz. Kapatmak için `-Disconnect` parametresi verilmelidir.
 
-Scriptlerin istediği izinler hakkında ayrıntı için script kaynağını inceleyin. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde mevcut değildir.
+İstenen izinler scriptin kaynağında tanımlıdır. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde bulunmadığından, çalıştırmadan önce scriptin başındaki parametre ve bağlantı bloklarını okumak yerinde olur.
 
 ## Kurulum
 
 ```powershell
-# 1. Depoyu klonlayın
 git clone https://github.com/WisdomLord/Microsoft-365-PowerShell-Scripts.git
 cd Microsoft-365-PowerShell-Scripts
-
-# 2. Gerekli modülleri kurun
 .\00-Install-M365Modules.ps1
 ```
 
-Git kullanmıyorsanız depoyu ZIP olarak indirip açabilirsiniz.
+Git kullanmıyorsanız depoyu ZIP olarak indirip açabilirsiniz; scriptler klasör yapısını koruduğu sürece çalışır.
 
-Script imzalama ilkesi çalıştırmayı engelliyorsa, geçerli oturum için şunu kullanabilirsiniz:
+Script imzalama ilkesi çalıştırmayı engelliyorsa, yalnızca geçerli PowerShell oturumu için şu komut kullanılabilir:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
+Bu ayar kalıcı değildir; oturum kapandığında geçerliliğini yitirir.
+
 ## Kullanım
 
-Bir scriptin yardımını görüntüleyin (yorum tabanlı yardım mevcut olan scriptlerde):
+Bir scriptin yardımını görüntülemek için:
 
 ```powershell
 Get-Help .\01-Get-M365UserLicenseReport.ps1 -Full
 ```
 
-Bir scripti çalıştırın (oturum açmanız ve istenen izinlere onay vermeniz istenir):
+Bir raporu çalıştırmak için:
 
 ```powershell
 .\01-Get-M365UserLicenseReport.ps1
 ```
 
-Tüm rapor scriptleri şu ortak parametreleri destekler:
+Script oturum açmanızı ve istenen izinlere onay vermenizi ister. Raporun kaydedileceği konum, çalışma sırasında ekranda sorulur.
+
+Tüm rapor scriptleri aşağıdaki ortak parametreleri destekler:
 
 | Parametre | Açıklama |
 | --- | --- |
-| `-OutputDirectory <yol>` | Raporun kaydedileceği klasör. Verilmezse konum ekranda sorulur. |
+| `-OutputDirectory` | Raporun kaydedileceği klasör. Belirtilmezse konum etkileşimli olarak sorulur. |
 | `-NoPrompt` | Soru sormadan doğrudan Masaüstüne kaydeder. |
 | `-Disconnect` | Script sonunda açık oturumu kapatır. |
 
-Konum sorulmadığında varsayılan hedef Masaüstüdür. Farklı bir varsayılan için `M365_REPORT_DIR` ortam değişkenini kullanabilirsiniz. Etkileşimli menü şu seçenekleri sunar: Masaüstü, Belgeler, İndirilenler, `C:\IT-Raporlar`, NAS/UNC yolu, özel yol ve son kullanılan klasör.
+Konum sorulmadığında varsayılan hedef Masaüstüdür. Farklı bir varsayılan için `M365_REPORT_DIR` ortam değişkeni kullanılabilir. Etkileşimli menü şu seçenekleri sunar: Masaüstü, Belgeler, İndirilenler, `C:\IT-Raporlar`, NAS/UNC yolu, özel yol ve son kullanılan klasör.
 
-Parametre adları scripte göre değişebilir; ilgili scriptin kaynağını veya varsa `-Full` yardımını inceleyin.
+Scripte özgü parametreler (filtreler, tarih aralıkları vb.) değişkenlik gösterir. Kesin liste için scriptin `param` bloğuna veya varsa `-Full` yardım çıktısına bakın.
 
 ## Rapor Çıktısı
 
-Her başarılı çalıştırma iki dosya üretir:
+Başarılı bir çalıştırma iki dosya üretir:
 
-- **HTML raporu** — Tarayıcıda açılır; özet kartları, aranabilir ve sıralanabilir tablo, renkli durum etiketleri ve notlar içerir. Koyu/açık tema desteği vardır; yazdırmaya uygundur.
-- **Excel (.xlsx)** — Filtrelenebilir başlıklar, sabit başlık satırı ve yazdırma sayfası ayarlarıyla birlikte kaydedilir.
+- **HTML raporu:** Tarayıcıda açılır. Özet kartları, aranabilir ve sütun başlıklarından sıralanabilir tablo, renkli durum etiketleri ve varsa notlar içerir. Açık/koyu tema desteği ve yazdırma düzeni vardır.
+- **Excel (.xlsx):** Başlık satırı sabitlenmiş, otomatik filtreli ve yatay yazdırmaya ayarlanmış bir çalışma sayfası olarak kaydedilir. Sayfa adı `Rapor`'dur.
 
-Raporlar Türkçe başlık ve etiketlerle üretilir. Dosya adları, farklı sistemlerde sorun çıkarmaması için ASCII karakterlerle oluşturulur (örneğin `M365_Lisans_Raporu_2026-12-08_0444.xlsx`).
+Dosya adları Türkçe karakter içermeyecek biçimde üretilir (örneğin `M365_Lisans_Raporu_2026-12-08_0444.xlsx`); böylece farklı dosya sistemlerinde ve paylaşımlarda sorun çıkmaz. Rapor içeriği UTF-8 olarak yazılır ve Türkçe karakterleri korur.
 
-Çıktı katmanının diğer özellikleri:
+Kayıt konumu şu sırayla belirlenir: `-OutputDirectory` parametresi, `M365_REPORT_DIR` ortam değişkeni, `-NoPrompt` verilmişse Masaüstü, aksi halde etkileşimli menü. Masaüstü yolu, scripti çalıştıran hesabın değil, o oturumda `explorer.exe` sürecine sahip olan kullanıcının profilinden çözümlenir. Bu sayede script yönetici yetkisiyle veya farklı bir kimlikle çalıştırılsa bile rapor doğru kullanıcının Masaüstüne düşer. OneDrive'a taşınmış Masaüstü klasörleri de desteklenir.
 
-- Rapor, admin yetkisiyle veya başka bir kullanıcı kimliğiyle çalıştırılsa bile **oturumu açık kullanıcının** Masaüstüne yazılır.
-- Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür.
-- Son kullanılan klasör `%ProgramData%\M365Reports\ayarlar.json` dosyasında saklanır.
+Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür. Son kullanılan klasör `%ProgramData%\M365Reports\ayarlar.json` dosyasında saklanır.
 
 ## Script Dizini
 
-Depo **76 script** içerir (`00`–`75`). Aşağıdaki tablo bu fork'un güncel durumunu yansıtır.
+Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki durum bilgileri bu fork'un mevcut halini yansıtır; özgün projedeki eski sınıflandırma (Functional/Partial/Placeholder) kullanılmamıştır.
 
 **Durum değerleri:**
 
-- **Yardımcı** — Modül kurulumu gibi destek scripti.
-- **Hazır (mock)** — Ortak HTML/Excel çıktı katmanına bağlıdır ve sahte veriyle uçtan uca test edilmiştir; canlı kiracı doğrulaması beklemektedir.
+- **Yardımcı:** Modül kurulumu gibi destek işlevi gören script.
+- **Hazır (mock):** Ortak HTML/Excel katmanına bağlıdır ve sahte veriyle uçtan uca çalıştırılmıştır. Canlı kiracı doğrulaması beklemektedir.
 
-> **Canlı kiracı doğrulaması bekleyenler:** Beta Graph uçları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir — özellikle `10` (CallRecords), `47`/`71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup beta) ve `67` (attackSimulation).
+Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir. Bu kapsamda özellikle `10` (CallRecords), `47` ve `71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup beta) ile `67` (attackSimulation) öne çıkar.
 
 | Script | Açıklama | Bağlantı | Durum |
 | --- | --- | --- | --- |
@@ -208,58 +202,61 @@ Depo **76 script** içerir (`00`–`75`). Aşağıdaki tablo bu fork'un güncel 
 | 74-Get-TeamsPoliciesInventoryReport | Teams ilkeleri envanteri | Microsoft Teams | Hazır (mock) |
 | 75-Get-AzureADAuthenticationMethodsReport | Entra ID kimlik doğrulama yöntemleri raporu | Microsoft Graph (Reports) | Hazır (mock) |
 
-Script durumlarının ayrıntılı ve güncel dökümü [HANDOVER.md](HANDOVER.md) dosyasındadır.
+Script bazlı daha ayrıntılı durum ve bağlantı bilgisi [HANDOVER.md](HANDOVER.md) içinde tutulur.
 
 ## Depo Yapısı
 
-Scriptler, mantıklı bir sırada sıralanmaları için depo kökünde `00`–`75` arası numaralandırılmıştır. `1`–`9` arası numaralar doğru sıralama için sıfırla doldurulmuştur (`01`–`09`). Numaralandırma ilgili alanları kabaca gruplar: kimlik ve lisanslama, Exchange, Teams, Intune, Defender, Purview/Uyumluluk ve Power Platform.
+Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırılmıştır; tek haneli numaralar `01`–`09` biçiminde sıfırla doldurulmuştur. Numaralandırma ilgili alanları kabaca gruplar: kimlik ve lisanslama, Exchange, Teams, Intune, Defender, Purview/Uyumluluk ve Power Platform.
 
-- `00-Install-M365Modules.ps1` — modül kurulum yardımcısı.
-- `01`–`75` — tek tek raporlama/denetim scriptleri (durumları için tabloya bakın).
-- `_Common/M365-ReportOutput.ps1` — HTML + Excel çıktı katmanı.
-- `_Common/dev/` — geliştirme ve test araçları (`mocks.ps1`, `parse-check.ps1`, `smoke-test.ps1`, `patch_helper.py`).
-- `HANDOVER.md` — geliştirme/devir notları, ayrıntılı script durum tablosu ve test komutları.
-- `README.md` — bu dosya.
-- `LICENSE` — depo lisansı.
+```text
+.
+├── 00-Install-M365Modules.ps1
+├── 01-...ps1  ...  75-...ps1
+├── _Common/
+│   ├── M365-ReportOutput.ps1
+│   └── dev/
+│       ├── mocks.ps1
+│       ├── parse-check.ps1
+│       ├── smoke-test.ps1
+│       └── patch_helper.py
+├── HANDOVER.md
+├── README.md
+└── LICENSE
+```
+
+`_Common/dev` altındaki araçlar geliştirme içindir: `mocks.ps1` sahte Graph/Exchange cmdlet'lerini tanımlar, `parse-check.ps1` tüm scriptlerin sözdizimini denetler, `smoke-test.ps1` ortak katmanı sınar. Üretim kullanımı için gerekli değildirler.
 
 ## Bilinen Sınırlamalar
 
-- **Canlı kiracı doğrulaması yok:** Scriptler yalnızca sahte veriyle test edilmiştir. Gerçek kiracıda izin, lisans ve beta API davranışları doğrulanmalıdır.
-- **Masaüstü senaryoları:** Normal kullanıcı senaryosu Windows PowerShell 5.1'de doğrulanmıştır. "Yönetici olarak çalıştır", "farklı kullanıcı olarak çalıştır", OneDrive'a taşınmış Masaüstü ve Entra ID'ye katılmış cihaz senaryoları hâlâ elle denenmelidir.
+- **Canlı kiracı doğrulaması:** Scriptler yalnızca sahte veriyle test edilmiştir. Gerçek kiracıda izin, lisans ve beta API davranışları doğrulanmalıdır.
+- **Masaüstü senaryoları:** Normal kullanıcı senaryosu Windows PowerShell 5.1 üzerinde doğrulanmıştır. "Yönetici olarak çalıştır", "farklı kullanıcı olarak çalıştır", OneDrive'a taşınmış Masaüstü ve Entra ID'ye katılmış cihaz senaryoları elle denenmelidir.
 - **NAS/UNC:** Kimlik doğrulaması gerektiren paylaşımlar için kimlik bilgisi desteği (`net use`) henüz yoktur.
-- **Otomatik modül kurulumu:** Gerçek PowerShell Galerisi'ne karşı denenmemiştir (internet ve uygun ilkeler gerekir).
+- **Otomatik modül kurulumu:** Gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir.
 - **Yardım metinleri:** Yorum tabanlı yardım henüz tüm scriptlerde mevcut değildir. Kullanmadan önce script kaynağını inceleyin.
-- **Doğrulama:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
+- **Üretim kullanımı:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
 
 ## Katkıda Bulunma
 
-Katkı ve geri bildirimler memnuniyetle karşılanır:
+Hata bildirimi, script talebi ve iyileştirme önerileri için **issue** açabilirsiniz. Bildirime script adını ve varsa hata çıktısını ekleyin.
 
-- Hata bildirmek, yeni bir script istemek veya iyileştirme önermek için **issue** açın. Lütfen script adını ve varsa hata çıktısını ekleyin.
-- Düzeltme veya geliştirme için **pull request** gönderin. Değişiklikleri odaklı tutun ve scriptin gerektirdiği yeni izinleri belirtin.
+Düzeltme veya geliştirme için **pull request** gönderebilirsiniz. Değişiklikleri tek bir konuyla sınırlı tutun; scriptin gerektirdiği yeni izinleri açıklamaya ekleyin.
 
 ## Teşekkür
 
-Bu depo, topluluktan gelen değerli geri bildirimlerden yararlanmıştır. Özellikle teşekkürler:
-
-- **[Ryan Adams](https://github.com/Ryan-Adams57)** — Özgün projenin yazarı.
-- **[Snickasaurus](https://github.com/Snickasaurus)** — Depoyu doğrudan iyileştiren çeşitli öneriler için:
-  - Tüm scriptlerde modül kurulumunu tek yerde toplamak amacıyla `00-Install-M365Modules.ps1` oluşturulmasını önermek.
-  - 1–9 arası scriptlerin doğru sıralanması için sıfırla doldurulmasını tavsiye etmek.
-  - `12-Get-M365RiskySignInsReport.ps1` dosyasının bir şablon olduğunu belirtmek.
-  - 42–50 arası scriptlerdeki biçimlendirme sorunlarını (fazladan eğik çizgiler) bildirmek.
+- **[Ryan Adams](https://github.com/Ryan-Adams57)**: Özgün projenin yazarı.
+- **[Snickasaurus](https://github.com/Snickasaurus)**: Depoya doğrudan katkı sağlayan öneriler için. Modül kurulumunun `00-Install-M365Modules.ps1` altında toplanması, script numaralarının sıfırla doldurulması, `12` numaralı scriptin şablon olduğunun belirtilmesi ve 42–50 arası dosyalardaki biçimlendirme sorunlarının bildirilmesi bu öneriler arasındadır.
 
 ## Geliştirme Notları
 
-Bu fork, yapay zekâ desteğiyle geliştirilmiştir. Yapay zekâ tarafından üretilen kod ve belgeler gözden geçirilmiş olup sorumluluğu bakımcıya aittir.
+Bu fork yapay zekâ desteğiyle geliştirilmiştir. Üretilen kod ve belgeler gözden geçirilmiş olup sorumluluğu bakımcıya aittir.
 
 - **Yapay zekâ kod asistanı:** Claude Code (Anthropic); model: `deepseek-v4.1-flash`
 - **Çalışma ortamı:** Windows PowerShell 5.1 ve PowerShell 7+
-- **Kullanılan/referans verilen Microsoft modülleri:** `Microsoft.Graph.*` (Authentication, DeviceManagement), `MicrosoftTeams`, `ExchangeOnlineManagement`, Power Platform yönetim modülleri
+- **Kullanılan Microsoft modülleri:** `Microsoft.Graph.*` (Authentication, DeviceManagement), `MicrosoftTeams`, `ExchangeOnlineManagement`, Power Platform yönetim modülleri
 - **Sürüm kontrolü:** Git / GitHub
 
 Test komutları ve ayrıntılı devir notları için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
 
 ## Lisans
 
-Bu proje, depoda bulunan [LICENSE](LICENSE) dosyasının koşulları altında lisanslanmıştır (MIT).
+Bu proje MIT lisansı altında sunulmaktadır. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
