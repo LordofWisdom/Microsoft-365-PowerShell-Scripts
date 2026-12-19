@@ -222,12 +222,36 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 │       ├── parse-check.ps1
 │       ├── smoke-test.ps1
 │       └── patch_helper.py
+├── tests/                      # Pester 5.5+ testleri (gerçek kiracıya bağlanmaz)
+│   ├── Invoke-Tests.ps1
+│   ├── TestHelpers.psm1
+│   ├── Unit/  Contract/  Static/
+├── .github/workflows/ci.yml    # GitHub Actions (Windows, PS 5.1 + 7)
+├── PSScriptAnalyzerSettings.psd1
+├── CHANGELOG.md
 ├── HANDOVER.md
 ├── README.md
 └── LICENSE
 ```
 
 `_Common/dev` altındaki araçlar geliştirme içindir: `mocks.ps1` sahte Graph/Exchange cmdlet'lerini tanımlar, `parse-check.ps1` tüm scriptlerin sözdizimini denetler, `smoke-test.ps1` ortak katmanı sınar. Üretim kullanımı için gerekli değildirler.
+
+### Testler
+
+Testler [Pester](https://pester.dev) 5.5 veya üstünü gerektirir ve **gerçek bir kiracıya bağlanmaz**. Contract testleri her scripti ayrı bir süreçte, `_Common/dev/mocks.ps1` içindeki sahte cmdlet'lerle çalıştırır.
+
+```powershell
+Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+.\tests\Invoke-Tests.ps1                 # tümü
+.\tests\Invoke-Tests.ps1 -Tag Unit       # yalnızca ortak katman (hızlı)
+.\tests\Invoke-Tests.ps1 -ExcludeTag Sweep
+```
+
+| Etiket | Kapsam |
+|---|---|
+| `Unit` | Ortak çıktı katmanı: özellik okuma, hücre dönüşümü, çıktı hedefi, HTML kaçışı, XLSX |
+| `Contract` | Faz 1 davranışları (12, 10, 55, 56, 11, 03) ve tüm scriptlerin mock taraması (`Sweep`) |
+| `Static` | Sözdizimi, UTF-8 BOM, `CmdletBinding` + `StrictMode`, PSScriptAnalyzer `Error` düzeyi |
 
 ## Bilinen Sınırlamalar
 
@@ -240,7 +264,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 
 ## Bilinen Sorunlar
 
-Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "Version 2.0 - Production Ready" ifadesi kaldırılmıştır: scriptlerin hiçbiri henüz otomatik testle veya canlı bir kiracıda doğrulanmamıştır.
+Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "Version 2.0 - Production Ready" ifadesi kaldırılmıştır: scriptler yalnızca sahte veriyle çalışan otomatik testlerle ([Testler](#testler)) denetlenmektedir; hiçbiri henüz canlı bir kiracıda doğrulanmamıştır.
 
 **Düzeltilenler (Faz 1):**
 
