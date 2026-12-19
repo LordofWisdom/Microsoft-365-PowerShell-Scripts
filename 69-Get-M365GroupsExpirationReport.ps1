@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 69-Get-M365GroupsExpirationReport.ps1
 Description: Microsoft 365 group expiration policy and group expiry report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

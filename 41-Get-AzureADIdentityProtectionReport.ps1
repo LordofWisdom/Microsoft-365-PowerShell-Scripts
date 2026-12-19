@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 41-Get-AzureADIdentityProtectionReport.ps1
 Description: Azure AD Identity Protection policies and risk detections report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

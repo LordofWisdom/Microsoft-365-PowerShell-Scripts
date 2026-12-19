@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 53-Get-ServiceHealthIncidentsReport.ps1
 Description: Microsoft 365 service health incidents and advisories report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

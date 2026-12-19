@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 30-Get-PowerAppsUsageReport.ps1
 Description: Power Apps usage, adoption, and analytics report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

@@ -17,6 +17,7 @@ SCRIPT HIGHLIGHTS:
 ====================================================================================
 #>
 
+[CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
     [switch]$UnregisteredOnly,
@@ -36,6 +37,9 @@ param(
     [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph/Exchange oturumunu kapat")]
     [switch]$Disconnect
 )
+
+# Diger 75 scriptle ayni: tanimsiz degisken / olmayan ozellik erisimi hata versin.
+Set-StrictMode -Version Latest
 
 # --- Ortak rapor cikti katmani (HTML + Excel, dogru kullanicinin Masaustu) ---
 $script:CommonOutput = Join-Path $PSScriptRoot '_Common\M365-ReportOutput.ps1'

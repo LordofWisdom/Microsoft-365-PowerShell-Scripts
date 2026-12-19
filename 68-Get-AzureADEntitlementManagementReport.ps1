@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 68-Get-AzureADEntitlementManagementReport.ps1
 Description: Entra ID Yetkilendirme Yönetimi (Entitlement Management) erişim paketleri
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

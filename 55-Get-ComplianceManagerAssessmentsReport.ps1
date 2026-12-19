@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 55-Get-ComplianceManagerAssessmentsReport.ps1
 Description: Microsoft Purview Compliance Manager compliance score report (Graph beta)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -35,7 +35,10 @@ param(
     [switch]$NoPrompt,
 
     [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
-    [switch]$Disconnect
+    [switch]$Disconnect,
+
+    [Parameter(Mandatory=$false, HelpMessage="Dogrulanmamis beta ucunu yine de dene (desteklenmez)")]
+    [switch]$Experimental
 )
 
 Set-StrictMode -Version Latest
@@ -52,6 +55,21 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Purview Compliance Manager Score Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+
+# DENEYSEL / DEVRE DISI: Bu script beta '/security/complianceScore' ucunu ve
+# 'ComplianceManager.Read.All' iznini kullanir. Ikisi de Microsoft Graph PowerShell
+# SDK metadata'sinda (Find-MgGraphCommand / Find-MgGraphPermission) ve Microsoft Learn
+# belgelerinde bulunamadi. Var olmayan bir izin icin onay istememek ve yaniltici sonuc
+# uretmemek icin script varsayilan olarak calismaz. Ucun tenant'inizda calistigini
+# dogruladiysaniz -Experimental ile yine de calistirabilirsiniz.
+if (-not $Experimental) {
+    Write-Host "This report is DISABLED: the Compliance Manager score endpoint and its" -ForegroundColor Yellow
+    Write-Host "permission could not be verified in Microsoft Graph documentation or SDK metadata." -ForegroundColor Yellow
+    Write-Host "Use the Microsoft Purview portal (Compliance Manager) for the compliance score." -ForegroundColor Yellow
+    Write-Host "To try anyway (unsupported), run again with -Experimental." -ForegroundColor Gray
+    exit 1
+}
+Write-Host "WARNING: Running in -Experimental mode; endpoint and permission are unverified." -ForegroundColor Yellow
 
 try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 33-Get-IntuneAppProtectionPoliciesReport.ps1
 Description: Intune app protection policies (MAM) configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

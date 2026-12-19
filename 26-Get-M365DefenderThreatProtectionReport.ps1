@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 26-Get-M365DefenderThreatProtectionReport.ps1
 Description: Microsoft Defender for Office 365 threat protection analytics
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

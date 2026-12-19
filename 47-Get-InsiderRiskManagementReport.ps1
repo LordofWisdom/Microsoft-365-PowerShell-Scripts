@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 47-Get-InsiderRiskManagementReport.ps1
 Description: Purview Insider Risk Management uyarıları (Graph security/alerts_v2)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

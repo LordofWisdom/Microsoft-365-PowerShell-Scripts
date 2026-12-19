@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 45-Get-MobileDeviceManagementReport.ps1
 Description: Intune/MDM cihaz sahipliği, kayıt türü ve yönetim aracısı raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

@@ -3,15 +3,19 @@
     Reports on risky sign-ins from Microsoft Entra ID (Azure AD) Identity Protection.
 
 .DESCRIPTION
-    Connects to Microsoft Graph and retrieves risky sign-in events recorded by
-    Entra ID Identity Protection for a given date range. Results can be filtered by
-    risk level or by a specific user, are displayed in the console, and are exported
-    to a timestamped CSV file. The report includes risk level, risk state, risk
-    detail, risk event types, sign-in time, IP address, and location.
+    Connects to Microsoft Graph and retrieves sign-ins from the Entra ID sign-in
+    log (GET /auditLogs/signIns, v1.0) whose riskLevelDuringSignIn is low, medium
+    or high, for a given date range. Filtering by risk level, date range and user
+    is done server-side. Results are exported as HTML + XLSX via the common output
+    layer. The report includes risk level (during sign-in and aggregated), risk
+    state, risk detail, risk event types, sign-in time, IP address and location.
 
-    Uses the Get-MgRiskySignIn cmdlet from the Microsoft.Graph.Identity.SignIns
-    module (validated at runtime). Access to Identity Protection risk data requires
-    the appropriate Microsoft Entra ID licensing (typically Entra ID Premium P2).
+    Uses Get-MgAuditLogSignIn from the Microsoft.Graph.Reports module. (Earlier
+    versions called Get-MgRiskySignIn, which does not exist in the Graph SDK.)
+    Risk properties are only populated for Microsoft Entra ID P2 tenants; other
+    tenants receive the value 'hidden'. The script detects this and stops with an
+    explicit error instead of reporting "no risky sign-ins".
+    The v1.0 signIns list contains interactive user sign-ins only.
 
 .PARAMETER StartDate
     Start of the date range to query. Defaults to 7 days ago.
@@ -25,9 +29,14 @@
 .PARAMETER UserPrincipalName
     Limits the report to a single user's sign-ins (e.g. user@contoso.com).
 
-.PARAMETER ExportPath
-    Path for the exported CSV report. Defaults to a timestamped file in the
-    current directory (M365_Risky_SignIns_Report_yyyyMMdd_HHmmss.csv).
+.PARAMETER OutputDirectory
+    Folder for the HTML/XLSX report. If omitted, the folder is asked interactively.
+
+.PARAMETER NoPrompt
+    Do not ask for a folder; save to the default location.
+
+.PARAMETER Disconnect
+    Close the Microsoft Graph session when the script ends.
 
 .EXAMPLE
     .\12-Get-M365RiskySignInsReport.ps1
@@ -42,19 +51,18 @@
     Reports risky sign-ins for a single user.
 
 .OUTPUTS
-    None. The script exports a CSV report to the path specified by -ExportPath
-    and writes status information to the console.
+    None. The script writes an HTML and an XLSX report and status information
+    to the console.
 
 .NOTES
     Script Name : 12-Get-M365RiskySignInsReport.ps1
-    Version     : 2.0
-    Requires    : PowerShell 5.1+, Microsoft.Graph.Identity.SignIns module
-    Permissions : User.Read.All, AuditLog.Read.All, Directory.Read.All
-    Licensing   : Access to Identity Protection data requires appropriate
-                  Microsoft Entra ID licensing (typically Entra ID Premium P2).
+    Requires    : PowerShell 5.1+, Microsoft.Graph.Reports module
+    Permissions : AuditLog.Read.All (delegated). Signed-in user needs e.g.
+                  Global Reader, Reports Reader or Security Reader.
+    Licensing   : Sign-in logs need Entra ID P1/P2; risk details need P2.
 
 .LINK
-    https://learn.microsoft.com/powershell/module/microsoft.graph.identity.signins/get-mgriskysignin
+    https://learn.microsoft.com/graph/api/signin-list?view=graph-rest-1.0
 #>
 
 #Requires -Version 5.1
@@ -103,112 +111,104 @@ Write-Host "`n==================================================================
 
 # Module validation (eksikse otomatik kurulur)
 try {
-    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns")
+    Assert-M365Modules -Modules @("Microsoft.Graph.Reports")
 }
 catch {
     Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
 
+if ($StartDate -ge $EndDate) {
+    Write-Host "ERROR: StartDate must be earlier than EndDate." -ForegroundColor Red
+    exit 1
+}
+
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
+# En az izin: GET /auditLogs/signIns yalnizca AuditLog.Read.All ister.
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
+    $null = Connect-M365GraphService -Scopes @("AuditLog.Read.All")
 }
 catch {
     Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
 
-Write-Host "Retrieving risky sign-ins from Azure AD Identity Protection..." -ForegroundColor Cyan
+Write-Host "Retrieving risky sign-ins from the Entra ID sign-in log..." -ForegroundColor Cyan
 Write-Host "Date Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Yellow
 
-$results = @()
+$results = New-Object System.Collections.Generic.List[object]
 $highRiskCount = 0
 $mediumRiskCount = 0
 $lowRiskCount = 0
 
 try {
-    # Build filter for risky sign-ins
-    $filter = "createdDateTime ge $($StartDate.ToString('yyyy-MM-ddTHH:mm:ssZ')) and createdDateTime le $($EndDate.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
-    
+    # Graph createdDateTime degerlerini UTC olarak bekler; yerel saat once UTC'ye cevrilir.
+    $startUtc = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $endUtc = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $baseFilter = "createdDateTime ge $startUtc and createdDateTime le $endUtc"
+
     if ($UserPrincipalName) {
-        $filter += " and userPrincipalName eq '$UserPrincipalName'"
+        # Giris gunlugu UPN'leri kucuk harfle saklar; OData metninde ' -> '' kacisi yapilir.
+        $upnLiteral = $UserPrincipalName.Trim().ToLowerInvariant().Replace("'", "''")
+        $baseFilter += " and userPrincipalName eq '$upnLiteral'"
     }
-    
-    if ($RiskLevel -ne "All") {
-        $filter += " and riskLevel eq '$RiskLevel'"
+
+    # Lisans kontrolu: Entra ID P2 olmayan kiracilarda risk alanlari 'hidden' doner.
+    # Bu durumda "riskli giris yok" demek yaniltici olur; acik hata verilir.
+    $probe = @(Get-MgAuditLogSignIn -Filter $baseFilter -Top 1 -ErrorAction Stop)
+    if ($probe.Count -gt 0 -and [string](Get-M365PropValue $probe[0] 'RiskLevelDuringSignIn') -eq 'hidden') {
+        throw "Risk data is hidden for this tenant (riskLevelDuringSignIn = 'hidden'). Microsoft Entra ID P2 is required; risky sign-ins cannot be reported."
     }
-    
-    # Get risky sign-ins using Microsoft Graph
-    $riskySignIns = Get-MgRiskySignIn -Filter $filter -All -ErrorAction Stop
-    
-    if (@($riskySignIns).Count -eq 0) {
-        Write-Host "No risky sign-ins found for the specified criteria.`n" -ForegroundColor Yellow
-    }
-    else {
-        Write-Host "Found $(@($riskySignIns).Count) risky sign-in(s). Processing...`n" -ForegroundColor Green
-        
-        $progressCounter = 0
-        
-        foreach ($signIn in $riskySignIns) {
-            $progressCounter++
-            Write-Progress -Activity "Processing Risky Sign-Ins" -Status "Sign-in $progressCounter of $(@($riskySignIns).Count)" -PercentComplete (($progressCounter / @($riskySignIns).Count) * 100)
-            
-            # Count by risk level
-            switch ($signIn.RiskLevel) {
-                "high" { $highRiskCount++ }
-                "medium" { $mediumRiskCount++ }
-                "low" { $lowRiskCount++ }
+
+    # riskLevelDuringSignIn yalnizca 'eq' filtresini destekler; her duzey ayri sorgulanir.
+    $levels = if ($RiskLevel -eq 'All') { @('high', 'medium', 'low') } else { @($RiskLevel.ToLowerInvariant()) }
+
+    foreach ($level in $levels) {
+        Write-Host "  Querying risk level '$level'..." -ForegroundColor Gray
+        $signIns = @(Get-MgAuditLogSignIn -Filter "$baseFilter and riskLevelDuringSignIn eq '$level'" -All -ErrorAction Stop)
+
+        foreach ($signIn in $signIns) {
+            switch ($level) {
+                'high'   { $highRiskCount++ }
+                'medium' { $mediumRiskCount++ }
+                'low'    { $lowRiskCount++ }
             }
-            
-            # Get user details
-            $userDisplayName = "N/A"
-            try {
-                $user = Get-MgUser -UserId $signIn.UserId -ErrorAction SilentlyContinue
-                if ($user) {
-                    $userDisplayName = $user.DisplayName
-                }
-            }
-            catch {
-                # User may not exist or no permission
-            }
-            
-            $city = ''
-            $country = ''
-            if ($signIn.Location) {
-                $city = [string]$signIn.Location.City
-                $country = [string]$signIn.Location.CountryOrRegion
-            }
+
+            $loc = Get-M365PropValue $signIn 'Location'
+            $city = [string](Get-M365PropValue $loc 'City')
+            $country = [string](Get-M365PropValue $loc 'CountryOrRegion')
             $location = (@($city, $country) | Where-Object { $_ }) -join ', '
 
-            $obj = [PSCustomObject]@{
-                UserPrincipalName = $signIn.UserPrincipalName
-                UserDisplayName = $userDisplayName
-                RiskLevel = $signIn.RiskLevel
-                RiskState = $signIn.RiskState
-                RiskDetail = $signIn.RiskDetail
-                RiskEventTypes = (@($signIn.RiskEventTypes) -join ", ")
-                CreatedDateTime = $signIn.CreatedDateTime
-                LastUpdatedDateTime = $signIn.LastUpdatedDateTime
-                IPAddress = $signIn.IpAddress
-                Location = $location
-                IsInteractive = $signIn.IsInteractive
-                CorrelationId = $signIn.CorrelationId
-                UserId = $signIn.UserId
-            }
-            
-            $results += $obj
+            $eventTypes = @(Get-M365PropValue $signIn 'RiskEventTypesV2')
+            if (@($eventTypes | Where-Object { $_ }).Count -eq 0) { $eventTypes = @(Get-M365PropValue $signIn 'RiskEventTypes') }
+
+            $results.Add([PSCustomObject]@{
+                UserPrincipalName   = Get-M365PropValue $signIn 'UserPrincipalName'
+                UserDisplayName     = Get-M365PropValue $signIn 'UserDisplayName'
+                RiskLevel           = Get-M365PropValue $signIn 'RiskLevelDuringSignIn'
+                RiskLevelAggregated = Get-M365PropValue $signIn 'RiskLevelAggregated'
+                RiskState           = Get-M365PropValue $signIn 'RiskState'
+                RiskDetail          = Get-M365PropValue $signIn 'RiskDetail'
+                RiskEventTypes      = (@($eventTypes | Where-Object { $_ }) -join ', ')
+                CreatedDateTime     = Get-M365PropValue $signIn 'CreatedDateTime'
+                AppDisplayName      = Get-M365PropValue $signIn 'AppDisplayName'
+                IPAddress           = Get-M365PropValue $signIn 'IPAddress'
+                Location            = $location
+                IsInteractive       = Get-M365PropValue $signIn 'IsInteractive'
+                CorrelationId       = Get-M365PropValue $signIn 'CorrelationId'
+                UserId              = Get-M365PropValue $signIn 'UserId'
+            })
         }
-        
-        Write-Progress -Activity "Processing Risky Sign-Ins" -Completed
     }
+
+    $results = @($results | Sort-Object CreatedDateTime -Descending)
 }
 catch {
-    Write-Host "Error retrieving risky sign-ins: $_" -ForegroundColor Red
-    Write-Host "Note: This feature requires Azure AD Premium P2 licensing.`n" -ForegroundColor Yellow
-    Disconnect-MgGraph | Out-Null
-    exit
+    Write-Host "Error retrieving risky sign-ins: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Note: Sign-in logs require Entra ID P1/P2; risk details require Entra ID P2.`n" -ForegroundColor Yellow
+    Close-M365Session -Disconnect:$Disconnect
+    exit 1
 }
 
 # Export and display results
@@ -238,12 +238,13 @@ if ($results.Count -gt 0) {
     $riskCols = @(
         @{ Name='UserPrincipalName'; Label='Kullanıcı (UPN)' },
         @{ Name='UserDisplayName'; Label='Ad Soyad' },
-        @{ Name='RiskLevel'; Label='Risk düzeyi' },
+        @{ Name='RiskLevel'; Label='Giriş anındaki risk' },
+        @{ Name='RiskLevelAggregated'; Label='Toplam risk' },
         @{ Name='RiskState'; Label='Risk durumu' },
         @{ Name='RiskDetail'; Label='Risk ayrıntısı' },
         @{ Name='RiskEventTypes'; Label='Risk olay türleri' },
-        @{ Name='CreatedDateTime'; Label='Oluşma zamanı' },
-        @{ Name='LastUpdatedDateTime'; Label='Son güncelleme' },
+        @{ Name='CreatedDateTime'; Label='Giriş zamanı' },
+        @{ Name='AppDisplayName'; Label='Uygulama' },
         @{ Name='IPAddress'; Label='IP adresi' },
         @{ Name='Location'; Label='Konum' },
         @{ Name='IsInteractive'; Label='Etkileşimli' },
@@ -255,7 +256,10 @@ if ($results.Count -gt 0) {
         @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Düşük risk'; Value=$lowRiskCount; Tone='info' }
     )
-    $riskNotes = @('Yüksek riskli girişleri hemen inceleyin; ele geçirilmiş hesapları araştırın.')
+    $riskNotes = @(
+        'Yüksek riskli girişleri hemen inceleyin; ele geçirilmiş hesapları araştırın.',
+        'Kaynak: Entra ID oturum açma günlüğü (v1.0, yalnızca etkileşimli kullanıcı girişleri). Saklama süresi lisansa bağlıdır.'
+    )
     if ($highRiskCount -gt 0) { $riskNotes += "Bu raporda $highRiskCount yüksek riskli giriş var." }
 
     $null = Export-M365Report -Data $results `

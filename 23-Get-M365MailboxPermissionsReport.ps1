@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 23-Get-M365MailboxPermissionsReport.ps1
 Description: Mailbox Delegation and Permissions Audit Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

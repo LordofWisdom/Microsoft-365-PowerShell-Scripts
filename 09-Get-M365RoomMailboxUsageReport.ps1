@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 9-Get-M365RoomMailboxUsageReport.ps1
 Description: Comprehensive room and resource mailbox usage analysis
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -74,7 +74,7 @@ $script:Results = @()
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Room and Resource Mailbox Usage Report" -ForegroundColor Green
-Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
+Write-Host "Pre-release (v0.x) - see README: Bilinen sorunlar" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
 # Module validation

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 35-Get-M365RetentionPoliciesReport.ps1
 Description: Retention policies and retention labels configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

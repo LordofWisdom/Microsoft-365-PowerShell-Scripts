@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 51-Get-DefenderEndpointDeviceReport.ps1
 Description: Microsoft Defender for Endpoint device security report (via Intune managed devices)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

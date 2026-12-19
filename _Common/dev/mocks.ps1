@@ -17,9 +17,13 @@ function Get-Module {
 }
 function Connect-MgGraph { param($Scopes, [switch]$NoWelcome, $ErrorAction) }
 function Disconnect-MgGraph { param($ErrorAction) }
+# $env:M365_MOCK_APPONLY = '1' -> sertifikali uygulama (app-only) oturumu gibi davranir.
 function Get-MgContext {
     param($ErrorAction)
-    [pscustomobject]@{ Account = 'admin@contoso.com'; TenantId = '11111111-2222-3333-4444-555555555555' }
+    if ($env:M365_MOCK_APPONLY -eq '1') {
+        return [pscustomobject]@{ Account = $null; AuthType = 'AppOnly'; ClientId = '99999999-8888-7777-6666-555555555555'; TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('CallRecords.Read.All') }
+    }
+    [pscustomobject]@{ Account = 'admin@contoso.com'; AuthType = 'Delegated'; TenantId = '11111111-2222-3333-4444-555555555555' }
 }
 function Get-MgOrganization {
     param($Property, $ErrorAction)
@@ -206,28 +210,55 @@ function Get-MgRiskDetection {
 }
 
 # --- Giris gunlukleri (sign-in logs) --------------------------------------------
+# Filtredeki "riskLevelDuringSignIn eq '<duzey>'" ifadesine uyar (gercek API gibi).
+# $env:M365_MOCK_RISK_HIDDEN = '1' -> P2 olmayan kiraci gibi risk alanlari 'hidden' doner.
 function Get-MgAuditLogSignIn {
-    param($Filter, [switch]$All, $Property, $ErrorAction)
-    @(
+    param($Filter, [switch]$All, $Top, $Property, $ErrorAction)
+    $hidden = ($env:M365_MOCK_RISK_HIDDEN -eq '1')
+    $rows = @(
         [pscustomobject]@{
-            CreatedDateTime = (Get-Date).AddHours(-2); UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'
+            CreatedDateTime = (Get-Date).AddHours(-2); UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'; UserId = '1'
             AppDisplayName = 'Office 365'; ClientAppUsed = 'Browser'
             DeviceDetail = [pscustomobject]@{ Browser = 'Edge'; OperatingSystem = 'Windows 11' }
             Location = [pscustomobject]@{ City = 'İstanbul'; CountryOrRegion = 'TR' }
             IpAddress = '203.0.113.5'
             Status = [pscustomobject]@{ ErrorCode = 0; FailureReason = '' }
             ConditionalAccessPolicies = @([pscustomobject]@{ DisplayName = 'Yöneticiler için MFA'; Result = 'success' })
-            IsInteractive = $true; RiskLevelDuringSignIn = 'none'; RiskState = 'none'; CorrelationId = 'c1'
+            IsInteractive = $true; RiskLevelDuringSignIn = 'none'; RiskLevelAggregated = 'none'; RiskState = 'none'; RiskDetail = 'none'
+            RiskEventTypesV2 = @(); CorrelationId = 'c1'
         },
         [pscustomobject]@{
-            CreatedDateTime = (Get-Date).AddHours(-5); UserPrincipalName = 'mehmet@contoso.com'; UserDisplayName = 'Mehmet Demir'
+            CreatedDateTime = (Get-Date).AddHours(-5); UserPrincipalName = 'mehmet@contoso.com'; UserDisplayName = 'Mehmet Demir'; UserId = '2'
             AppDisplayName = 'Exchange Online'; ClientAppUsed = 'Mobile Apps and Desktop clients'
             DeviceDetail = $null; Location = $null; IpAddress = '198.51.100.7'
             Status = [pscustomobject]@{ ErrorCode = 50126; FailureReason = 'Invalid username or password' }
             ConditionalAccessPolicies = @()
-            IsInteractive = $false; RiskLevelDuringSignIn = 'medium'; RiskState = 'atRisk'; CorrelationId = 'c2'
+            IsInteractive = $false; RiskLevelDuringSignIn = 'medium'; RiskLevelAggregated = 'medium'; RiskState = 'atRisk'; RiskDetail = 'none'
+            RiskEventTypesV2 = @('anonymizedIPAddress'); CorrelationId = 'c2'
+        },
+        [pscustomobject]@{
+            CreatedDateTime = (Get-Date).AddDays(-2); UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'; UserId = '1'
+            AppDisplayName = 'Azure Portal'; ClientAppUsed = 'Browser'
+            DeviceDetail = $null; Location = [pscustomobject]@{ City = 'Lagos'; CountryOrRegion = 'NG' }; IpAddress = '192.0.2.44'
+            Status = [pscustomobject]@{ ErrorCode = 0; FailureReason = '' }
+            ConditionalAccessPolicies = @()
+            IsInteractive = $true; RiskLevelDuringSignIn = 'high'; RiskLevelAggregated = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'
+            RiskEventTypesV2 = @('unlikelyTravel'); CorrelationId = 'c3'
         }
     )
+    if ($hidden) {
+        foreach ($r in $rows) { $r.RiskLevelDuringSignIn = 'hidden'; $r.RiskLevelAggregated = 'hidden'; $r.RiskDetail = 'hidden' }
+    }
+    if ($Filter -and $Filter -match "riskLevelDuringSignIn eq '(\w+)'") {
+        $lvl = $Matches[1]
+        $rows = @($rows | Where-Object { $_.RiskLevelDuringSignIn -eq $lvl })
+    }
+    if ($Filter -and $Filter -match "userPrincipalName eq '([^']+)'") {
+        $upn = $Matches[1]
+        $rows = @($rows | Where-Object { $_.UserPrincipalName -eq $upn })
+    }
+    if ($Top) { $rows = @($rows | Select-Object -First ([int]$Top)) }
+    $rows
 }
 
 # --- Kosullu erisim ilkeleri ----------------------------------------------------
@@ -253,15 +284,6 @@ function Get-MgIdentityConditionalAccessPolicy {
         New-MockCaPolicy -Id 'p1' -Name 'Yöneticiler için MFA' -State 'enabled' -Roles @('Rol-1')
         New-MockCaPolicy -Id 'p2' -Name 'Eski ilke' -State 'disabled'
         New-MockCaPolicy -Id 'p3' -Name 'Rapor modu ilkesi' -State 'enabledForReportingButNotEnforced'
-    )
-}
-
-# --- Riskli oturum acmalar ------------------------------------------------------
-function Get-MgRiskySignIn {
-    param($Filter, [switch]$All, $Property, $ErrorAction)
-    @(
-        [pscustomobject]@{ UserPrincipalName = 'ayse@contoso.com'; UserId = '1'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'; RiskEventTypes = @('unlikelyTravel'); CreatedDateTime = (Get-Date).AddDays(-2); LastUpdatedDateTime = (Get-Date).AddDays(-1); IpAddress = '203.0.113.5'; Location = [pscustomobject]@{ City = 'İstanbul'; CountryOrRegion = 'TR' }; IsInteractive = $true; CorrelationId = 'c1' },
-        [pscustomobject]@{ UserPrincipalName = 'mehmet@contoso.com'; UserId = '2'; RiskLevel = 'medium'; RiskState = 'remediated'; RiskDetail = 'userPassedMfa'; RiskEventTypes = @('anonymizedIPAddress'); CreatedDateTime = (Get-Date).AddDays(-5); LastUpdatedDateTime = (Get-Date).AddDays(-4); IpAddress = '198.51.100.7'; Location = $null; IsInteractive = $false; CorrelationId = 'c2' }
     )
 }
 
@@ -310,6 +332,37 @@ function Get-Mailbox {
         [pscustomobject]@{ DisplayName = 'Satış Havuzu'; PrimarySmtpAddress = 'satis@contoso.com'; UserPrincipalName = 'satis@contoso.com'; RecipientTypeDetails = 'SharedMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = $null; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
         [pscustomobject]@{ DisplayName = 'İç Yönlendirme'; PrimarySmtpAddress = 'ic@contoso.com'; UserPrincipalName = 'ic@contoso.com'; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:sef@contoso.com'; DeliverToMailboxAndForward = $true; GrantSendOnBehalfTo = @('onbehalf@contoso.com'); ArchiveStatus = 'Active'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $true }
     )
+    # $env:M365_MOCK_FWD_CASES = '1' -> yonlendirme siniflandirmasi icin ek kenar durumlari
+    if ($env:M365_MOCK_FWD_CASES -eq '1') {
+        $base = @{ RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false }
+        foreach ($c in @(
+            @{ DisplayName = 'Taklit Alan Adı'; PrimarySmtpAddress = 'taklit@contoso.com'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:x@kotucontoso.com' },
+            @{ DisplayName = 'Kişiye Yönlendirme'; PrimarySmtpAddress = 'kisi@contoso.com'; ForwardingAddress = 'Dış Ortak'; ForwardingSmtpAddress = $null },
+            @{ DisplayName = 'İkinci Alan Adı'; PrimarySmtpAddress = 'iki@contoso.com'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:mudur@contoso.com.tr' },
+            @{ DisplayName = 'Kural Okunamayan'; PrimarySmtpAddress = 'hata@contoso.com'; ForwardingAddress = $null; ForwardingSmtpAddress = $null },
+            @{ DisplayName = 'EX Kural'; PrimarySmtpAddress = 'ex@contoso.com'; ForwardingAddress = $null; ForwardingSmtpAddress = $null }
+        )) {
+            $h = $base.Clone(); foreach ($k in $c.Keys) { $h[$k] = $c[$k] }; $h['UserPrincipalName'] = $c.PrimarySmtpAddress
+            [pscustomobject]$h
+        }
+    }
+}
+function Get-AcceptedDomain {
+    param($ErrorAction)
+    @(
+        [pscustomobject]@{ DomainName = 'contoso.com'; DomainType = 'Authoritative'; Default = $true },
+        [pscustomobject]@{ DomainName = 'contoso.com.tr'; DomainType = 'Authoritative'; Default = $false },
+        [pscustomobject]@{ DomainName = 'contoso.onmicrosoft.com'; DomainType = 'Authoritative'; Default = $false }
+    )
+}
+function Get-Recipient {
+    param($Identity, $ErrorAction)
+    switch -Wildcard ([string]$Identity) {
+        'Dış Ortak'          { return [pscustomobject]@{ Name = 'Dış Ortak'; RecipientType = 'MailContact'; PrimarySmtpAddress = 'disortak@contoso.com'; ExternalEmailAddress = 'SMTP:ortak@partner.example' } }
+        '/o=*cn=sef*'        { return [pscustomobject]@{ Name = 'Şef'; RecipientType = 'UserMailbox'; PrimarySmtpAddress = 'sef@contoso.com'; ExternalEmailAddress = $null } }
+        '/o=*cn=kontak*'     { return [pscustomobject]@{ Name = 'Kontak'; RecipientType = 'MailContact'; PrimarySmtpAddress = 'kontak@contoso.com'; ExternalEmailAddress = 'SMTP:gizli@gmail.example' } }
+        default              { throw "Mock: recipient '$Identity' not found" }
+    }
 }
 function Get-HostedContentFilterPolicy {
     param($ErrorAction)
@@ -404,6 +457,15 @@ function Get-InboxRule {
     }
     elseif ($Mailbox -eq 'ic@contoso.com') {
         @([pscustomobject]@{ Name = 'Şefe yönlendir'; Enabled = $true; ForwardTo = @('[SMTP:sef@contoso.com]'); ForwardAsAttachmentTo = @(); RedirectTo = @() })
+    }
+    elseif ($Mailbox -eq 'hata@contoso.com') {
+        throw "Mock: The operation couldn't be performed because object 'hata@contoso.com' couldn't be found."
+    }
+    elseif ($Mailbox -eq 'ex@contoso.com') {
+        @(
+            [pscustomobject]@{ Name = 'Şefe EX'; Enabled = $true; ForwardTo = @('"Şef" [EX:/o=ExchangeLabs/ou=Exchange Administrative Group/cn=Recipients/cn=sef]'); ForwardAsAttachmentTo = @(); RedirectTo = @() },
+            [pscustomobject]@{ Name = 'Kontağa EX'; Enabled = $false; ForwardTo = @(); ForwardAsAttachmentTo = @(); RedirectTo = @('"Kontak" [EX:/o=ExchangeLabs/ou=Exchange Administrative Group/cn=Recipients/cn=kontak]') }
+        )
     }
     else { @() }
 }

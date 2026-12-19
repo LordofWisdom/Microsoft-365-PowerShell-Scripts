@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 15-Get-M365ConditionalAccessPoliciesReport.ps1
 Description: Production-ready M365 reporting script
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

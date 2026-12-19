@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 22-Get-M365UnusedLicensesReport.ps1
 Description: Unused and Available License Inventory Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

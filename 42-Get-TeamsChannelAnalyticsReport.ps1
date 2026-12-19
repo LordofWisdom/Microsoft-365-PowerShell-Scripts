@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 42-Get-TeamsChannelAnalyticsReport.ps1
 Description: Microsoft Teams channel inventory and engagement analytics
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

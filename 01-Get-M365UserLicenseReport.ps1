@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 1-Get-M365UserLicenseReport.ps1
 Description: Comprehensive Microsoft 365 user license assignment and usage report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -71,7 +71,7 @@ $script:SkuLookup = @{}
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 User License Report Generator" -ForegroundColor Green
-Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
+Write-Host "Pre-release (v0.x) - see README: Bilinen sorunlar" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
 # Module validation (eksikse otomatik kurulur)

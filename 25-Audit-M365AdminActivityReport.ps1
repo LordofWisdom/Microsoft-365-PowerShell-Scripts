@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 25-Audit-M365AdminActivityReport.ps1
 Description: Administrator Activity and Privileged Actions Audit
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
