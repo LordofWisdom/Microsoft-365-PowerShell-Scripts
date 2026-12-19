@@ -21,6 +21,7 @@ Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan
 - [Script Dizini](#script-dizini)
 - [Depo Yapısı](#depo-yapısı)
 - [Bilinen Sınırlamalar](#bilinen-sınırlamalar)
+- [Bilinen Sorunlar](#bilinen-sorunlar)
 - [Katkıda Bulunma](#katkıda-bulunma)
 - [Teşekkür](#teşekkür)
 - [Geliştirme Notları](#geliştirme-notları)
@@ -108,7 +109,7 @@ Başarılı bir çalıştırma iki dosya üretir:
 
 Dosya adları Türkçe karakter içermeyecek biçimde üretilir (örneğin `M365_Lisans_Raporu_2026-12-08_0444.xlsx`); böylece farklı dosya sistemlerinde ve paylaşımlarda sorun çıkmaz. Rapor içeriği UTF-8 olarak yazılır ve Türkçe karakterleri korur.
 
-Kayıt konumu şu sırayla belirlenir: `-OutputDirectory` parametresi, `M365_REPORT_DIR` ortam değişkeni, `-NoPrompt` verilmişse Masaüstü, aksi halde etkileşimli menü. Masaüstü yolu, scripti çalıştıran hesabın değil, o oturumda `explorer.exe` sürecine sahip olan kullanıcının profilinden çözümlenir. Bu sayede script yönetici yetkisiyle veya farklı bir kimlikle çalıştırılsa bile rapor doğru kullanıcının Masaüstüne düşer. OneDrive'a taşınmış Masaüstü klasörleri de desteklenir.
+Kayıt konumu şu sırayla belirlenir: `-OutputDirectory` parametresi, `M365_REPORT_DIR` ortam değişkeni, `-NoPrompt` verilmişse Masaüstü, aksi halde etkileşimli menü. Masaüstü yolu **scripti çalıştıran hesabın** profilinden çözümlenir; OneDrive'a taşınmış Masaüstü klasörleri de desteklenir. Script "farklı kullanıcı olarak çalıştır" ile başka bir kimlikle başlatıldıysa, aynı Windows oturumundaki kullanıcının Masaüstü etkileşimli menüde ayrı bir seçenek olarak sunulur. Etkileşimsiz kullanımda bu davranış yalnızca `M365_REPORT_DIR` ya da `M365_DELIVER_TO_INTERACTIVE_USER=1` ortam değişkeniyle açıkça seçilebilir. Raporlar hassas kiracı verisi içerdiği için başka Windows oturumlarındaki kullanıcıların (RDS, konsol) profillerine hiçbir durumda yazılmaz.
 
 Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür. Son kullanılan klasör `%ProgramData%\M365Reports\ayarlar.json` dosyasında saklanır.
 
@@ -120,6 +121,8 @@ Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki dur
 
 - **Yardımcı:** Modül kurulumu gibi destek işlevi gören script.
 - **Hazır (mock):** Ortak HTML/Excel katmanına bağlıdır ve sahte veriyle uçtan uca çalıştırılmıştır. Canlı kiracı doğrulaması beklemektedir.
+- **App-only gerekir:** Yalnızca uygulama (sertifika) izniyle çalışan Graph API'sini kullanır; önce app-only `Connect-MgGraph` oturumu açılmalıdır.
+- **Devre dışı:** Kullandığı API doğrulanamadığı için varsayılan olarak çalışmaz. Bkz. [Bilinen Sorunlar](#bilinen-sorunlar).
 
 Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir. Bu kapsamda özellikle `10` (CallRecords), `47` ve `71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup beta) ile `67` (attackSimulation) öne çıkar.
 
@@ -135,9 +138,9 @@ Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek ki
 | 07-Get-M365SharePointExternalSharingReport | SharePoint harici paylaşım raporu | SharePoint Online | Hazır (mock) |
 | 08-Search-M365UnifiedAuditLog | Birleşik denetim günlüğü araması | Exchange Online | Hazır (mock) |
 | 09-Get-M365RoomMailboxUsageReport | Toplantı odası posta kutusu kullanım raporu | Exchange Online | Hazır (mock) |
-| 10-Get-M365TeamsMeetingAttendanceReport | Teams toplantı katılım raporu | Microsoft Graph (CallRecords) | Hazır (mock) |
+| 10-Get-M365TeamsMeetingAttendanceReport | Teams toplantı katılım raporu | Microsoft Graph (CallRecords, v1.0) | App-only gerekir |
 | 11-Get-M365MFAStatusReport | MFA durum raporu | Microsoft Graph | Hazır (mock) |
-| 12-Get-M365RiskySignInsReport | Riskli oturum açmalar raporu (Entra ID Identity Protection) | Microsoft Graph | Hazır (mock) |
+| 12-Get-M365RiskySignInsReport | Riskli oturum açmalar raporu (Entra ID oturum açma günlüğü; risk ayrıntıları için P2) | Microsoft Graph (v1.0) | Hazır (mock) |
 | 13-Get-M365GuestUsersAuditReport | Konuk kullanıcı denetim raporu | Microsoft Graph | Hazır (mock) |
 | 14-Get-M365PrivilegedRoleAssignmentsReport | Ayrıcalıklı rol atamaları raporu | Microsoft Graph | Hazır (mock) |
 | 15-Get-M365ConditionalAccessPoliciesReport | Koşullu erişim ilkeleri raporu | Microsoft Graph | Hazır (mock) |
@@ -180,8 +183,8 @@ Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek ki
 | 52-Get-AzureADAppRegistrationsReport | Entra ID uygulama kayıtları raporu | Microsoft Graph | Hazır (mock) |
 | 53-Get-ServiceHealthIncidentsReport | Hizmet durumu olayları raporu | Microsoft Graph | Hazır (mock) |
 | 54-Get-HybridIdentityADConnectReport | Hibrit kimlik / Entra ID Connect raporu | Microsoft Graph | Hazır (mock) |
-| 55-Get-ComplianceManagerAssessmentsReport | Compliance Manager değerlendirmeleri raporu | Microsoft Graph (beta) | Hazır (mock) |
-| 56-Get-VivaInsightsAdoptionReport | Viva Insights benimseme raporu | Microsoft Graph | Hazır (mock) |
+| 55-Get-ComplianceManagerAssessmentsReport | Compliance Manager değerlendirmeleri raporu | Microsoft Graph (beta, doğrulanamadı) | Devre dışı |
+| 56-Get-VivaInsightsAdoptionReport | Viva Insights benimseme raporu (kullanım raporlarından; kişi bazlı iyilik tahmini yok) | Microsoft Graph | Hazır (mock) |
 | 57-Get-M365UsageAnalyticsReport | M365 kullanım analitiği raporu | Microsoft Graph | Hazır (mock) |
 | 58-Get-NetworkConnectivityReport | Ağ bağlantısı raporu | Yerel ağ (DNS + TCP) | Hazır (mock) |
 | 59-Get-BackupPoliciesReport | Yedekleme ilkeleri raporu | Microsoft Graph (beta) | Hazır (mock) |
@@ -234,6 +237,33 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 - **Otomatik modül kurulumu:** Gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir.
 - **Yardım metinleri:** Yorum tabanlı yardım henüz tüm scriptlerde mevcut değildir. Kullanmadan önce script kaynağını inceleyin.
 - **Üretim kullanımı:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
+
+## Bilinen Sorunlar
+
+Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "Version 2.0 - Production Ready" ifadesi kaldırılmıştır: scriptlerin hiçbiri henüz otomatik testle veya canlı bir kiracıda doğrulanmamıştır.
+
+**Düzeltilenler (Faz 1):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 12 | Graph SDK'da bulunmayan `Get-MgRiskySignIn` cmdlet'ini çağırıyordu. | `Get-MgAuditLogSignIn` (v1.0, yalnızca `AuditLog.Read.All`) ile yeniden yazıldı. Entra ID P2 yoksa risk alanları `hidden` döner; script artık "riskli giriş yok" demek yerine açık hata verir. |
+| 10 | `callRecords` API'si yalnızca **uygulama (app-only)** izniyle çalışır; delegated oturumla her zaman başarısız olur. | Kullanıcı oturumunda açık bir hata ve bağlanma talimatı verir. App-only oturumda v1.0 uç noktasını kullanır; kayıtların 30 gün tutulduğunu dikkate alır. |
+| 55 | Kullandığı beta uç noktası ve `ComplianceManager.Read.All` izni Graph belgelerinde ve SDK'da doğrulanamadı. | **Varsayılan olarak devre dışı.** Desteklenmeyen deneme için `-Experimental`. |
+| 03 | Harici alan adı denetimi `-notlike "*alanadi"` ile yapılıyordu: `x@kotucontoso.com` iç sayılıyordu. Kural okuma hataları sessizce yutuluyordu. | Alan adı tam eşleşmeyle ve kabul edilen alan adlarına (`Get-AcceptedDomain`) göre karşılaştırılıyor. Posta kişisi / `[EX:]` hedefleri gerçek adrese çözülüyor. Kuralları okunamayan kutular raporda `Unknown` olarak görünüyor. |
+| 56 | Her çalışan için bilimsel dayanağı olmayan tahmini "iyilik puanı / tükenmişlik riski" üretiyordu. | Kişi bazlı tahminler kaldırıldı (KVKK/GDPR). `-IncludeWellbeingMetrics` yalnızca uyarı verir. |
+| Ortak katman | Rapor, başka bir Windows oturumundaki kullanıcının Masaüstüne yazılabiliyordu. | Varsayılan hedef artık scripti çalıştıran hesap. Ayrıntı: [Rapor Çıktısı](#rapor-çıktısı). |
+| 11 | `Set-StrictMode` eksikti. | Eklendi. |
+
+**Henüz düzeltilmeyenler (öncelikli):**
+
+- Hiçbir scriptte throttling (HTTP 429) için yeniden deneme yok; büyük kiracılarda sonuçlar eksik kalabilir.
+- Birçok scriptte `-ErrorAction SilentlyContinue` kullanılıyor; okunamayan veri raporda "sorun yok" gibi görünebilir (ör. 07, 11, 26).
+- Sayfalama eksikleri: 07 (`Get-SPOExternalUser`, en fazla 50 kayıt), 17, 38, 08/26 (denetim günlüğü 50.000 kayıt sınırı).
+- 38: kullanımdan kalkan `Get-MessageTrace` ve `Start-HistoricalSearch` için geçersiz parametreler.
+- 14: PIM ile **uygun (eligible)** rol atamalarını göstermez.
+- 11: `-UnregisteredOnly` kullanıldığında özet kartındaki "MFA kayıtlı" sayısı filtre öncesi değerdir.
+- Bazı parametreler tanımlı olduğu hâlde kullanılmıyor (09, 11 `-PrivilegedUsersOnly`, 14 `-IncludePIMEligible`, 55, 56, 57).
+- Eksik modüller çalışma anında sürüm sabitlenmeden otomatik kurulur.
 
 ## Katkıda Bulunma
 

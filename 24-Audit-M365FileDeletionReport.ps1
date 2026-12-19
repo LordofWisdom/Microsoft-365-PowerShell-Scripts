@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 24-Audit-M365FileDeletionReport.ps1
 Description: File and Document Deletion Audit Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

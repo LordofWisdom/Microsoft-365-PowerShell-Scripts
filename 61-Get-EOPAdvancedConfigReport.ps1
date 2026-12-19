@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 61-Get-EOPAdvancedConfigReport.ps1
 Description: Exchange Online Protection (EOP) policy configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

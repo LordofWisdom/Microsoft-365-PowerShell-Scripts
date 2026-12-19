@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 00-Install-M365Modules.ps1
 Description: Master module installer for all M365 PowerShell scripts
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

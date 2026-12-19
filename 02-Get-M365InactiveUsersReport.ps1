@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 2-Get-M365InactiveUsersReport.ps1
 Description: Identifies inactive Microsoft 365 users based on last sign-in activity
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -76,7 +76,7 @@ $script:NeverSignedInCount = 0
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Inactive Users Report Generator" -ForegroundColor Green
-Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
+Write-Host "Pre-release (v0.x) - see README: Bilinen sorunlar" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
 # Module validation (eksikse otomatik kurulur)

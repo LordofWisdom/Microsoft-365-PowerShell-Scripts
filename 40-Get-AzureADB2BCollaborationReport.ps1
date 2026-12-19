@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 40-Get-AzureADB2BCollaborationReport.ps1
 Description: Azure AD B2B external collaboration settings and guest governance
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

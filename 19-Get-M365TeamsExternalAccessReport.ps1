@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 19-Get-M365TeamsExternalAccessReport.ps1
 Description: Microsoft Teams external access and guest configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

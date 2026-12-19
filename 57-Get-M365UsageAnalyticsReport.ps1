@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 57-Get-M365UsageAnalyticsReport.ps1
 Description: Microsoft 365 usage analytics and adoption metrics across workloads
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

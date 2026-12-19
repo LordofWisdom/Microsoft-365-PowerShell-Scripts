@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 64-Get-TeamsAppPermissionsReport.ps1
 Description: Microsoft Teams uygulama kataloğu ve dağıtım kaynakları raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

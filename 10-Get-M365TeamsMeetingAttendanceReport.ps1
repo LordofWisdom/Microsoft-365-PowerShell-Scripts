@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 10-Get-M365TeamsMeetingAttendanceReport.ps1
 Description: Teams toplantı/çağrı kayıtları (callRecords) katılım raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -74,14 +74,38 @@ catch {
     exit 1
 }
 
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-try {
-    $null = Connect-M365GraphService -Scopes @('CallRecords.Read.All')
-    Write-Host ""
-}
-catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
+# GET /communications/callRecords YALNIZCA uygulama (application) izniyle calisir;
+# delegated (kullanici) oturumu Microsoft tarafindan desteklenmez.
+# Bu nedenle etkilesimli Connect-MgGraph -Scopes denenmez; once app-only oturum aranir.
+# https://learn.microsoft.com/graph/api/callrecords-cloudcommunications-list-callrecords
+Write-Host "Checking Microsoft Graph session (application permission required)..." -ForegroundColor Cyan
+$ctx = $null
+try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { $ctx = $null }
+$authType = [string](Get-M365PropValue $ctx 'AuthType')
+if (-not $ctx -or $authType -ne 'AppOnly') {
+    Write-Host "ERROR: This report needs an app-only Microsoft Graph session." -ForegroundColor Red
+    Write-Host "  The callRecords API does not support delegated (user) sign-in." -ForegroundColor Yellow
+    Write-Host "  Connect first with an app registration that has the CallRecords.Read.All" -ForegroundColor Yellow
+    Write-Host "  application permission (admin consent), then run this script again, e.g.:" -ForegroundColor Yellow
+    Write-Host "    Connect-MgGraph -ClientId <appId> -TenantId <tenantId> -CertificateThumbprint <thumbprint>" -ForegroundColor White
     exit 1
+}
+$appRoles = @(Get-M365PropValue $ctx 'Scopes')
+if ($appRoles.Count -gt 0 -and -not ($appRoles -icontains 'CallRecords.Read.All')) {
+    Write-Host "ERROR: The app-only session does not have the CallRecords.Read.All application permission." -ForegroundColor Red
+    exit 1
+}
+Write-Host "  Using app-only session (AppId: $(Get-M365PropValue $ctx 'ClientId')).`n" -ForegroundColor Green
+
+# Call records are kept for 30 days only; older start dates return nothing.
+$retentionStart = (Get-Date).AddDays(-30)
+if ($StartDate -lt $retentionStart) {
+    Write-Host "WARNING: Call records are kept for 30 days. StartDate moved to $($retentionStart.ToString('yyyy-MM-dd HH:mm'))." -ForegroundColor Yellow
+    $StartDate = $retentionStart
+    if ($StartDate -ge $EndDate) {
+        Write-Host "ERROR: The whole date range is older than 30 days; no call records can exist." -ForegroundColor Red
+        exit 1
+    }
 }
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
@@ -97,7 +121,7 @@ $skipped = 0
 try {
     $from = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     $to = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $uri = "https://graph.microsoft.com/beta/communications/callRecords?`$filter=startDateTime ge $from and startDateTime le $to"
+    $uri = "https://graph.microsoft.com/v1.0/communications/callRecords?`$filter=startDateTime ge $from and startDateTime le $to"
 
     $records = @(Get-M365GraphAll -Uri $uri)
     Write-Host "Found $($records.Count) call record(s).`n" -ForegroundColor Green

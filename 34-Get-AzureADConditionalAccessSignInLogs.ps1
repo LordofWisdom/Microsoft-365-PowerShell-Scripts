@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 34-Get-AzureADConditionalAccessSignInLogs.ps1
 Description: Azure AD Conditional Access sign-in logs and policy evaluations
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

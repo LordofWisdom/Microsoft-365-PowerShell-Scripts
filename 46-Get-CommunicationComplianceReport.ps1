@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 46-Get-CommunicationComplianceReport.ps1
 Description: Microsoft Purview iletişim uyumluluğu (gözetim incelemesi) ilkeleri
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

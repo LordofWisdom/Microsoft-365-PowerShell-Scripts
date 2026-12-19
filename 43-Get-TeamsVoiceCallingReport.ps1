@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 43-Get-TeamsVoiceCallingReport.ps1
 Description: Teams sesli arama yetenekli kullanıcılar ve arama yapılandırması
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

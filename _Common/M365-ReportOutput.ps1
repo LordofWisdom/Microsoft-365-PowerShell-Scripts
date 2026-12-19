@@ -10,8 +10,10 @@ KULLANIM (rapor scriptinin icinden):
     Export-M365Report -Data $results -Title '...' -BaseName '...' -Columns ... -Summary ...
 
 OZELLIKLER:
-  * Admin yetkisiyle / baska kullanici kimligiyle calistirilsa bile, oturumu ACIK olan
-    (explorer.exe sahibi) kullanicinin Masaüstü bulunur. OneDrive'a tasinmis Masaüstü da desteklenir.
+  * Varsayilan hedef, scripti CALISTIRAN hesabin Masaüstüdür (OneDrive'a tasinmis Masaüstü desteklenir).
+    "Farkli kullanici olarak calistir" durumunda ayni oturumdaki kullanicinin Masaüstü yalnizca
+    menude ayri secenek olarak veya env: M365_DELIVER_TO_INTERACTIVE_USER=1 ile secilebilir.
+    Baska Windows oturumlarina (RDS, konsol) asla yazilmaz.
   * Kaydetme yeri sorulur (Enter = Masaüstü). Kisayollar: Belgeler, İndirilenler, C:\IT-Raporlar,
     NAS/ag paylaşımi (UNC), ozel yol, son kullanılan yer.
   * Harici modul GEREKTIRMEZ (ImportExcel / Excel kurulumu gerekmez). PowerShell 5.1 ve 7+ uyumlu.
@@ -56,7 +58,7 @@ function Save-M365ReportSettings {
 
 # --------------------------------------------------------------------------------
 # Oturumu acik kullanici + Masaüstü / Belgeler / İndirilenler
-# Admin ile "farkli kullanici olarak calistir" yapilsa bile explorer.exe sahibini bulur.
+# Varsayilan hedef calistiran hesaptir; ayni oturumdaki kullanici yalnizca acik tercihle kullanilir.
 # --------------------------------------------------------------------------------
 function Expand-M365UserPath {
     # Kullanicinin KENDI ortam degiskenleriyle %VAR% genisletir (admin'in ortamiyla degil).
@@ -104,44 +106,48 @@ function Get-M365RawShellFolder {
 }
 
 function Get-M365InteractiveUser {
+    # Varsayilan: AYNI Windows oturumundaki explorer.exe sahibini dondurur (bulunamazsa
+    # scripti calistiran hesap). Guvenlik: Baska oturumlara (RDS'de diger kullanicilar,
+    # konsol kullanicisi) ASLA dusulmez; aksi halde tenant verisi yetkisiz bir
+    # kullanicinin profiline yazilabilir.
+    # -ProcessUserOnly: dogrudan scripti calistiran hesabi dondurur.
     [CmdletBinding()]
-    param()
+    param([switch]$ProcessUserOnly)
 
     $fallbackDesktop = [Environment]::GetFolderPath('Desktop')
     $fallbackDocs    = [Environment]::GetFolderPath('MyDocuments')
+    $selfSid  = ''
+    $selfName = [Environment]::UserName
+    try {
+        $wi = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $selfSid  = $wi.User.Value
+        $selfName = $wi.Name
+    } catch {
+        Write-Verbose "Windows kimligi okunamadi: $($_.Exception.Message)"
+    }
     $info = [ordered]@{
-        Name        = [Environment]::UserName
-        Sid         = ''
+        Name        = $selfName
+        Sid         = $selfSid
         ProfilePath = [Environment]::GetFolderPath('UserProfile')
         Desktop     = $fallbackDesktop
         Documents   = $fallbackDocs
         Downloads   = (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads')
-        Source      = 'Mevcut islem kullanicisi (yedek)'
+        Source      = 'Scripti çalıştıran hesap'
     }
-    if ($env:OS -ne 'Windows_NT') { return [pscustomobject]$info }
+    if ($env:OS -ne 'Windows_NT' -or $ProcessUserOnly) { return [pscustomobject]$info }
 
     $sid = $null
     try {
         $mySession  = (Get-Process -Id $PID).SessionId
         $explorers  = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='explorer.exe'" -ErrorAction Stop)
         $sameSess   = @($explorers | Where-Object { $_.SessionId -eq $mySession })
-        $candidates = if ($sameSess.Count -gt 0) { $sameSess } else { $explorers }
-        foreach ($p in $candidates) {
+        foreach ($p in $sameSess) {
             $r = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
-            if ($r -and $r.Sid) { $sid = [string]$r.Sid; $info.Source = 'explorer.exe sahibi'; break }
+            if ($r -and $r.Sid) { $sid = [string]$r.Sid; $info.Source = 'Aynı oturumdaki explorer.exe sahibi'; break }
         }
     } catch { }
 
-    if (-not $sid) {
-        try {
-            $cu = (Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop).UserName
-            if ($cu) {
-                $sid = ([System.Security.Principal.NTAccount]$cu).Translate([System.Security.Principal.SecurityIdentifier]).Value
-                $info.Source = 'Win32_ComputerSystem.UserName'
-            }
-        } catch { }
-    }
-    if (-not $sid) { return [pscustomobject]$info }
+    if (-not $sid -or $sid -eq $selfSid) { return [pscustomobject]$info }
 
     $info.Sid = $sid
     try {
@@ -191,7 +197,19 @@ function Resolve-M365OutputDirectory {
         [switch]$NoPrompt
     )
 
-    $user     = Get-M365InteractiveUser
+    # Varsayilan hedef: scripti CALISTIRAN hesabin profili.
+    # "Farkli kullanici olarak calistir" senaryosunda raporu ayni oturumdaki kullanicinin
+    # Masaustune yazmak ancak acik tercihle olur:
+    #   - etkilesimli menude ayri secenek, veya
+    #   - $env:M365_DELIVER_TO_INTERACTIVE_USER = '1' (etkilesimsiz kullanim icin)
+    $self        = Get-M365InteractiveUser -ProcessUserOnly
+    $sessionUser = Get-M365InteractiveUser
+    $otherUser   = ($sessionUser.Sid -and $self.Sid -and ($sessionUser.Sid -ne $self.Sid))
+    $user        = $self
+    if ($otherUser -and $env:M365_DELIVER_TO_INTERACTIVE_USER -eq '1') {
+        $user = $sessionUser
+        Write-Host "  Not: M365_DELIVER_TO_INTERACTIVE_USER=1 -> rapor oturumdaki kullanıcının profiline yazılacak ($($sessionUser.Name))." -ForegroundColor Yellow
+    }
     $settings = Get-M365ReportSettings
     $desktop  = $user.Desktop
 
@@ -217,6 +235,9 @@ function Resolve-M365OutputDirectory {
     if ($settings.LastDirectory -and ($settings.LastDirectory -ne $desktop)) {
         $null = $items.Add(@{ Key = '7'; Label = "Son kullanılan  [$($settings.LastDirectory)]"; Path = $settings.LastDirectory })
     }
+    if ($otherUser -and $user.Sid -ne $sessionUser.Sid -and $sessionUser.Desktop) {
+        $null = $items.Add(@{ Key = '8'; Label = "Oturumdaki kullanıcının Masaüstü  ($($sessionUser.Name))  [dikkat: rapor bu kullanıcıya açık olur]"; Path = $sessionUser.Desktop; User = $sessionUser })
+    }
 
     Write-Host ''
     Write-Host 'Rapor nereye kaydedilsin?' -ForegroundColor Cyan
@@ -228,6 +249,7 @@ function Resolve-M365OutputDirectory {
     if (-not $pick) { Write-Host '  Geçersiz seçim, Masaüstü kullanılacak.' -ForegroundColor Yellow; $pick = $items[0] }
 
     $target = $pick.Path
+    if ($pick.ContainsKey('User') -and $pick.User) { $user = $pick.User }
     if ($target -eq 'NAS') {
         if ($settings.NasPath) {
             $t = Read-Host "NAS yolu (Enter = $($settings.NasPath))"

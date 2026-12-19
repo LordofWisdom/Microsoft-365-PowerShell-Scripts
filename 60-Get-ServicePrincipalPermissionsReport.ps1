@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 60-Get-ServicePrincipalPermissionsReport.ps1
 Description: Service principal inventory and delegated/application permissions report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 

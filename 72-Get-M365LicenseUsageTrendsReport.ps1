@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 72-Get-M365LicenseUsageTrendsReport.ps1
 Description: License SKU utilization and capacity report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
