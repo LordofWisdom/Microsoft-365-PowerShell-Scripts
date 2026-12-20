@@ -128,7 +128,7 @@ catch {
 # Build user filter
 $filter = "accountEnabled eq true"
 if ($Department) {
-    $filter += " and department eq '$Department'"
+    $filter += " and department eq $(ConvertTo-M365ODataLiteral $Department)"
 }
 if ($LicensedOnly) {
     $filter += " and assignedLicenses/`$count ne 0"

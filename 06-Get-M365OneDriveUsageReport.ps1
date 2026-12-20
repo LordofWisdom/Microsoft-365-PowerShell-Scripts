@@ -25,6 +25,7 @@ param(
     [int]$MinimumStorageGB,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 90,
 
     [Parameter(Mandatory=$false)]
@@ -56,6 +57,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 OneDrive Usage Report Generator" -ForegroundColor Green
@@ -99,11 +103,12 @@ $inactiveCount = 0
 $overQuotaCount = 0
 
 try {
+    # Learn (Get-SPOSite -Filter): Template yalnizca filtredeki tek ozellikse kullanilabilir ve
+    # SharePoint filtresinde tirnak kacisi belgelenmemis. Bu yuzden sunucuya yalnizca Template
+    # gider; sahip (Owner) eslesmesi istemcide yapilir (Faz 5.3, D-027).
+    $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'")
     if ($UserPrincipalName) {
-        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Owner -eq '$UserPrincipalName' -and Template -eq 'SPSPERS#10'")
-    }
-    else {
-        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'")
+        $sites = @($sites | Where-Object { [string]$_.Owner -eq $UserPrincipalName })
     }
 
     $siteTotal = $sites.Count

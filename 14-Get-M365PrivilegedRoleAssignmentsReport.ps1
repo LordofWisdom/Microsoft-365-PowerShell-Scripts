@@ -87,7 +87,7 @@ $globalAdminCount = 0
 try {
     # Get all directory roles
     if ($RoleName) {
-        $roles = @(Get-MgDirectoryRole -Filter "displayName eq '$RoleName'" -All)
+        $roles = @(Get-MgDirectoryRole -Filter "displayName eq $(ConvertTo-M365ODataLiteral $RoleName)" -All)
     }
     elseif ($GlobalAdminsOnly) {
         $roles = @(Get-MgDirectoryRole -Filter "displayName eq 'Global Administrator'" -All)

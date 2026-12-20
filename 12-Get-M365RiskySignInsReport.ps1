@@ -105,6 +105,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Risky Sign-Ins and Identity Protection Report" -ForegroundColor Green
@@ -147,9 +150,8 @@ try {
     $baseFilter = "createdDateTime ge $startUtc and createdDateTime le $endUtc"
 
     if ($UserPrincipalName) {
-        # Giris gunlugu UPN'leri kucuk harfle saklar; OData metninde ' -> '' kacisi yapilir.
-        $upnLiteral = $UserPrincipalName.Trim().ToLowerInvariant().Replace("'", "''")
-        $baseFilter += " and userPrincipalName eq '$upnLiteral'"
+        # Giris gunlugu UPN'leri kucuk harfle saklar.
+        $baseFilter += " and userPrincipalName eq $(ConvertTo-M365ODataLiteral $UserPrincipalName.ToLowerInvariant())"
     }
 
     # Lisans kontrolu: Entra ID P2 olmayan kiracilarda risk alanlari 'hidden' doner.
@@ -164,7 +166,7 @@ try {
 
     foreach ($level in $levels) {
         Write-Host "  Querying risk level '$level'..." -ForegroundColor Gray
-        $signIns = @(Get-MgAuditLogSignIn -Filter "$baseFilter and riskLevelDuringSignIn eq '$level'" -All -ErrorAction Stop)
+        $signIns = @(Get-MgAuditLogSignIn -Filter "$baseFilter and riskLevelDuringSignIn eq $(ConvertTo-M365ODataLiteral $level)" -All -ErrorAction Stop)
 
         foreach ($signIn in $signIns) {
             switch ($level) {

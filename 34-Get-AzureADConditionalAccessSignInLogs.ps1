@@ -56,6 +56,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Azure AD Conditional Access Sign-In Logs Report" -ForegroundColor Green
@@ -99,7 +102,7 @@ try {
     $filter = "createdDateTime ge $startUtc and createdDateTime le $endUtc"
     
     if ($UserPrincipalName) {
-        $filter += " and userPrincipalName eq '$UserPrincipalName'"
+        $filter += " and userPrincipalName eq $(ConvertTo-M365ODataLiteral $UserPrincipalName)"
     }
     
     $signIns = Get-MgAuditLogSignIn -Filter $filter -All -ErrorAction Stop

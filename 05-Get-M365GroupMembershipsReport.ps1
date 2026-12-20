@@ -91,7 +91,7 @@ $guestMemberCount = 0
 
 try {
     if ($GroupDisplayName) {
-        $groups = Get-MgGroup -Filter "displayName eq '$GroupDisplayName'" -All
+        $groups = Get-MgGroup -Filter "displayName eq $(ConvertTo-M365ODataLiteral $GroupDisplayName)" -All
     }
     elseif ($filter) {
         $groups = Get-MgGroup -Filter $filter -All

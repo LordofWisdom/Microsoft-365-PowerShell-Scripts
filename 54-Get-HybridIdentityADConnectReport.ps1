@@ -25,6 +25,7 @@ param(
     [switch]$IncludeSyncDetails,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$DaysBack = 7,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]

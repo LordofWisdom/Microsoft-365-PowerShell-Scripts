@@ -113,7 +113,7 @@ try {
     $filter = if ($MailboxType -eq "All") {
         "(RecipientTypeDetails -eq 'RoomMailbox') -or (RecipientTypeDetails -eq 'EquipmentMailbox')"
     } else {
-        "RecipientTypeDetails -eq '$MailboxType'"
+        "RecipientTypeDetails -eq $(ConvertTo-M365OPathLiteral $MailboxType)"
     }
     
     $mailboxes = Get-Mailbox -Filter $filter -ResultSize Unlimited
