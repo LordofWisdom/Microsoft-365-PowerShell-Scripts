@@ -59,7 +59,9 @@ Write-Host "`n==================================================================
 
 # Module validation (eksikse otomatik kurulur)
 try {
-    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
+    $requiredModules = @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
+    if ($IncludePIMEligible) { $requiredModules += "Microsoft.Graph.Identity.Governance" }
+    Assert-M365Modules -Modules $requiredModules
 }
 catch {
     Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
@@ -85,13 +87,13 @@ $globalAdminCount = 0
 try {
     # Get all directory roles
     if ($RoleName) {
-        $roles = Get-MgDirectoryRole -Filter "displayName eq '$RoleName'" -All
+        $roles = @(Get-MgDirectoryRole -Filter "displayName eq '$RoleName'" -All)
     }
     elseif ($GlobalAdminsOnly) {
-        $roles = Get-MgDirectoryRole -Filter "displayName eq 'Global Administrator'" -All
+        $roles = @(Get-MgDirectoryRole -Filter "displayName eq 'Global Administrator'" -All)
     }
     else {
-        $roles = Get-MgDirectoryRole -All
+        $roles = @(Get-MgDirectoryRole -All)
     }
     
     Write-Host "Found $($roles.Count) active directory role(s). Retrieving assignments...`n" -ForegroundColor Green
@@ -104,7 +106,7 @@ try {
         
         try {
             # Get role members
-            $roleMembers = Get-MgDirectoryRoleMember -DirectoryRoleId $role.Id -All
+            $roleMembers = @(Get-MgDirectoryRoleMember -DirectoryRoleId $role.Id -All)
             
             foreach ($member in $roleMembers) {
                 try {
@@ -213,12 +215,83 @@ catch {
     Stop-M365Script -Message "Error retrieving directory roles: $_" -Quiet -ErrorRecord $_
 }
 
+# PIM-eligible assignments (-IncludePIMEligible)
+# Get-MgDirectoryRole only returns activated roles and their active members; eligible (not yet
+# activated) assignments come from roleEligibilityScheduleInstances (v1.0). RoleManagement.Read.Directory
+# (already requested) is sufficient. Learn: rbacapplication-list-roleeligibilityscheduleinstances
+$eligibleCount = 0
+$eligibleGlobalAdminCount = 0
+function Get-PrincipalField {
+    param($Principal, [string]$Name)
+    if ($null -eq $Principal) { return $null }
+    $v = Get-M365PropValue $Principal $Name
+    if ($null -ne $v -and "$v" -ne '') { return $v }
+    $ap = Get-M365PropValue $Principal 'AdditionalProperties'
+    $key = $Name.Substring(0,1).ToLowerInvariant() + $Name.Substring(1)
+    if ($ap -is [System.Collections.IDictionary] -and $ap.Contains($key)) { return $ap[$key] }
+    return $null
+}
+if ($IncludePIMEligible) {
+    Write-Host "Retrieving PIM-eligible role assignments..." -ForegroundColor Cyan
+    $eligibleInstances = @(Invoke-M365Read -Source 'PIM uygun rol atamaları (roleEligibilityScheduleInstances)' -ScriptBlock {
+        Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All -ExpandProperty 'principal','roleDefinition'
+    })
+    foreach ($inst in $eligibleInstances) {
+        $roleDef = Get-M365PropValue $inst 'RoleDefinition'
+        $eligibleRoleName = [string](Get-M365PropValue $roleDef 'DisplayName')
+        if (-not $eligibleRoleName) { $eligibleRoleName = [string](Get-M365PropValue $inst 'RoleDefinitionId') }
+        if ($RoleName -and $eligibleRoleName -ne $RoleName) { continue }
+        if ($GlobalAdminsOnly -and $eligibleRoleName -ne 'Global Administrator') { continue }
+
+        $principal = Get-M365PropValue $inst 'Principal'
+        $odataType = [string](Get-PrincipalField $principal '@odata.type')
+        $memberType = switch ($odataType) {
+            '#microsoft.graph.user'             { 'User' }
+            '#microsoft.graph.group'            { 'Group' }
+            '#microsoft.graph.servicePrincipal' { 'ServicePrincipal' }
+            default                             { 'Unknown' }
+        }
+        $upn = [string](Get-PrincipalField $principal 'UserPrincipalName')
+        if (-not $upn -and $memberType -eq 'Group') { $upn = [string](Get-PrincipalField $principal 'Mail') }
+        if ($UserPrincipalName -and $upn -ne $UserPrincipalName) { continue }
+
+        $scope = [string](Get-M365PropValue $inst 'DirectoryScopeId')
+        $endRaw = Get-M365PropValue $inst 'EndDateTime'
+        $assignmentLabel = 'Eligible (PIM)'
+        if ($scope -and $scope -ne '/') { $assignmentLabel += " · kapsam: $scope" }
+        if ($endRaw) { $assignmentLabel += " · bitiş: $(([datetime]$endRaw).ToString('yyyy-MM-dd'))" }
+
+        $eligibleCount++
+        if ($eligibleRoleName -eq 'Global Administrator') { $eligibleGlobalAdminCount++ }
+
+        $results += [PSCustomObject]@{
+            RoleName = $eligibleRoleName
+            RoleId = Get-M365PropValue $inst 'RoleDefinitionId'
+            MemberType = $memberType
+            DisplayName = Get-PrincipalField $principal 'DisplayName'
+            UserPrincipalName = if ($upn) { $upn } else { 'N/A' }
+            UserType = if ($memberType -eq 'User') { Get-PrincipalField $principal 'UserType' } else { $memberType }
+            AccountEnabled = if ($memberType -eq 'User') { Get-PrincipalField $principal 'AccountEnabled' } else { 'N/A' }
+            AssignmentType = $assignmentLabel
+            MemberId = Get-M365PropValue $inst 'PrincipalId'
+            IsPrivileged = if ($eligibleRoleName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
+            RiskLevel = if ($eligibleRoleName -eq 'Global Administrator') { "Critical" }
+                        elseif ($eligibleRoleName -match "Security|Compliance") { "High" }
+                        else { "Medium" }
+        }
+    }
+    Write-Host "Found $eligibleCount PIM-eligible assignment(s).`n" -ForegroundColor Green
+}
+
 # Export and display results
 if ($results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Privileged Role Assignment Summary:" -ForegroundColor Green
     Write-Host "  Total Role Assignments: $($results.Count)" -ForegroundColor White
     Write-Host "  Global Administrators: $globalAdminCount" -ForegroundColor Red
+    if ($IncludePIMEligible) {
+        Write-Host "  PIM-eligible assignments: $eligibleCount (Global Administrator: $eligibleGlobalAdminCount)" -ForegroundColor Yellow
+    }
     Write-Host "  User Assignments: $(@($results | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
     Write-Host "  Group-Based Assignments: $(@($results | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
     Write-Host "  Critical Risk Assignments: $(@($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count)" -ForegroundColor Red
@@ -257,12 +330,21 @@ if ($results.Count -gt 0) {
         @{ Label = 'Kritik riskli atama'; Value = $criticalCount;    Tone = $(if ($criticalCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label = 'Farklı rol sayısı';   Value = @($results | Select-Object -ExpandProperty RoleName -Unique).Count }
     )
+    $roleNotes = @('Ayrıcalıklı rol atamaları düzenli olarak gözden geçirilmeli ve en az yetki ilkesi uygulanmalıdır.')
+    if ($IncludePIMEligible) {
+        $roleSummary += @{ Label = 'PIM uygun atama'; Value = $eligibleCount; Tone = 'info' }
+        $roleSummary += @{ Label = 'Global Yönetici (PIM uygun)'; Value = $eligibleGlobalAdminCount; Tone = $(if ($eligibleGlobalAdminCount -gt 0) { 'warn' } else { 'ok' }) }
+        $roleNotes += '"Eligible (PIM)" satırları henüz etkinleştirilmemiş uygun atamalardır (roleEligibilityScheduleInstances). "Global Yönetici" kartı yalnızca aktif atamaları sayar.'
+    }
+    else {
+        $roleNotes += 'Bu rapor yalnızca aktif atamaları içerir. PIM ile uygun (eligible) atanmış yöneticileri de görmek için -IncludePIMEligible kullanın.'
+    }
     $null = Export-M365Report -Data $results `
         -Title 'Microsoft 365 Ayrıcalıklı Rol Atamaları Raporu' `
         -Subtitle 'Yönetici rollerine atanmış kullanıcı ve gruplar' `
         -BaseName 'M365_Ayricalikli_Roller' `
         -Columns $roleCols -Summary $roleSummary `
-        -Notes @('Ayrıcalıklı rol atamaları düzenli olarak gözden geçirilmeli ve en az yetki ilkesi uygulanmalıdır.') `
+        -Notes $roleNotes `
         -BadgeRules @{ RiskLevel = @{ 'Critical' = 'bad'; 'High' = 'warn'; 'Medium' = 'info' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 

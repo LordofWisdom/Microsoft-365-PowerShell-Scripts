@@ -65,6 +65,12 @@ catch {
 $script:Results = @()
 $microsoftOwned = 0
 $customOwned = 0
+$thirdPartyOwned = 0
+$unknownOwned = 0
+# Microsoft first-party tenants (Microsoft Learn: "Verify first-party Microsoft applications
+# in sign-in reports"): f8cdef31 = Microsoft Services, 72f988bf = Microsoft
+$microsoftTenantIds = @('f8cdef31-a31e-4b4a-93e4-5f571e91255a', '72f988bf-86f1-41af-91ab-2d7cd011db47')
+$ownTenantId = [string](Get-M365PropValue (Get-MgContext) 'TenantId')
 $disabledCount = 0
 
 Write-Host "Retrieving service principals..." -ForegroundColor Cyan
@@ -99,8 +105,18 @@ try {
 
         $spType = [string](Get-M365PropValue $sp 'servicePrincipalType')
         $ownerTenant = [string](Get-M365PropValue $sp 'appOwnerOrganizationId')
-        $isMicrosoft = ($ownerTenant -eq '72f988bf-86f1-41af-91ab-2d7cd011db47')
-        if ($isMicrosoft) { $microsoftOwned++ } else { $customOwned++ }
+        # Owner = Microsoft / own tenant / another tenant (third party) / not reported
+        $ownerType = if (-not $ownerTenant) { 'Bilinmiyor' }
+                     elseif ($microsoftTenantIds -contains $ownerTenant) { 'Microsoft' }
+                     elseif ($ownTenantId -and $ownerTenant -eq $ownTenantId) { 'Kurum' }
+                     elseif ($ownTenantId) { 'Üçüncü taraf' }
+                     else { 'Bilinmiyor' }
+        switch ($ownerType) {
+            'Microsoft'    { $microsoftOwned++ }
+            'Kurum'        { $customOwned++ }
+            'Üçüncü taraf' { $thirdPartyOwned++ }
+            default        { $unknownOwned++ }
+        }
 
         $isEnabled = Get-M365PropValue $sp 'accountEnabled'
         if ($isEnabled -eq $false) { $disabledCount++ }
@@ -138,7 +154,7 @@ try {
             AppId = Get-M365PropValue $sp 'appId'
             ServicePrincipalType = $spType
             AccountEnabled = $isEnabled
-            OwnerType = if ($isMicrosoft) { "Microsoft" } else { "Kurum" }
+            OwnerType = $ownerType
             DelegatedGrantCount = $grantCount
             DelegatedScopes = if ($delegatedScopes.Count -gt 0) { $delegatedScopes -join ', ' } else { 'None' }
             AppRoleCount = $appRoleCount
@@ -162,7 +178,9 @@ if ($script:Results.Count -gt 0) {
     Write-Host "Service Principal Summary:" -ForegroundColor Green
     Write-Host "  Total Service Principals: $($script:Results.Count)" -ForegroundColor White
     Write-Host "  Microsoft-owned: $microsoftOwned" -ForegroundColor White
-    Write-Host "  Custom apps: $customOwned" -ForegroundColor White
+    Write-Host "  Own tenant apps: $customOwned" -ForegroundColor White
+    Write-Host "  Third-party apps: $thirdPartyOwned" -ForegroundColor Yellow
+    Write-Host "  Owner not reported: $unknownOwned" -ForegroundColor White
     Write-Host "  With delegated grants: $withGrants" -ForegroundColor Yellow
     Write-Host "  Disabled: $disabledCount" -ForegroundColor Red
 
@@ -181,12 +199,15 @@ if ($script:Results.Count -gt 0) {
     $spSummary = @(
         @{ Label='Servis sorumlusu'; Value=$script:Results.Count },
         @{ Label='Kurum uygulaması'; Value=$customOwned; Tone='info' },
+        @{ Label='Üçüncü taraf uygulama'; Value=$thirdPartyOwned; Tone=$(if ($thirdPartyOwned -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Sahibi bilinmiyor'; Value=$unknownOwned; Tone='info' },
         @{ Label='İzinli'; Value=$withGrants; Tone=$(if ($withGrants -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
     )
     $spNotes = @(
         'Geniş temsili izinlere (ör. Mail.ReadWrite, Directory.ReadWrite.All) sahip uygulamaları düzenli gözden geçirin.',
-        'Uygulama rolleri yalnızca -IncludeAppRoles ile toplanır ve servis sorumlusu başına ek çağrı yapar.'
+        'Uygulama rolleri yalnızca -IncludeAppRoles ile toplanır ve servis sorumlusu başına ek çağrı yapar.',
+        'Sahip: Microsoft = Microsoft birinci taraf kiracıları (f8cdef31…, 72f988bf…); Kurum = bu kiracı; Üçüncü taraf = başka bir kiracı; Bilinmiyor = Graph sahip kiracı bildirmedi (ör. yönetilen kimlik, eski uygulama).'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -194,7 +215,7 @@ if ($script:Results.Count -gt 0) {
         -Subtitle 'Uygulama kimlikleri, temsili izinler ve uygulama rolleri' `
         -BaseName 'Servis_Sorumlusu_Izinleri' `
         -Columns $spCols -Summary $spSummary -Notes $spNotes `
-        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' }; OwnerType = @{ 'Microsoft' = 'info'; 'Kurum' = 'warn' } } `
+        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' }; OwnerType = @{ 'Microsoft' = 'info'; 'Kurum' = 'ok'; 'Üçüncü taraf' = 'warn'; 'Bilinmiyor' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

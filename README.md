@@ -306,15 +306,26 @@ Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "V
 | Ortak katman | Okunamayan kaynaklar rapora yansımıyordu. | `Invoke-M365Read` / `Add-M365ReadError`: rapora "Okunamayan kaynak" kartı ve notları eklenir; aynı kaynaktaki tekrarlar tek satırda sayılır. |
 | 05, 06, 09, 13, 18, 19, 27–31, 35–37, 39–42, 44, 51, 52, 54, 57, 61, 69, 74 | 56 veri okuması `-ErrorAction SilentlyContinue` ile hatayı yutuyordu. | `Invoke-M365Read` ile okunuyor; hata raporda görünür. |
 
+**Düzeltilenler (Faz 4):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 01 | `-LicenseSkuId` ile SKU GUID'i verilince rapor boş çıkıyordu. | GUID veya `SkuPartNumber` kabul edilir. |
+| 01, 02, 04, 11, 14, 22 | Tek SKU, tek posta kutusu, tek kullanıcı veya tek rol döndüğünde script `StrictMode` hatasıyla duruyordu (14'te `-RoleName` / `-GlobalAdminsOnly`). | Düzeltildi. |
+| 11 | `-UnregisteredOnly` ile özet kartları ve MFA oranı yalnızca filtrelenmiş satırlardan hesaplanıyordu. | Özet tüm incelenen kullanıcıları kapsar; tablodaki satır sayısı notta yazar. |
+| 14 | `-IncludePIMEligible` yok sayılıyordu; PIM ile uygun (eligible) yöneticiler görünmüyordu. | Uygun atamalar `Eligible (PIM)` satırı olarak eklenir (kapsam ve bitiş tarihiyle). Ek izin gerekmez. |
+| 34 | Tarih filtresi yerel saati UTC diye gönderiyordu (Türkiye'de 3 saat kayma). | UTC'ye çevrilerek gönderilir. |
+| 51 | Risk düzeyi Defender'dan değil uyumluluk durumundan uyduruluyordu ("uyumlu" cihaz = düşük risk). | Intune `partnerReportedThreatState` okunur; veri yoksa `None` (veri yok) yazar. |
+| 60 | Microsoft dışındaki her uygulama "Kurum" uygulaması sayılıyordu. | Microsoft / Kurum / Üçüncü taraf / Bilinmiyor olarak sınıflandırılır. |
+| 69 | Süre sonu ilkesi yanlış kaynaktan okunuyor, süre sonu tarihi oluşturma tarihinden hesaplanıyordu. | `groupLifecyclePolicies` ve grubun kendi `expirationDateTime` değeri kullanılır. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
 - Okunamayan veri: veri okuyan tüm `-ErrorAction SilentlyContinue` çağrıları `Invoke-M365Read`'e taşındı; okunamayan kaynak raporda "Okunamayan kaynak" kartı ve notu olarak görünür. Satır düzeyinde işaretleme yalnızca 07 ve 11'de var; diğer scriptlerde eksik satır yalnızca rapor notundan anlaşılır.
 - Sayfalama eksikleri: 07 (`Get-SPOExternalUser`, en fazla 50 kayıt), 17, 38, 08/26 (denetim günlüğü 50.000 kayıt sınırı).
 - 38: kullanımdan kalkan `Get-MessageTrace` ve `Start-HistoricalSearch` için geçersiz parametreler.
-- 14: PIM ile **uygun (eligible)** rol atamalarını göstermez.
-- 11: `-UnregisteredOnly` kullanıldığında özet kartındaki "MFA kayıtlı" sayısı filtre öncesi değerdir.
-- Bazı parametreler tanımlı olduğu hâlde kullanılmıyor (09, 11 `-PrivilegedUsersOnly`, 14 `-IncludePIMEligible`, 55, 56, 57).
+- Bazı parametreler tanımlı olduğu hâlde kullanılmıyor (09, 11 `-PrivilegedUsersOnly`, 55, 56, 57).
 - Eksik modüller çalışma anında sürüm sabitlenmeden otomatik kurulur.
 
 ## Katkıda Bulunma

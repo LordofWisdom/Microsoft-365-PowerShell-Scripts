@@ -110,7 +110,7 @@ Write-Host "Threshold: $InactiveDays days`n" -ForegroundColor Cyan
 Write-Host "Retrieving organization license SKUs..." -ForegroundColor Cyan
 
 try {
-    $subscribedSkus = Get-MgSubscribedSku -All -ErrorAction Stop
+    $subscribedSkus = @(Get-MgSubscribedSku -All -ErrorAction Stop)
     Write-Host "Retrieved $($subscribedSkus.Count) license SKU(s)." -ForegroundColor Green
     
     # Create hashtable for FAST lookups

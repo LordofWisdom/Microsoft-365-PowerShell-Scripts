@@ -35,7 +35,7 @@ param(
     [Parameter(Mandatory=$false, HelpMessage="Specific user to query")]
     [string]$UserPrincipalName,
 
-    [Parameter(Mandatory=$false, HelpMessage="Filter by license SKU ID")]
+    [Parameter(Mandatory=$false, HelpMessage="Filter by license: SKU GUID (SkuId) or SkuPartNumber (e.g. SPE_E5)")]
     [string]$LicenseSkuId,
 
     [Parameter(Mandatory=$false, HelpMessage="Include disabled user accounts")]
@@ -151,7 +151,7 @@ $skuMappings = @{
 Write-Host "Retrieving organization license SKUs..." -ForegroundColor Cyan
 
 try {
-    $subscribedSkus = Get-MgSubscribedSku -All -ErrorAction Stop
+    $subscribedSkus = @(Get-MgSubscribedSku -All -ErrorAction Stop)
     Write-Host "Retrieved $($subscribedSkus.Count) license SKU(s)." -ForegroundColor Green
 
     # Create hashtable for FAST lookups (no API calls in user loop)
@@ -221,7 +221,8 @@ try {
                     }
 
                     # Apply license filter if specified
-                    if ($LicenseSkuId -and $skuPartNumber -ne $LicenseSkuId) {
+                    # Accept either the SKU GUID (SkuId) or the SkuPartNumber (e.g. SPE_E5)
+                    if ($LicenseSkuId -and ([string]$skuId -ne $LicenseSkuId) -and ($skuPartNumber -ne $LicenseSkuId)) {
                         continue
                     }
 

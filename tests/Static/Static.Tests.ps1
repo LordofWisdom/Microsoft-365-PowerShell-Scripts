@@ -52,6 +52,11 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match 'SilentlyContinue' -and $_ -notmatch $allowed })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> OData tarih filtresinde yerel saati "Z" ile etiketlemez (Faz 4, TA-15)' -ForEach $script:ReportScripts {
+        # 'Z' bicim dizgesinde saati UTC'ye cevirmez; once ToUniversalTime() gerekir.
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match "\.ToString\(['""]yyyy-MM-ddTHH:mm:ssZ['""]\)" -and $_ -notmatch 'ToUniversalTime\(\)\.ToString' })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }

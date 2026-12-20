@@ -89,7 +89,7 @@ try {
         $users = @($users)
     }
     else {
-        $users = Get-MgUser -All -Property Id, DisplayName, UserPrincipalName, AccountEnabled, UserType -Filter "userType eq 'Member'"
+        $users = @(Get-MgUser -All -Property Id, DisplayName, UserPrincipalName, AccountEnabled, UserType -Filter "userType eq 'Member'")
     }
     
     Write-Host "Found $($users.Count) user(s). Checking MFA registration status...`n" -ForegroundColor Green
@@ -203,13 +203,16 @@ catch {
 }
 
 # Export and display results
+# Counters cover every analyzed user; $results may be filtered by -UnregisteredOnly
+$analyzedCount = $registeredCount + $unregisteredCount + $unknownCount
 if ($results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "MFA Status Analysis Summary:" -ForegroundColor Green
-    Write-Host "  Total Users Analyzed: $($results.Count)" -ForegroundColor White
+    Write-Host "  Total Users Analyzed: $analyzedCount" -ForegroundColor White
+    if ($UnregisteredOnly) { Write-Host "  Rows in report (-UnregisteredOnly): $($results.Count)" -ForegroundColor White }
     Write-Host "  Users with MFA Registered: $registeredCount" -ForegroundColor Green
     Write-Host "  Users without MFA: $unregisteredCount" -ForegroundColor Red
-    Write-Host "  MFA Registration Rate: $([math]::Round(($registeredCount / $results.Count) * 100, 2))%" -ForegroundColor White
+    Write-Host "  MFA Registration Rate: $([math]::Round(($registeredCount / $analyzedCount) * 100, 2))%" -ForegroundColor White
     Write-Host "  High Risk Users (No MFA + Enabled): $(@($results | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
     
     
@@ -238,9 +241,9 @@ if ($results.Count -gt 0) {
         @{ Name = 'RiskLevel';         Label = 'Risk' }
     )
     $highRisk = @($results | Where-Object { $_.RiskLevel -eq 'High' }).Count
-    $mfaRate  = [math]::Round(($registeredCount / $results.Count) * 100, 1)
+    $mfaRate  = [math]::Round(($registeredCount / $analyzedCount) * 100, 1)
     $mfaSummary = @(
-        @{ Label = 'İncelenen kullanıcı'; Value = $results.Count },
+        @{ Label = 'İncelenen kullanıcı'; Value = $analyzedCount },
         @{ Label = 'MFA kayıtlı';         Value = $registeredCount;   Tone = 'ok' },
         @{ Label = 'MFA kayıtsız';        Value = $unregisteredCount; Tone = $(if ($unregisteredCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label = 'MFA durumu okunamadı'; Value = $unknownCount; Tone = $(if ($unknownCount -gt 0) { 'bad' } else { 'ok' }) },
@@ -248,6 +251,7 @@ if ($results.Count -gt 0) {
         @{ Label = 'Yüksek risk (aktif + MFA yok)'; Value = $highRisk; Tone = $(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
     )
     $mfaNotes = @()
+    if ($UnregisteredOnly) { $mfaNotes += "-UnregisteredOnly: tabloda yalnızca MFA kaydı olmayan veya durumu okunamayan $($results.Count) kullanıcı var. Özet kartları incelenen tüm kullanıcıları ($analyzedCount) kapsar." }
     if ($unregisteredCount -gt 0) { $mfaNotes += 'MFA kaydı olmayan hesaplar için MFA zorunluluğu (Conditional Access / güvenlik varsayılanları) etkinleştirilmelidir.' }
 
     $null = Export-M365Report -Data $results `

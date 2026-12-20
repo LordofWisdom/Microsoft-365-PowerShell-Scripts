@@ -33,7 +33,8 @@ function Get-MgOrganization {
 # --- Lisans SKU'lari -----------------------------------------------------------
 function Get-MgSubscribedSku {
     param([switch]$All, $ErrorAction)
-    @(
+    # M365_MOCK_SINGLE_SKU=1: tek SKU'lu kiraci (tek nesne doner; StrictMode .Count sinamasi)
+    $skus = @(
         [pscustomobject]@{
             SkuId = 'a1111111-1111-1111-1111-111111111111'; SkuPartNumber = 'SPB'; ConsumedUnits = 8
             PrepaidUnits = [pscustomobject]@{ Enabled = 10; Suspended = 0; Warning = 0 }
@@ -48,6 +49,8 @@ function Get-MgSubscribedSku {
             ServicePlans = @()
         }
     )
+    if ($env:M365_MOCK_SINGLE_SKU -eq '1') { return $skus[0] }
+    $skus
 }
 
 # --- Kullanicilar ---------------------------------------------------------------
@@ -119,7 +122,7 @@ function Get-MgUser {
 function Get-MgGroup {
     param($GroupId, $Filter, [switch]$All, $Property, $ErrorAction)
     $allGroups = @(
-        [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); Visibility = 'Private' },
+        [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); ExpirationDateTime = (Get-Date).AddDays(20); Visibility = 'Private' },
         [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
     )
     if ($GroupId) { return @($allGroups | Where-Object { $_.Id -eq $GroupId }) }
@@ -135,6 +138,25 @@ function Get-MgDirectoryRole {
     )
     if ($Filter -and $Filter -match "Global Administrator") { return @($allRoles | Where-Object { $_.DisplayName -eq 'Global Administrator' }) }
     return $allRoles
+}
+# PIM uygun atamalar (v1.0 roleEligibilityScheduleInstances, $expand=principal,roleDefinition).
+# Gercek SDK'da Principal bir directoryObject'tir; ayrintilar AdditionalProperties sozlugundedir.
+function Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance {
+    param([switch]$All, $Filter, $ExpandProperty, $Property, $ErrorAction)
+    @(
+        [pscustomobject]@{
+            Id = 'elig-1'; PrincipalId = '2'; RoleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'
+            DirectoryScopeId = '/'; MemberType = 'Direct'; StartDateTime = (Get-Date).AddDays(-30); EndDateTime = (Get-Date).AddDays(335)
+            Principal = [pscustomobject]@{ Id = '2'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Mehmet Demir'; userPrincipalName = 'mehmet@contoso.com'; userType = 'Member'; accountEnabled = $true } }
+            RoleDefinition = [pscustomobject]@{ Id = '62e90394-69f5-4237-9190-012177145e10'; DisplayName = 'Global Administrator'; TemplateId = '62e90394-69f5-4237-9190-012177145e10' }
+        },
+        [pscustomobject]@{
+            Id = 'elig-2'; PrincipalId = '3'; RoleDefinitionId = 'fe930be7-5e62-47db-91af-98c3a49a38b1'
+            DirectoryScopeId = '/administrativeUnits/au-1'; MemberType = 'Direct'; StartDateTime = (Get-Date).AddDays(-10); EndDateTime = $null
+            Principal = [pscustomobject]@{ Id = '3'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Zeynep Kaya'; userPrincipalName = 'zeynep@contoso.com'; userType = 'Member'; accountEnabled = $true } }
+            RoleDefinition = [pscustomobject]@{ Id = 'fe930be7-5e62-47db-91af-98c3a49a38b1'; DisplayName = 'User Administrator'; TemplateId = 'fe930be7-5e62-47db-91af-98c3a49a38b1' }
+        }
+    )
 }
 function Get-MgDirectoryRoleMember {
     param($DirectoryRoleId, [switch]$All, $Property, $ErrorAction)
@@ -157,6 +179,10 @@ function Get-MgGroupSetting {
             [pscustomobject]@{ Name = 'GroupLifetimeInDays'; Value = '180' }
         )
     })
+}
+function Get-MgGroupLifecyclePolicy {
+    param($GroupLifecyclePolicyId, [switch]$All, $Property, $ErrorAction)
+    @([pscustomobject]@{ Id = 'glp-1'; GroupLifetimeInDays = 180; ManagedGroupTypes = 'All'; AlternateNotificationEmails = 'it@contoso.com' })
 }
 function Get-MgUserMemberOf {
     param($UserId, [switch]$All, $Property, $ErrorAction)
@@ -974,7 +1000,7 @@ function Get-MgDeviceManagementManagedDevice {
             Model = 'ThinkPad T14'; Manufacturer = 'Lenovo'; SerialNumber = 'SN001'
             LastSyncDateTime = (Get-Date).AddHours(-2); EnrolledDateTime = (Get-Date).AddDays(-200)
             ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $false; JailBroken = $null
-            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'windowsAzureADJoin'
+            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'windowsAzureADJoin'; PartnerReportedThreatState = 'secured'
         },
         [pscustomobject]@{
             Id = 'dev-2'; DeviceName = 'iPhone-MEHMET'; UserPrincipalName = 'mehmet@contoso.com'
@@ -982,7 +1008,7 @@ function Get-MgDeviceManagementManagedDevice {
             Model = 'iPhone 13'; Manufacturer = 'Apple'; SerialNumber = 'SN002'
             LastSyncDateTime = (Get-Date).AddDays(-65); EnrolledDateTime = (Get-Date).AddDays(-300)
             ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $true; JailBroken = $false
-            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'appleBulkWithUser'
+            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'appleBulkWithUser'; PartnerReportedThreatState = 'highSeverity'
         },
         [pscustomobject]@{
             Id = 'dev-3'; DeviceName = 'Android-Zeynep'; UserPrincipalName = 'zeynep@contoso.com'
@@ -1080,9 +1106,11 @@ function Invoke-MgGraphRequest {
     }
     if ($Uri -like '*servicePrincipals*') {
         return Wrap(@(
-            [pscustomobject]@{ id = 'sp-1'; appId = '00000003-0000-0000-c000-000000000000'; displayName = 'Microsoft Graph'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = '72f988bf-86f1-41af-91ab-2d7cd011db47' },
+            [pscustomobject]@{ id = 'sp-1'; appId = '00000003-0000-0000-c000-000000000000'; displayName = 'Microsoft Graph'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = 'f8cdef31-a31e-4b4a-93e4-5f571e91255a' },
             [pscustomobject]@{ id = 'sp-2'; appId = 'appid-1'; displayName = 'Satış API'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = '11111111-2222-3333-4444-555555555555' },
-            [pscustomobject]@{ id = 'sp-3'; appId = 'appid-2'; displayName = 'Eski Entegrasyon'; servicePrincipalType = 'Application'; accountEnabled = $false; appOwnerOrganizationId = '11111111-2222-3333-4444-555555555555' }
+            [pscustomobject]@{ id = 'sp-3'; appId = 'appid-2'; displayName = 'Eski Entegrasyon'; servicePrincipalType = 'Application'; accountEnabled = $false; appOwnerOrganizationId = '11111111-2222-3333-4444-555555555555' },
+            [pscustomobject]@{ id = 'sp-4'; appId = 'appid-3'; displayName = 'Harici CRM Bağlayıcısı'; servicePrincipalType = 'Application'; accountEnabled = $true; appOwnerOrganizationId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' },
+            [pscustomobject]@{ id = 'sp-5'; appId = 'appid-4'; displayName = 'vm-otomasyon (yönetilen kimlik)'; servicePrincipalType = 'ManagedIdentity'; accountEnabled = $true; appOwnerOrganizationId = $null }
         ))
     }
     if ($Uri -like '*security/secureScores*') {

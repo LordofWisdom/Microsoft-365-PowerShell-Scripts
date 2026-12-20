@@ -84,6 +84,7 @@ $script:Results = @()
 $highRiskCount = 0
 $mediumRiskCount = 0
 $lowRiskCount = 0
+$noRiskDataCount = 0
 $activeThreatsCount = 0
 
 # Retrieve devices
@@ -111,18 +112,25 @@ try {
             $complianceState = [string](Get-M365PropValue $device 'ComplianceState')
             $operatingSystem = [string](Get-M365PropValue $device 'OperatingSystem')
 
-            # Use real risk level from Defender integration when available
-            $deviceRisk = [string](Get-M365PropValue $device 'RiskLevel')
-            if ([string]::IsNullOrWhiteSpace($deviceRisk) -or $deviceRisk -eq 'unknown') {
-                if ($complianceState -eq "noncompliant") { $deviceRisk = "High" }
-                elseif ($complianceState -eq "inGracePeriod") { $deviceRisk = "Medium" }
-                else { $deviceRisk = "Low" }
+            # managedDevice (v1.0) has no riskLevel property. The documented threat signal is
+            # partnerReportedThreatState, set only when a Mobile Threat Defense partner (e.g. Defender
+            # for Endpoint via the Intune connector) reports for the device. Risk is NOT derived from
+            # compliance: a compliant device without threat data is reported as 'None' (no data).
+            $threatState = [string](Get-M365PropValue $device 'PartnerReportedThreatState')
+            $deviceRisk = switch ($threatState) {
+                'highSeverity'   { 'High' }
+                'compromised'    { 'High' }
+                'mediumSeverity' { 'Medium' }
+                'lowSeverity'    { 'Low' }
+                'secured'        { 'Low' }
+                default          { 'None' }
             }
 
             switch ($deviceRisk) {
                 "High" { $highRiskCount++ }
                 "Medium" { $mediumRiskCount++ }
                 "Low" { $lowRiskCount++ }
+                default { $noRiskDataCount++ }
             }
 
             # Filter by risk level
@@ -171,6 +179,7 @@ try {
                 DeviceName = Get-M365PropValue $device 'DeviceName'
                 DeviceId = Get-M365PropValue $device 'Id'
                 RiskScore = $deviceRisk
+                PartnerThreatState = if ($threatState) { $threatState } else { 'unknown' }
                 ComplianceState = $complianceState
                 OSPlatform = $operatingSystem
                 OSVersion = Get-M365PropValue $device 'OsVersion'
@@ -206,6 +215,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  High Risk Devices: $highRiskCount" -ForegroundColor Red
     Write-Host "  Medium Risk Devices: $mediumRiskCount" -ForegroundColor Yellow
     Write-Host "  Low Risk Devices: $lowRiskCount" -ForegroundColor Green
+    Write-Host "  No threat data (no MTD partner report): $noRiskDataCount" -ForegroundColor White
     Write-Host "  Devices with Active Threats: $activeThreatsCount" -ForegroundColor Red
     Write-Host "  Inactive Devices (>$InactiveDays days): $(@($script:Results | Where-Object { $_.IsInactive -eq $true }).Count)" -ForegroundColor Yellow
 
@@ -213,6 +223,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='DeviceName'; Label='Cihaz adı' },
         @{ Name='DeviceId'; Label='Cihaz kimliği' },
         @{ Name='RiskScore'; Label='Risk düzeyi' },
+        @{ Name='PartnerThreatState'; Label='MTD tehdit durumu' },
         @{ Name='ComplianceState'; Label='Uyumluluk' },
         @{ Name='OSPlatform'; Label='Platform' },
         @{ Name='OSVersion'; Label='Sürüm' },
@@ -232,10 +243,12 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Cihaz'; Value=$script:Results.Count },
         @{ Label='Yüksek risk'; Value=$highRiskCount; Tone=$(if ($highRiskCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Risk verisi yok'; Value=$noRiskDataCount; Tone=$(if ($noRiskDataCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Aktif tehdit'; Value=$activeThreatsCount; Tone=$(if ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
     )
     $defNotes = @(
-        'Risk düzeyi Defender for Endpoint entegrasyonu varsa gerçek risk derecesinden, yoksa uyumluluk durumundan türetilir.',
+        'Risk düzeyi Intune managedDevice.partnerReportedThreatState alanından okunur; bu alan yalnızca bir Mobile Threat Defense ortağı (ör. Intune bağlayıcısı üzerinden Defender for Endpoint) cihaz için bilgi bildirdiğinde dolar. Risk uyumluluk durumundan türetilmez.',
+        '"None" = cihaz için tehdit verisi yok; bu "risk yok" anlamına gelmez. Uyumluluk durumu ayrı sütundadır.',
         'Tehdit verileri yalnızca -IncludeVulnerabilities ile Windows cihazlar için alınır; Defender lisansı gerekir.'
     )
 
