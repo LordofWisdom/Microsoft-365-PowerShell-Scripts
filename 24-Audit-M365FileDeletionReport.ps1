@@ -108,7 +108,8 @@ try {
     $searchParams = @{
         StartDate = $StartDate
         EndDate = $EndDate
-        Operations = "FileDeleted,FileRecycled"
+        # Learn "Audit log activities" (File and page activities)
+        Operations = @('FileDeleted', 'FileRecycled', 'FileDeletedFirstStageRecycleBin', 'FileDeletedSecondStageRecycleBin')
         RecordType = "SharePointFileOperation"
         ResultSize = 5000
     }
@@ -118,7 +119,8 @@ try {
     }
     
     if ($SiteUrl) {
-        $searchParams.Add("SiteIds", $SiteUrl)
+        # -SiteIds site GUID'i bekler; URL ile kisitlama ObjectIds + '*' ile yapilir (Learn: Search-UnifiedAuditLog -ObjectIds)
+        $searchParams.Add("ObjectIds", @(($SiteUrl.TrimEnd('/')) + '/*'))
     }
     
     $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (dosya silme)').Records)

@@ -22,6 +22,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Düzeltilenler
+- 21: denetim günlüğünde gerçek işlem adları (`Change user license.`, `Add member to role.` …) aranıyor; önceden Msol cmdlet adları aranıyordu.
+- 24: dosya silme işlemleri dizi olarak gönderiliyor, geri dönüşüm kutusu aşamaları dahil; `-SiteUrl` `ObjectIds` ile filtreliyor (önceden GUID bekleyen `SiteIds`).
+- 26: Defender algılamaları `RecordType` (`ThreatIntelligence`, `ThreatIntelligenceUrl`, `ThreatIntelligenceAtpContent`) ile okunuyor; `-RecipientAddress` alıcılara uygulanıyor.
 - 07, 17, 38, 08, 21, 24, 25, 26: sayfalama; sonuçlar ilk sayfada sessizce kesilmiyor. Sınıra ulaşılırsa rapor "eksik sonuç" olarak işaretlenir.
 - 38: `Get-MessageTraceV2`'ye geçildi; 10 günden uzun aralıkta kiracıda geçmiş arama işi (`Start-HistoricalSearch`) başlatılmıyor.
 - 01: `-LicenseSkuId` SKU GUID'i ile boş rapor veriyordu; artık GUID veya `SkuPartNumber` kabul edilir.

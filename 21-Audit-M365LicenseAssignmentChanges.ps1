@@ -108,7 +108,9 @@ try {
     $searchParams = @{
         StartDate = $StartDate
         EndDate = $EndDate
-        Operations = "Add-MsolRoleMember,Remove-MsolRoleMember,Set-MsolUserLicense"
+        # Learn "Audit log activities" (User / Role administration). Islem adlari nokta ile biter.
+        # Onceden Msol cmdlet adlari tek bir virgullu dize olarak veriliyordu: hicbir kayitla eslesmezdi.
+        Operations = @('Change user license.', 'Set license properties.', 'Add member to role.', 'Remove member from role.')
         ResultSize = 5000
     }
     
