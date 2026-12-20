@@ -350,6 +350,142 @@ function Initialize-M365ReportDirectory {
 }
 
 # --------------------------------------------------------------------------------
+# Maskeleme (IP-15 / SA-09): M365_REPORT_REDACT=1 ise UPN/e-posta adresleri ve IP
+# adresleri rapora yazilmadan once maskelenir. Varsayilan kapali.
+#   - E-posta/UPN: yerel kisim rapor icinde tutarli takma ad olur (kisi-0001@alan.adi).
+#   - IPv4: son iki oktet (203.0.x.x); IPv6: ilk iki gruptan sonrasi (2001:db8::x).
+#   - Gorunen adlar, dosya/site adlari ve rapor ust bilgisi (calistiran hesap) maskelenmez.
+# --------------------------------------------------------------------------------
+$script:M365RedactActive = $false
+$script:M365RedactMap = @{}
+$script:M365EmailRegex = New-Object System.Text.RegularExpressions.Regex "(?<![A-Za-z0-9._%+'#-])[A-Za-z0-9._%+'#-]+@((?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,})"
+$script:M365Ipv4Regex  = New-Object System.Text.RegularExpressions.Regex '(?<![\w./])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])'
+$script:M365Ipv6Regex  = New-Object System.Text.RegularExpressions.Regex '(?<![\w:.])(?=[0-9A-Fa-f]*:[0-9A-Fa-f]*:)[0-9A-Fa-f:]+(?:%\w+)?(?![\w:.])'
+
+function Test-M365RedactionEnabled {
+    return (([string]$env:M365_REPORT_REDACT).Trim() -in @('1', 'true'))
+}
+
+function Reset-M365Redaction {
+    # Her rapor takma ad numaralamasina bastan baslar.
+    $script:M365RedactMap = @{}
+}
+
+function Protect-M365Text {
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    if ($null -eq $script:M365RedactMap) { Reset-M365Redaction }
+
+    $t = $script:M365EmailRegex.Replace($Text, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m)
+        $key = $m.Value.ToLowerInvariant()
+        if (-not $script:M365RedactMap.ContainsKey($key)) {
+            $script:M365RedactMap[$key] = 'kisi-{0:D4}' -f ($script:M365RedactMap.Count + 1)
+        }
+        return $script:M365RedactMap[$key] + '@' + $m.Groups[1].Value
+    })
+    $t = $script:M365Ipv4Regex.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m)
+        foreach ($i in 1..4) { if ([int]$m.Groups[$i].Value -gt 255) { return $m.Value } }
+        return '{0}.{1}.x.x' -f $m.Groups[1].Value, $m.Groups[2].Value
+    })
+    $t = $script:M365Ipv6Regex.Replace($t, [System.Text.RegularExpressions.MatchEvaluator] {
+        param($m)
+        $ip = $null
+        if (-not [System.Net.IPAddress]::TryParse($m.Value, [ref]$ip) -or
+            $ip.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) { return $m.Value }
+        $b = $ip.GetAddressBytes()
+        return '{0:x}:{1:x}::x' -f (([int]$b[0] -shl 8) -bor $b[1]), (([int]$b[2] -shl 8) -bor $b[3])
+    })
+    return $t
+}
+
+# --------------------------------------------------------------------------------
+# Eski rapor temizligi (IP-15): M365_REPORT_RETENTION_DAYS=N ise rapor klasorundeki,
+# AYNI rapor adini ve zaman damgasi desenini tasiyan, N gunden eski dosyalar listelenir.
+# Yalnizca etkilesimli onayla, yerel sabit diskte Geri Donusum Kutusu'na tasinir.
+# Etkilesimsiz calismada, ag paylasiminda veya cikarilabilir surucude hicbir dosya silinmez.
+# --------------------------------------------------------------------------------
+function ConvertTo-M365FileStem {
+    param([string]$BaseName)
+    return ($BaseName -replace '[\\/:*?"<>|\s]', '_')
+}
+
+function Get-M365OldReportFile {
+    param([string]$Directory, [string]$BaseName, [int]$Days)
+    $rx = '^' + [regex]::Escape((ConvertTo-M365FileStem $BaseName)) + '_(\d{4}-\d{2}-\d{2}_\d{4})\.(html|xlsx|csv)$'
+    $cutoff = (Get-Date).AddDays(-$Days)
+    foreach ($f in @(Get-ChildItem -LiteralPath $Directory -File -ErrorAction Stop)) {
+        $m = [regex]::Match($f.Name, $rx, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        if (-not $m.Success) { continue }
+        $stamp = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($m.Groups[1].Value, 'yyyy-MM-dd_HHmm', [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::None, [ref]$stamp)) { continue }
+        # Hem addaki zaman damgasi hem de degistirilme tarihi eski olmali.
+        if ($stamp -lt $cutoff -and $f.LastWriteTime -lt $cutoff) { $f }
+    }
+}
+
+function Remove-M365ReportFile {
+    # Kalici silme yok: dosya Geri Donusum Kutusu'na tasinir.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path,
+        [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+        [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+}
+
+function Invoke-M365ReportRetention {
+    param([string]$Directory, [string]$BaseName, [string]$Days, [switch]$Interactive)
+    $n = 0
+    if (-not [int]::TryParse(([string]$Days).Trim(), [ref]$n) -or $n -lt 1 -or $n -gt 3650) {
+        Write-Host "  Uyarı: M365_REPORT_RETENTION_DAYS geçersiz ('$Days'); 1-3650 arası gün sayısı olmalı. Eski rapor temizliği yapılmadı." -ForegroundColor Yellow
+        return
+    }
+
+    $full = [System.IO.Path]::GetFullPath($Directory)
+    $root = [System.IO.Path]::GetPathRoot($full)
+    $local = $false
+    if ($root -and -not $root.StartsWith('\\')) {
+        try { $local = ((New-Object System.IO.DriveInfo $root).DriveType -eq [System.IO.DriveType]::Fixed) }
+        catch { Write-Verbose "Invoke-M365ReportRetention: surucu turu okunamadi: $($_.Exception.Message)" }
+    }
+    if (-not $local) {
+        Write-Host "  Eski rapor temizliği atlandı: $Directory yerel sabit diskte değil (ağ paylaşımı veya çıkarılabilir sürücü). Orada Geri Dönüşüm Kutusu olmadığından dosyalar kalıcı silinirdi." -ForegroundColor Yellow
+        return
+    }
+
+    $old = @()
+    try { $old = @(Get-M365OldReportFile -Directory $full -BaseName $BaseName -Days $n) }
+    catch {
+        Write-Host "  Uyarı: eski raporlar listelenemedi ($full): $($_.Exception.Message)" -ForegroundColor Yellow
+        return
+    }
+    if ($old.Count -eq 0) { return }
+
+    Write-Host ''
+    Write-Host ("  {0} eski rapor dosyası bulundu ({1} günden eski, '{2}' raporu, {3}):" -f $old.Count, $n, (ConvertTo-M365FileStem $BaseName), $full) -ForegroundColor Yellow
+    foreach ($f in @($old | Select-Object -First 10)) { Write-Host "    $($f.Name)" -ForegroundColor White }
+    if ($old.Count -gt 10) { Write-Host "    ... ve $($old.Count - 10) dosya daha" -ForegroundColor White }
+
+    if (-not $Interactive) {
+        Write-Host '  Etkileşimsiz çalışma: dosyalar silinmedi. Temizlemek için scripti etkileşimli çalıştırın.' -ForegroundColor Yellow
+        return
+    }
+    $a = Read-Host "  Bu dosyalar Geri Dönüşüm Kutusu'na taşınsın mı? (E/H, Enter = Hayır)"
+    if ([string]::IsNullOrWhiteSpace($a) -or $a -notmatch '^[EeYy]') {
+        Write-Host '  Dosyalara dokunulmadı.' -ForegroundColor White
+        return
+    }
+    $moved = 0
+    foreach ($f in $old) {
+        try { Remove-M365ReportFile -Path $f.FullName; $moved++ }
+        catch { Write-Host "  Taşınamadı: $($f.Name): $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
+    Write-Host "  $moved dosya Geri Dönüşüm Kutusu'na taşındı." -ForegroundColor Green
+}
+
+# --------------------------------------------------------------------------------
 # Kaydetme konumu: parametre > env > (NoPrompt) > menu
 # --------------------------------------------------------------------------------
 function Resolve-M365OutputDirectory {
@@ -477,6 +613,12 @@ function ConvertTo-M365Cell {
     else {
         $cell.Text = [string]$Value
         $cell.Sort = $cell.Text
+    }
+    # Maskeleme yalnizca Export-M365Report suresince ve metin hucrelerinde (IP-15 / SA-09).
+    if ($script:M365RedactActive -and $cell.Kind -eq 's') {
+        $cell.Text = Protect-M365Text $cell.Text
+        $cell.Sort = $cell.Text
+        $cell.Raw  = Protect-M365Text $cell.Raw
     }
     return $cell
 }
@@ -1439,29 +1581,65 @@ function Export-M365Report {
     $cols = ConvertTo-M365ColumnList -Columns $Columns -Data $Data
     $meta = Get-M365ReportMeta -User $dest.User -TenantInfo (Get-M365TenantInfo)
     $stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
-    $stem  = ($BaseName -replace '[\\/:*?"<>|\s]', '_')
+    $stem  = ConvertTo-M365FileStem $BaseName
     $result = [ordered]@{ Directory = $dir; Html = $null; Xlsx = $null; Csv = $null }
 
-    if ($Formats -contains 'Html') {
-        $p = Join-Path $dir "$stem`_$stamp.html"
-        Write-M365HtmlReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
-        $result.Html = $p
+    # Maskeleme (IP-15 / SA-09): yalnizca dosyalar yazilirken acik.
+    $redact = Test-M365RedactionEnabled
+    try {
+        if ($redact) {
+            Reset-M365Redaction
+            $script:M365RedactActive = $true
+            $Title    = Protect-M365Text $Title
+            $Subtitle = Protect-M365Text $Subtitle
+            $Notes    = @(@($Notes) | Where-Object { $_ } | ForEach-Object { Protect-M365Text $_ }) +
+                @('Maskeleme açık (M365_REPORT_REDACT): UPN/e-posta adresleri bu rapor içinde tutarlı takma adlarla (kisi-0001@alan.adi), IP adresleri kısmen (203.0.x.x) gösterilir. Görünen adlar, dosya/site adları ve rapor üst bilgisindeki çalıştıran hesap maskelenmez; rapor yine gizli veridir.')
+            $meta = @($meta) + , @('Maskeleme', 'Açık (UPN/e-posta ve IP)')
+            Write-Host '  Maskeleme açık: UPN/e-posta ve IP adresleri raporda maskelenecek.' -ForegroundColor White
+        }
+
+        if ($Formats -contains 'Html') {
+            $p = Join-Path $dir "$stem`_$stamp.html"
+            Write-M365HtmlReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
+            $result.Html = $p
+        }
+        if ($Formats -contains 'Xlsx') {
+            $p = Join-Path $dir "$stem`_$stamp.xlsx"
+            Write-M365XlsxReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
+            $result.Xlsx = $p
+        }
+        if ($Formats -contains 'Csv') {
+            $p = Join-Path $dir "$stem`_$stamp.csv"
+            $names = @($cols | ForEach-Object { $_['Name'] })
+            $csvRows = if ($redact) {
+                foreach ($row in @($Data)) {
+                    $o = [ordered]@{}
+                    foreach ($nm in $names) {
+                        $v = Get-M365PropValue $row $nm
+                        $c = ConvertTo-M365Cell $v
+                        $o[$nm] = if ($c.Kind -eq 's') { $c.Text } else { $v }
+                    }
+                    [pscustomobject]$o
+                }
+            } else { @($Data) | Select-Object -Property $names }
+            @($csvRows) | Export-Csv -LiteralPath $p -NoTypeInformation -Encoding UTF8
+            $result.Csv = $p
+        }
     }
-    if ($Formats -contains 'Xlsx') {
-        $p = Join-Path $dir "$stem`_$stamp.xlsx"
-        Write-M365XlsxReport -Path $p -Title $Title -Subtitle $Subtitle -Columns $cols -Data $Data -Summary $Summary -BadgeRules $BadgeRules -Meta $meta -Notes $Notes
-        $result.Xlsx = $p
-    }
-    if ($Formats -contains 'Csv') {
-        $p = Join-Path $dir "$stem`_$stamp.csv"
-        @($Data) | Select-Object -Property ($cols | ForEach-Object { $_['Name'] }) | Export-Csv -LiteralPath $p -NoTypeInformation -Encoding UTF8
-        $result.Csv = $p
+    finally {
+        $script:M365RedactActive = $false
     }
 
     Write-Host ''
     Write-Host '  Rapor dosyaları oluşturuldu:' -ForegroundColor Green
     Write-Host "    Klasör : $dir" -ForegroundColor White
     foreach ($k in @('Html', 'Xlsx', 'Csv')) { if ($result[$k]) { Write-Host ("    {0,-6} : {1}" -f $k.ToUpper(), (Split-Path $result[$k] -Leaf)) -ForegroundColor White } }
+
+    # Eski rapor temizligi (IP-15): yalnizca M365_REPORT_RETENTION_DAYS verildiyse.
+    if (-not [string]::IsNullOrWhiteSpace($env:M365_REPORT_RETENTION_DAYS)) {
+        Invoke-M365ReportRetention -Directory $dir -BaseName $BaseName -Days $env:M365_REPORT_RETENTION_DAYS `
+            -Interactive:(-not $NoPrompt -and [Environment]::UserInteractive)
+    }
 
     if (-not $NoOpen -and -not $NoPrompt -and [Environment]::UserInteractive -and $result.Html) {
         $a = Read-Host '  HTML raporu şimdi açılsın mı? (E/H, Enter = Evet)'

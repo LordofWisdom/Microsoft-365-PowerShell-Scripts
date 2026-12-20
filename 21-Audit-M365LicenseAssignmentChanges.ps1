@@ -138,7 +138,6 @@ try {
                 Workload = Get-M365PropValue $auditData 'Workload'
                 ClientIP = Get-M365PropValue $auditData 'ClientIP'
                 ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
-                AuditDataJson = $record.AuditData
             }
         }
         catch {

@@ -182,7 +182,6 @@ try {
                 UserAgent = Get-M365PropValue $auditData 'UserAgent'
                 ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
                 Parameters = if ($params) { ($params | ConvertTo-Json -Compress) } else { "N/A" }
-                AuditDataJson = $record.AuditData
             }
         }
         catch {

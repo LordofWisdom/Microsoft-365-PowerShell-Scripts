@@ -84,6 +84,10 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bSearch-UnifiedAuditLog\b' })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> ham denetim JSON''unu (AuditData) rapor nesnesine koymaz (Faz 5.1b, SA-09)' -ForEach $script:ReportScripts {
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '=\s*\$\w+\.AuditData\s*;?\s*$' -or $_ -match '\bAuditDataJson\b') })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }
