@@ -2,6 +2,7 @@
 ====================================================================================
 Script Name: Get-M365MFAStatusReport.ps1
 Description: Multi-Factor Authentication status and enforcement report
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 ====================================================================================
 
 SCRIPT HIGHLIGHTS:
@@ -59,8 +60,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
@@ -71,8 +71,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 

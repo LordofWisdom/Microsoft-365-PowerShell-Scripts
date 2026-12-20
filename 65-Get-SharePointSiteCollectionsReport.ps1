@@ -53,8 +53,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
@@ -63,8 +62,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving site collections..." -ForegroundColor Cyan
@@ -115,7 +113,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

@@ -81,8 +81,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
@@ -93,7 +92,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: ExchangeOnlineManagement modulunu guncelleyin." -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 

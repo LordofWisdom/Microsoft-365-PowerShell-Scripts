@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph (Intune)..." -ForegroundColor Cyan
@@ -69,8 +68,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving managed devices..." -ForegroundColor Cyan
@@ -129,7 +127,7 @@ try {
 catch {
     Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving devices: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

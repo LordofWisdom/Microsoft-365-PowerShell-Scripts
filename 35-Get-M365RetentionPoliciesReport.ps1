@@ -58,8 +58,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Security & Compliance Center..." -ForegroundColor Cyan
@@ -68,8 +67,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 function Test-M365RetentionLocation {
@@ -155,7 +153,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

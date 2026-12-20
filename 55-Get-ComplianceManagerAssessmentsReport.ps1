@@ -67,7 +67,7 @@ if (-not $Experimental) {
     Write-Host "permission could not be verified in Microsoft Graph documentation or SDK metadata." -ForegroundColor Yellow
     Write-Host "Use the Microsoft Purview portal (Compliance Manager) for the compliance score." -ForegroundColor Yellow
     Write-Host "To try anyway (unsupported), run again with -Experimental." -ForegroundColor Gray
-    exit 1
+    Stop-M365Script -Message "This report is DISABLED (run with -Experimental to try anyway)." -Quiet
 }
 Write-Host "WARNING: Running in -Experimental mode; endpoint and permission are unverified." -ForegroundColor Yellow
 
@@ -75,8 +75,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -85,8 +84,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
@@ -127,7 +125,7 @@ try {
 catch {
     Write-Host "Error retrieving compliance score: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving compliance score: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

@@ -80,8 +80,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Users", "Microsoft.Graph.Identity.DirectoryManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host ""
@@ -94,8 +93,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # License SKU friendly name mapping
@@ -167,7 +165,7 @@ catch {
     Write-Host "Error retrieving license SKUs: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Ensure you have Directory.Read.All permissions." -ForegroundColor Yellow
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error retrieving license SKUs: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Retrieve users
@@ -266,7 +264,7 @@ catch {
     Write-Host "Error retrieving or processing users: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Processing Users" -Completed
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error retrieving or processing users: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

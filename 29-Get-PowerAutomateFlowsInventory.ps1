@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.PowerApps.Administration.PowerShell")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -73,8 +72,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve flows
@@ -167,8 +165,7 @@ try {
     Write-Progress -Activity "Processing Flows" -Completed
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export

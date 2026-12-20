@@ -85,8 +85,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Users", "Microsoft.Graph.Reports", "Microsoft.Graph.Identity.DirectoryManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host ""
@@ -99,8 +98,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Calculate threshold date
@@ -257,7 +255,7 @@ catch {
     Write-Host "Error retrieving or analyzing users: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Analyzing User Activity" -Completed
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error retrieving or analyzing users: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

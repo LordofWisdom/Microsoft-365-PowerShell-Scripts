@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to SharePoint Online
@@ -73,8 +72,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Determine sites to check
@@ -158,7 +156,7 @@ try {
 catch {
     Write-Host "Error retrieving sites or sharing information: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving sites or sharing information: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

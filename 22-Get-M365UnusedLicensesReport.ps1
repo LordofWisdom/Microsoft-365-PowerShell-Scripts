@@ -68,8 +68,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
@@ -80,8 +79,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 
@@ -189,7 +187,7 @@ try {
 catch {
     Write-Host "Error: $_" -ForegroundColor Red
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error: $_" -Quiet -ErrorRecord $_
 }
 
 # Export

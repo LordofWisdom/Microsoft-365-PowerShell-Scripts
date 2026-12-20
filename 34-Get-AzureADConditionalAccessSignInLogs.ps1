@@ -66,14 +66,12 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Reports")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Invalid date range." -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: Invalid date range."
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -82,8 +80,7 @@ try {
     $context = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Directory.Read.All")
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve sign-in logs
@@ -179,7 +176,7 @@ try {
 catch {
     Write-Host "Error: $_" -ForegroundColor Red
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error: $_" -Quiet -ErrorRecord $_
 }
 
 # Export

@@ -1,7 +1,7 @@
 ﻿<#
 ====================================================================================
 Script Name: 16-Get-M365MailFlowRulesReport.ps1
-Description: Production-ready M365 reporting script
+Description: M365 reporting script (pre-release)
 Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
@@ -73,7 +72,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Retrieve transport rules
@@ -192,8 +191,7 @@ try {
     Write-Progress -Activity "Processing Mail Flow Rules" -Completed
 }
 catch {
-    Write-Host "Error retrieving transport rules: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving transport rules: $_" -ErrorRecord $_
 }
 
 # Export and display results

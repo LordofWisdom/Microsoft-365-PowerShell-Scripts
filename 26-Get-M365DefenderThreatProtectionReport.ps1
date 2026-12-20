@@ -63,8 +63,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate date range
@@ -92,8 +91,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve threat protection data
@@ -242,8 +240,7 @@ try {
     }
 }
 catch {
-    Write-Host "Error retrieving threat protection data: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving threat protection data: $_" -ErrorRecord $_
 }
 
 # Export and display results

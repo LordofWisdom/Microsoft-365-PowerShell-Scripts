@@ -1,7 +1,7 @@
 ﻿<#
 ====================================================================================
 Script Name: 8-Search-M365UnifiedAuditLog.ps1
-Description: Production-ready M365 reporting script
+Description: M365 reporting script (pre-release)
 Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
@@ -73,8 +73,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate date range
@@ -107,7 +106,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Build search parameters
@@ -193,8 +192,7 @@ try {
     Write-Host "Search completed. Found $totalRecords total audit records.`n" -ForegroundColor Green
 }
 catch {
-    Write-Host "Error searching audit log: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error searching audit log: $_" -ErrorRecord $_
 }
 
 # Export and display results

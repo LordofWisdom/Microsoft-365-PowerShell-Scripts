@@ -56,8 +56,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect
@@ -67,8 +66,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $graphBase = 'https://graph.microsoft.com/v1.0/deviceAppManagement'
@@ -189,8 +187,7 @@ try {
     Write-Host "Found $($script:Results.Count) app protection policy/policies.`n" -ForegroundColor Green
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export

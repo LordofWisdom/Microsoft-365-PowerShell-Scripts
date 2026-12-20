@@ -68,8 +68,7 @@ try {
     Assert-M365Modules -Modules $requiredModules
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph
@@ -79,8 +78,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving guest users..." -ForegroundColor Cyan
@@ -158,7 +156,7 @@ try {
 catch {
     Write-Host "Error retrieving guest users: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving guest users: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
