@@ -225,7 +225,7 @@ try {
 catch {
     Write-Host "Error retrieving mailboxes: $_" -ForegroundColor Red
     Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving mailboxes: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

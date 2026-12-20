@@ -289,6 +289,8 @@ function Get-MgIdentityConditionalAccessPolicy {
 
 function Get-MgUserAuthenticationMethod {
     param($UserId, $ErrorAction)
+    # $env:M365_MOCK_READ_ERRORS = '1' -> kullanici 3 icin yetki hatasi (okunamayan veri gorunurlugu, Faz 3.5)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1' -and $UserId -eq '3') { throw 'Insufficient privileges to complete the operation.' }
     if ($UserId -eq '1') {
         @([pscustomobject]@{ AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.microsoftAuthenticatorAuthenticationMethod' } })
     } else { @() }
@@ -382,6 +384,7 @@ function Get-TransportConfig {
 }
 function Get-SafeLinksPolicy {
     param($ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The term ''Get-SafeLinksPolicy'' is not recognized (Defender for Office 365 lisansi yok).' }
     @([pscustomobject]@{ Name = 'Default SafeLinks'; IsEnabled = $true; TrackClicks = $true; AllowClickThrough = $false; ScanUrls = $true; EnableForInternalSenders = $true; Priority = 0; AppliedTo = @('All') })
 }
 function Get-SafeAttachmentPolicy {
@@ -436,6 +439,7 @@ function Get-CalendarProcessing {
 }
 function Search-UnifiedAuditLog {
     param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $UserIds, $Operations, $RecordType, $ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The operation could not be performed because the user does not have the required role (View-Only Audit Logs).' }
     @(
         [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-1); UserIds = 'ayse@contoso.com'; Operations = 'FileAccessed'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","UserId":"ayse@contoso.com","ClientIP":"203.0.113.5","ObjectId":"doc1","SiteUrl":"https://contoso.sharepoint.com"}' },
         [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"Workload":"Exchange","UserId":"mehmet@contoso.com"}' },
@@ -943,6 +947,7 @@ function Get-SPOSite {
 }
 function Get-SPOExternalUser {
     param($SiteUrl, $PageSize, $Position, $ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1' -and $SiteUrl -eq 'https://contoso.sharepoint.com/sites/ik') { throw 'Access denied. You do not have permission to perform this action.' }
     if ($SiteUrl -eq 'https://contoso.sharepoint.com/sites/satis') {
         return @([pscustomobject]@{ Email = 'partner@example.com'; DisplayName = 'Partner Kullanıcı'; InvitedBy = 'ayse@contoso.com'; WhenCreated = (Get-Date).AddDays(-100) })
     }

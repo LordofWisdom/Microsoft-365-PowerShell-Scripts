@@ -205,3 +205,41 @@ Describe 'Stop-M365Script (IP-20)' -Tag 'Unit' {
         Should -Invoke Write-Host -Times 0 -Exactly
     }
 }
+
+Describe 'Okunamayan veri gorunurlugu (Faz 3.5)' -Tag 'Unit' {
+    BeforeEach {
+        $script:M365ReadErrors.Clear()
+        Mock Write-Warning { }
+        Mock Write-Host { }
+        Mock Save-M365ReportSettings { }
+        Mock Get-M365TenantInfo { '' }
+    }
+    It 'Invoke-M365Read basarili okumada veriyi dondurur ve hata kaydetmez' {
+        @(Invoke-M365Read -Source 'x' -ScriptBlock { 1, 2 }) | Should -Be @(1, 2)
+        @(Get-M365ReadError).Count | Should -Be 0
+    }
+    It 'Invoke-M365Read hatada -Default dondurur ve kaynagi kaydeder' {
+        $r = Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { throw 'yetki yok' } -Default 'varsayilan'
+        $r | Should -Be 'varsayilan'
+        (Get-M365ReadError)[0].Source | Should -Be 'Safe Links ilkeleri'
+        (Get-M365ReadError)[0].Message | Should -Be 'yetki yok'
+    }
+    It 'Invoke-M365Read sonlandirmayan hatalari da yakalar' {
+        $null = Invoke-M365Read -Source 'yazma' -ScriptBlock { Write-Error 'sonlandirmayan' }
+        @(Get-M365ReadError).Count | Should -Be 1
+    }
+    It 'Export-M365Report okunamayan kaynaklari ozet kartina ve notlara ekler' {
+        Add-M365ReadError -Source 'Denetim gunlugu' -Message 'rol eksik'
+        $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'T' -Summary @(@{ Label = 'Toplam'; Value = 1 }) `
+            -OutputDirectory (Join-Path $TestDrive 'okuma') -NoPrompt -NoOpen -Formats Html
+        $h = [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html))
+        $h | Should -Match 'Okunamayan kaynak'
+        $h | Should -Match 'Okunamadı: Denetim gunlugu - rol eksik'
+        $h | Should -Match 'Toplam'
+    }
+    It 'Okuma hatasi yoksa rapora kart eklemez' {
+        $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'T2' `
+            -OutputDirectory (Join-Path $TestDrive 'okuma2') -NoPrompt -NoOpen -Formats Html
+        [IO.File]::ReadAllText($r.Html) | Should -Not -Match 'Okunamayan kaynak'
+    }
+}

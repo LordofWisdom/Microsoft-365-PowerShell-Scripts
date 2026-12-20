@@ -204,7 +204,7 @@ catch {
     Write-Host "Error retrieving Conditional Access policies: $_" -ForegroundColor Red
     Write-Host "Note: This feature requires Azure AD Premium P1 or P2 licensing.`n" -ForegroundColor Yellow
     Disconnect-MgGraph | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving Conditional Access policies: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

@@ -39,11 +39,11 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
             ForEach-Object { $_.GetCommandName() }
         @($calls) | Should -Not -Contain 'Get-MgRiskySignIn'
     }
-    It '<Name> ortak katman yuklendikten sonra exit 1 yerine Stop-M365Script kullanir (IP-20)' -ForEach @($script:ReportScripts | Where-Object { $_.Name -notlike '00-*' }) {
+    It '<Name> ortak katman yuklendikten sonra exit 1 / ciplak exit yerine Stop-M365Script kullanir (IP-20)' -ForEach @($script:ReportScripts | Where-Object { $_.Name -notlike '00-*' }) {
         $lines = [System.IO.File]::ReadAllLines($Path)
         $dot = [array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^\s*\.\s+\$script:CommonOutput\s*$' })
         $dot | Should -BeGreaterOrEqual 0 -Because 'ortak katman dot-source edilmeli'
-        $bad = for ($i = $dot + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '\bexit\s+1\b') { "$($i + 1): $($lines[$i].Trim())" } }
+        $bad = for ($i = $dot + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '\bexit\s+1\b' -or $lines[$i] -match '^\s*exit\s*$') { "$($i + 1): $($lines[$i].Trim())" } }
         @($bad) | Should -BeNullOrEmpty
     }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {

@@ -210,7 +210,7 @@ try {
 catch {
     Write-Host "Error retrieving directory roles: $_" -ForegroundColor Red
     Disconnect-MgGraph | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving directory roles: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
