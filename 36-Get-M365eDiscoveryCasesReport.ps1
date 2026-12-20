@@ -86,14 +86,14 @@ try {
         if ($CaseStatus -ne "All" -and $status -ne $CaseStatus) { continue }
 
         $caseName = [string](Get-M365PropValue $case 'Name')
-        $members = @(Get-ComplianceCaseMember -Case $caseName -ErrorAction SilentlyContinue)
-        $searches = @(Get-ComplianceSearch -Case $caseName -ErrorAction SilentlyContinue)
+        $members = @(Invoke-M365Read -Source 'eDiscovery dava üyeleri (Get-ComplianceCaseMember)' -ScriptBlock { Get-ComplianceCaseMember -Case $caseName })
+        $searches = @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -ScriptBlock { Get-ComplianceSearch -Case $caseName })
 
         $holds = "Not Retrieved"
         $holdCount = 0
 
         if ($IncludeHolds) {
-            $caseHolds = @(Get-CaseHoldPolicy -Case $caseName -ErrorAction SilentlyContinue)
+            $caseHolds = @(Invoke-M365Read -Source 'eDiscovery saklama tutmaları (Get-CaseHoldPolicy)' -ScriptBlock { Get-CaseHoldPolicy -Case $caseName })
             $holdCount = $caseHolds.Count
             $holds = if ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
         }

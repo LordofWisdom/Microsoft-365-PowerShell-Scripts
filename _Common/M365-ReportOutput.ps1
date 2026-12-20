@@ -23,7 +23,7 @@ OZELLIKLER:
 
 # Not: Set-StrictMode burada bilerek kullanilmaz (cagiran scriptin kapsamini degistirmesin). Fonksiyonlar strict-uyumlu yazildi.
 
-try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { }
+try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { Write-Verbose "(dosya yukleme): yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
 $script:M365InvariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
 $script:M365SettingsDir  = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'M365Reports'
@@ -42,7 +42,7 @@ function Get-M365ReportSettings {
                 if ($p -and $p.Value) { $s[$k] = [string]$p.Value }
             }
         }
-    } catch { }
+    } catch { Write-Verbose "Get-M365ReportSettings: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     return $s
 }
 
@@ -53,7 +53,7 @@ function Save-M365ReportSettings {
             $null = New-Item -ItemType Directory -Path $script:M365SettingsDir -Force
         }
         $Settings | ConvertTo-Json | Set-Content -LiteralPath $script:M365SettingsFile -Encoding UTF8
-    } catch { }
+    } catch { Write-Verbose "Save-M365ReportSettings: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 }
 
 # --------------------------------------------------------------------------------
@@ -80,12 +80,12 @@ function Expand-M365UserPath {
                 }
             } finally { $envKey.Close() }
         }
-    } catch { }
+    } catch { Write-Verbose "Expand-M365UserPath: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     foreach ($k in @($vars.Keys)) {
         $p = [regex]::Replace($p, ('%' + [regex]::Escape($k) + '%'), $vars[$k].Replace('$', '$$'), 'IgnoreCase')
     }
     if ($p -match '%') {
-        try { $p = [System.Environment]::ExpandEnvironmentVariables($p) } catch { }
+        try { $p = [System.Environment]::ExpandEnvironmentVariables($p) } catch { Write-Verbose "Expand-M365UserPath: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     }
     return $p
 }
@@ -101,7 +101,7 @@ function Get-M365RawShellFolder {
         if (-not $raw) { return $null }
         $path = Expand-M365UserPath -Sid $Sid -Path ([string]$raw) -ProfilePath $ProfilePath
         if ($path -and (Test-Path -LiteralPath $path)) { return $path }
-    } catch { }
+    } catch { Write-Verbose "Get-M365RawShellFolder: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     return $null
 }
 
@@ -145,21 +145,21 @@ function Get-M365InteractiveUser {
             $r = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
             if ($r -and $r.Sid) { $sid = [string]$r.Sid; $info.Source = 'Aynı oturumdaki explorer.exe sahibi'; break }
         }
-    } catch { }
+    } catch { Write-Verbose "Get-M365InteractiveUser: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
     if (-not $sid -or $sid -eq $selfSid) { return [pscustomobject]$info }
 
     $info.Sid = $sid
     try {
         $info.Name = ([System.Security.Principal.SecurityIdentifier]$sid).Translate([System.Security.Principal.NTAccount]).Value
-    } catch { }
+    } catch { Write-Verbose "Get-M365InteractiveUser: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
     $profilePath = $null
     try {
         $pl = Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop
         $pp = $pl.PSObject.Properties['ProfileImagePath']
         if ($pp -and $pp.Value) { $profilePath = [Environment]::ExpandEnvironmentVariables([string]$pp.Value) }
-    } catch { }
+    } catch { Write-Verbose "Get-M365InteractiveUser: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if (-not $profilePath -or -not (Test-Path -LiteralPath $profilePath)) { return [pscustomobject]$info }
 
     $info.ProfilePath = $profilePath
@@ -373,7 +373,7 @@ function Get-M365PropPath {
             $cur = $arr[0]
         }
         $p = $null
-        try { $p = $cur.PSObject.Properties[$seg] } catch { }
+        try { $p = $cur.PSObject.Properties[$seg] } catch { Write-Verbose "Get-M365PropPath: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         if (-not $p) { return $null }
         $cur = $p.Value
     }
@@ -418,7 +418,7 @@ function Get-M365TenantInfo {
                 return (@($acc, $ten) | Where-Object { $_ }) -join '  |  '
             }
         }
-    } catch { }
+    } catch { Write-Verbose "Get-M365TenantInfo: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     return ''
 }
 
@@ -797,7 +797,7 @@ function Assert-M365Modules {
     $missing = New-Object System.Collections.ArrayList
     foreach ($m in @($Modules)) {
         $installed = $null
-        try { $installed = Get-Module -ListAvailable -Name $m | Sort-Object Version -Descending | Select-Object -First 1 } catch { }
+        try { $installed = Get-Module -ListAvailable -Name $m | Sort-Object Version -Descending | Select-Object -First 1 } catch { Write-Verbose "Assert-M365Modules: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         if ($installed) {
             Write-Host "  ok  $m (v$($installed.Version))" -ForegroundColor Green
         }
@@ -835,14 +835,14 @@ function Connect-M365GraphService {
         [Parameter(Mandatory = $true)][string[]]$Scopes
     )
     $ctx = $null
-    try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { }
+    try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { Write-Verbose "Connect-M365GraphService: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
     if ($ctx) {
         $have = @()
         try {
             $p = $ctx.PSObject.Properties['Scopes']
             if ($p -and $p.Value) { $have = @($p.Value) }
-        } catch { }
+        } catch { Write-Verbose "Connect-M365GraphService: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         $missing = @()
         if ($have.Count -gt 0) {
             foreach ($s in @($Scopes)) {
@@ -870,7 +870,7 @@ function Connect-M365ExchangeOnline {
         if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
             $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' })
         }
-    } catch { }
+    } catch { Write-Verbose "Connect-M365ExchangeOnline: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($existing.Count -gt 0) {
         Write-Host "  Mevcut Exchange Online oturumu kullaniliyor." -ForegroundColor Green
         return
@@ -886,7 +886,7 @@ function Connect-M365PowerPlatform {
     try {
         $null = Get-AdminPowerAppEnvironment -ErrorAction Stop
         $connected = $true
-    } catch { }
+    } catch { Write-Verbose "Connect-M365PowerPlatform: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($connected) {
         Write-Host "  Mevcut Power Platform oturumu kullaniliyor." -ForegroundColor Green
         return
@@ -902,7 +902,7 @@ function Connect-M365PowerBI {
     try {
         $null = Get-PowerBIWorkspace -Scope Organization -ErrorAction Stop
         $connected = $true
-    } catch { }
+    } catch { Write-Verbose "Connect-M365PowerBI: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($connected) {
         Write-Host "  Mevcut Power BI oturumu kullaniliyor." -ForegroundColor Green
         return
@@ -920,7 +920,7 @@ function Connect-M365Compliance {
             $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue |
                 Where-Object { $_.State -eq 'Connected' -and "$($_.ConnectionUri)" -like '*compliance*' })
         }
-    } catch { }
+    } catch { Write-Verbose "Connect-M365Compliance: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($existing.Count -gt 0) {
         Write-Host "  Mevcut Security & Compliance oturumu kullaniliyor." -ForegroundColor Green
         return
@@ -938,7 +938,7 @@ function Connect-M365SharePoint {
             $null = Get-SPOSite -Limit 1 -ErrorAction Stop
             Write-Host "  Mevcut SharePoint Online oturumu kullaniliyor." -ForegroundColor Green
             return
-        } catch { }
+        } catch { Write-Verbose "Connect-M365SharePoint: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
         # Graph'ten kiracinin ilk domaini -> admin URL
         try {
@@ -946,7 +946,7 @@ function Connect-M365SharePoint {
             $org = @(Get-MgOrganization -ErrorAction SilentlyContinue) | Select-Object -First 1
             $initial = Get-M365PropValue $org 'InitialDomain'
             if ($initial) { $AdminUrl = "https://$($initial.Split('.')[0])-admin.sharepoint.com" }
-        } catch { }
+        } catch { Write-Verbose "Connect-M365SharePoint: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     }
     if (-not $AdminUrl) {
         Write-Host "  SharePoint yonetici URL'si gerekli (or. https://contoso-admin.sharepoint.com)" -ForegroundColor Yellow
@@ -971,13 +971,13 @@ function Close-M365Session {
         return
     }
     Write-Host "  Baglantilar kapatiliyor..." -ForegroundColor Cyan
-    try { if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Remove-PowerAppsAccount -ErrorAction SilentlyContinue) { Remove-PowerAppsAccount -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue) { Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) { Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) { Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { }
-    try { if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) { Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null } } catch { }
+    try { if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) { Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue) { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Remove-PowerAppsAccount -ErrorAction SilentlyContinue) { Remove-PowerAppsAccount -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue) { Disconnect-PowerBIServiceAccount -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Disconnect-SPOService -ErrorAction SilentlyContinue) { Disconnect-SPOService -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) { Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    try { if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) { Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     Write-Host "  Baglantilar kapatildi." -ForegroundColor Green
 }
 
@@ -995,7 +995,15 @@ function Add-M365ReadError {
         [Parameter(Mandatory = $true)][string]$Source,
         [string]$Message = ''
     )
-    $null = $script:M365ReadErrors.Add([pscustomobject]@{ Source = $Source; Message = $Message })
+    # Ayni kaynak (or. dongudeki oge basina okuma) tek kayitta toplanir: Count artar, ilk mesaj korunur.
+    foreach ($e in $script:M365ReadErrors) {
+        if ($e.Source -eq $Source) {
+            $e.Count++
+            Write-Verbose ("Okunamadı ({0}. kez): {1} - {2}" -f $e.Count, $Source, $Message)
+            return
+        }
+    }
+    $null = $script:M365ReadErrors.Add([pscustomobject]@{ Source = $Source; Message = $Message; Count = 1 })
     Write-Warning ("Okunamadı: {0}{1}" -f $Source, $(if ($Message) { " - $Message" } else { '' }))
 }
 
@@ -1101,7 +1109,8 @@ function Export-M365Report {
         $Summary = @(@($Summary) | Where-Object { $null -ne $_ }) + @(@{ Label = 'Okunamayan kaynak'; Value = $readErrors.Count; Tone = 'bad' })
         $errNotes = @('DİKKAT: Aşağıdaki kaynaklar okunamadı; rapor bu kaynaklar için eksiktir ve "bulgu yok" olarak yorumlanmamalıdır.')
         foreach ($e in $readErrors) {
-            $errNotes += ("Okunamadı: {0}{1}" -f $e.Source, $(if ($e.Message) { " - $($e.Message)" } else { '' }))
+            $times = if ($e.Count -gt 1) { " ($($e.Count) kez; ilk hata)" } else { '' }
+            $errNotes += ("Okunamadı: {0}{1}{2}" -f $e.Source, $times, $(if ($e.Message) { " - $($e.Message)" } else { '' }))
         }
         $Notes = @($errNotes) + @(@($Notes) | Where-Object { $_ })
     }

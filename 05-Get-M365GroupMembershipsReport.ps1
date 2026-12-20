@@ -138,7 +138,7 @@ try {
             
             foreach ($member in $members) {
                 try {
-                    $memberUser = Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType -ErrorAction SilentlyContinue
+                    $memberUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType }
                     
                     if ($memberUser) {
                         $memberDetails += "$($memberUser.DisplayName) ($($memberUser.UserPrincipalName))"
@@ -164,7 +164,7 @@ try {
             $ownerDetails = @()
             foreach ($owner in $owners) {
                 try {
-                    $ownerUser = Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName -ErrorAction SilentlyContinue
+                    $ownerUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName }
                     if ($ownerUser) {
                         $ownerDetails += "$($ownerUser.DisplayName) ($($ownerUser.UserPrincipalName))"
                     }

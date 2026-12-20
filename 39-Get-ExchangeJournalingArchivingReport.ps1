@@ -158,7 +158,7 @@ if ($IncludeArchiveMailboxes) {
             
             if ($archiveEnabled) {
                 try {
-                    $archiveStats = Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive -ErrorAction SilentlyContinue
+                    $archiveStats = Invoke-M365Read -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -ScriptBlock { Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive }
                     
                     if ($archiveStats) {
                         $archiveSize = $archiveStats.TotalItemSize.ToString()
@@ -213,7 +213,7 @@ if (-not $ShowJournalingRules -and -not $IncludeArchiveMailboxes) {
     Write-Host "Retrieving basic journaling configuration..." -ForegroundColor Cyan
     
     try {
-        $journalRules = Get-JournalRule -ErrorAction SilentlyContinue
+        $journalRules = Invoke-M365Read -Source 'Günlük (journal) kuralları (Get-JournalRule)' -ScriptBlock { Get-JournalRule }
         
         if ($journalRules) {
             $journalingRuleCount = @($journalRules).Count

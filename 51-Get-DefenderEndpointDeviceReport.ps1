@@ -139,7 +139,7 @@ try {
             if ($IncludeVulnerabilities -and $operatingSystem -eq 'Windows') {
                 try {
                     $deviceId = [string](Get-M365PropValue $device 'Id')
-                    $threats = @(Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId -ErrorAction SilentlyContinue)
+                    $threats = @(Invoke-M365Read -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -ScriptBlock { Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId })
                     $threatCount = $threats.Count
                     foreach ($threat in $threats) {
                         $severity = [string](Get-M365PropValue $threat 'Severity')

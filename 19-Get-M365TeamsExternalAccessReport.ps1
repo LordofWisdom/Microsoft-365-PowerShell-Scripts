@@ -90,10 +90,10 @@ function Get-M365DomainList {
 
 try {
     # Get tenant-level policies
-    $externalAccessConfig = Get-CsTenantFederationConfiguration -ErrorAction SilentlyContinue
-    $guestConfig = Get-CsTeamsGuestMessagingConfiguration -ErrorAction SilentlyContinue
-    $guestCallingConfig = Get-CsTeamsGuestCallingConfiguration -ErrorAction SilentlyContinue
-    $guestMeetingConfig = Get-CsTeamsGuestMeetingConfiguration -ErrorAction SilentlyContinue
+    $externalAccessConfig = Invoke-M365Read -Source 'Teams dış erişim (federasyon) yapılandırması' -ScriptBlock { Get-CsTenantFederationConfiguration }
+    $guestConfig = Invoke-M365Read -Source 'Teams konuk mesajlaşma yapılandırması' -ScriptBlock { Get-CsTeamsGuestMessagingConfiguration }
+    $guestCallingConfig = Invoke-M365Read -Source 'Teams konuk arama yapılandırması' -ScriptBlock { Get-CsTeamsGuestCallingConfiguration }
+    $guestMeetingConfig = Invoke-M365Read -Source 'Teams konuk toplantı yapılandırması' -ScriptBlock { Get-CsTeamsGuestMeetingConfiguration }
 
     $externalAccessEnabled = [bool](Get-M365PropValue $externalAccessConfig 'AllowFederatedUsers')
     $allowedDomains = Get-M365DomainList $externalAccessConfig 'AllowedDomains'
@@ -120,7 +120,7 @@ try {
 
         try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
-            $teamUsers = @(Get-TeamUser -GroupId $groupId -ErrorAction SilentlyContinue)
+            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -ScriptBlock { Get-TeamUser -GroupId $groupId })
             $guestUsers = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Guest" })
             $guestCount = $guestUsers.Count
 

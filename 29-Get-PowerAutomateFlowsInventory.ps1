@@ -92,7 +92,7 @@ try {
         foreach ($environment in $environments) {
             $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
             Write-Host "Scanning environment: $($environment.DisplayName)" -ForegroundColor Cyan
-            $envFlows = @(Get-AdminFlow -EnvironmentName $envId -ErrorAction SilentlyContinue)
+            $envFlows = @(Invoke-M365Read -Source 'Ortam akışları (Get-AdminFlow)' -ScriptBlock { Get-AdminFlow -EnvironmentName $envId })
             foreach ($f in $envFlows) { $null = $collected.Add($f) }
         }
         $flows = @($collected)

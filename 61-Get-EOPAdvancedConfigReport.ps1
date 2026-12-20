@@ -89,37 +89,37 @@ $script:Results = @()
 try {
     Write-Host "Retrieving EOP policies..." -ForegroundColor Cyan
 
-    $contentPolicies = @(Get-HostedContentFilterPolicy -ErrorAction SilentlyContinue)
+    $contentPolicies = @(Invoke-M365Read -Source 'İstenmeyen posta (gelen) ilkeleri' -ScriptBlock { Get-HostedContentFilterPolicy })
     foreach ($p in $contentPolicies) {
         $script:Results += New-M365EopRow -PolicyType 'İçerik filtresi (spam)' -Policy $p -Properties @('SpamAction', 'HighConfidenceSpamAction', 'PhishSpamAction', 'BulkSpamAction', 'QuarantineRetentionPeriod', 'EnableEndUserSpamNotifications')
     }
 
-    $outboundPolicies = @(Get-HostedOutboundSpamFilterPolicy -ErrorAction SilentlyContinue)
+    $outboundPolicies = @(Invoke-M365Read -Source 'İstenmeyen posta (giden) ilkeleri' -ScriptBlock { Get-HostedOutboundSpamFilterPolicy })
     foreach ($p in $outboundPolicies) {
         $script:Results += New-M365EopRow -PolicyType 'Giden spam filtresi' -Policy $p -Properties @('RecipientLimitExternalPerHour', 'RecipientLimitInternalPerHour', 'ActionWhenThresholdReached', 'AutoForwardingMode')
     }
 
-    $malwarePolicies = @(Get-MalwareFilterPolicy -ErrorAction SilentlyContinue)
+    $malwarePolicies = @(Invoke-M365Read -Source 'Kötü amaçlı yazılım ilkeleri' -ScriptBlock { Get-MalwareFilterPolicy })
     foreach ($p in $malwarePolicies) {
         $script:Results += New-M365EopRow -PolicyType 'Kötü amaçlı yazılım filtresi' -Policy $p -Properties @('EnableFileFilter', 'FileTypes', 'ZapEnabled', 'Action')
     }
 
-    $safeLinksPolicies = @(Get-SafeLinksPolicy -ErrorAction SilentlyContinue)
+    $safeLinksPolicies = @(Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { Get-SafeLinksPolicy })
     foreach ($p in $safeLinksPolicies) {
         $script:Results += New-M365EopRow -PolicyType 'Güvenli Bağlantılar' -Policy $p -Properties @('TrackClicks', 'AllowClickThrough', 'ScanUrls', 'EnableForInternalSenders')
     }
 
-    $safeAttachPolicies = @(Get-SafeAttachmentPolicy -ErrorAction SilentlyContinue)
+    $safeAttachPolicies = @(Invoke-M365Read -Source 'Safe Attachments ilkeleri' -ScriptBlock { Get-SafeAttachmentPolicy })
     foreach ($p in $safeAttachPolicies) {
         $script:Results += New-M365EopRow -PolicyType 'Güvenli Ekler' -Policy $p -Properties @('Action', 'Redirect', 'RedirectAddress')
     }
 
-    $antiPhishPolicies = @(Get-AntiPhishPolicy -ErrorAction SilentlyContinue)
+    $antiPhishPolicies = @(Invoke-M365Read -Source 'Anti-Phish ilkeleri' -ScriptBlock { Get-AntiPhishPolicy })
     foreach ($p in $antiPhishPolicies) {
         $script:Results += New-M365EopRow -PolicyType 'Kimlik avı önleme' -Policy $p -Properties @('PhishThresholdLevel', 'EnableMailboxIntelligence', 'EnableSpoofIntelligence', 'TargetedUserProtectionAction')
     }
 
-    $transportConfig = Get-TransportConfig -ErrorAction SilentlyContinue
+    $transportConfig = Invoke-M365Read -Source 'Taşıma (transport) yapılandırması' -ScriptBlock { Get-TransportConfig }
     if ($transportConfig) {
         $script:Results += New-M365EopRow -PolicyType 'Taşıma yapılandırması' -Policy $transportConfig -Properties @('SmtpClientAuthenticationDisabled', 'RejectDirectSend', 'ExternalPostmasterAddress')
     }

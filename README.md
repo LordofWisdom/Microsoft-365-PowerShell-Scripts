@@ -303,12 +303,13 @@ Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "V
 | 11 | MFA yöntemleri okunamayan kullanıcı "MFA kayıtsız" sayılıyordu. | Durumu `Unknown`; özet kartında "MFA durumu okunamadı". |
 | 07 | Harici kullanıcı listesi okunamayan site raporda hiç görünmüyordu ("harici paylaşım yok" izlenimi). | Site `Okunamadı` / `Unknown` satırı olarak görünür. |
 | 26 | Defender ilkeleri veya denetim günlüğü okunamazsa "ilke/algılama yok" izlenimi veriyordu. | Okunamayan kaynaklar raporda listelenir; hiçbir veri okunamazsa script hata ile durur. |
-| Ortak katman | Okunamayan kaynaklar rapora yansımıyordu. | `Invoke-M365Read` / `Add-M365ReadError`: rapora "Okunamayan kaynak" kartı ve notları eklenir. |
+| Ortak katman | Okunamayan kaynaklar rapora yansımıyordu. | `Invoke-M365Read` / `Add-M365ReadError`: rapora "Okunamayan kaynak" kartı ve notları eklenir; aynı kaynaktaki tekrarlar tek satırda sayılır. |
+| 05, 06, 09, 13, 18, 19, 27–31, 35–37, 39–42, 44, 51, 52, 54, 57, 61, 69, 74 | 56 veri okuması `-ErrorAction SilentlyContinue` ile hatayı yutuyordu. | `Invoke-M365Read` ile okunuyor; hata raporda görünür. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
-- Birçok scriptte hâlâ `-ErrorAction SilentlyContinue` kullanılıyor; okunamayan veri raporda "sorun yok" gibi görünebilir. 07, 11 ve 26 düzeltildi (aşağıda); diğerleri sırayla ele alınacak.
+- Okunamayan veri: veri okuyan tüm `-ErrorAction SilentlyContinue` çağrıları `Invoke-M365Read`'e taşındı; okunamayan kaynak raporda "Okunamayan kaynak" kartı ve notu olarak görünür. Satır düzeyinde işaretleme yalnızca 07 ve 11'de var; diğer scriptlerde eksik satır yalnızca rapor notundan anlaşılır.
 - Sayfalama eksikleri: 07 (`Get-SPOExternalUser`, en fazla 50 kayıt), 17, 38, 08/26 (denetim günlüğü 50.000 kayıt sınırı).
 - 38: kullanımdan kalkan `Get-MessageTrace` ve `Start-HistoricalSearch` için geçersiz parametreler.
 - 14: PIM ile **uygun (eligible)** rol atamalarını göstermez.

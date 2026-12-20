@@ -117,7 +117,7 @@ try {
         $appObjectId = [string](Get-M365PropValue $app 'Id')
 
         # Get owners
-        $owners = @(Get-MgApplicationOwner -ApplicationId $appObjectId -ErrorAction SilentlyContinue)
+        $owners = @(Invoke-M365Read -Source 'Uygulama sahipleri (Get-MgApplicationOwner)' -ScriptBlock { Get-MgApplicationOwner -ApplicationId $appObjectId })
         $ownerCount = $owners.Count
         $isOrphaned = $ownerCount -eq 0
 

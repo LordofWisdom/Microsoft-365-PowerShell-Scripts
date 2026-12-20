@@ -86,7 +86,7 @@ if ($ShowPolicies) {
     
     try {
         # Get user risk policy
-        $userRiskPolicy = Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - User risk policy'" -ErrorAction SilentlyContinue
+        $userRiskPolicy = Invoke-M365Read -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -ScriptBlock { Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - User risk policy'" }
         
         if ($userRiskPolicy) {
             $obj = [PSCustomObject]@{
@@ -105,7 +105,7 @@ if ($ShowPolicies) {
         }
         
         # Get sign-in risk policy
-        $signInRiskPolicy = Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - Sign-in risk policy'" -ErrorAction SilentlyContinue
+        $signInRiskPolicy = Invoke-M365Read -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -ScriptBlock { Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - Sign-in risk policy'" }
         
         if ($signInRiskPolicy) {
             $obj = [PSCustomObject]@{
@@ -219,13 +219,13 @@ if (-not $ShowPolicies -and -not $IncludeRiskyUsers -and -not $IncludeRiskDetect
     
     try {
         # Try to get risky users count
-        $riskyUsers = Get-MgRiskyUser -All -ErrorAction SilentlyContinue
+        $riskyUsers = Invoke-M365Read -Source 'Riskli kullanıcılar (Get-MgRiskyUser; Entra ID P2)' -ScriptBlock { Get-MgRiskyUser -All }
         if ($riskyUsers) {
             $riskyUserCount = @($riskyUsers).Count
         }
         
         # Try to get risk detections count
-        $riskDetections = Get-MgRiskDetection -All -ErrorAction SilentlyContinue
+        $riskDetections = Invoke-M365Read -Source 'Risk algılamaları (Get-MgRiskDetection; Entra ID P2)' -ScriptBlock { Get-MgRiskDetection -All }
         if ($riskDetections) {
             $riskDetectionCount = @($riskDetections).Count
         }

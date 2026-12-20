@@ -237,6 +237,14 @@ Describe 'Okunamayan veri gorunurlugu (Faz 3.5)' -Tag 'Unit' {
         $h | Should -Match 'Okunamadı: Denetim gunlugu - rol eksik'
         $h | Should -Match 'Toplam'
     }
+    It 'Ayni kaynaktaki tekrarlanan hatalar tek kayitta sayilir' {
+        Add-M365ReadError -Source 'Ekip kanallari' -Message 'ilk'
+        Add-M365ReadError -Source 'Ekip kanallari' -Message 'ikinci'
+        $e = @(Get-M365ReadError)
+        $e.Count | Should -Be 1
+        $e[0].Count | Should -Be 2
+        $e[0].Message | Should -Be 'ilk'
+    }
     It 'Okuma hatasi yoksa rapora kart eklemez' {
         $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'T2' `
             -OutputDirectory (Join-Path $TestDrive 'okuma2') -NoPrompt -NoOpen -Formats Html

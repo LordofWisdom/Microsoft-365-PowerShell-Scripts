@@ -15,13 +15,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmana `Stop-M365Script` (IP-20). `M365_THROW_ON_ERROR=1` ile scriptler `exit` yerine istisna fırlatır; özgün hata ve çıkış kodu korunur.
 - README'ye "Çıkış kodları ve hata yönetimi" bölümü.
 - Ortak katmana `Invoke-M365Read`, `Add-M365ReadError`, `Get-M365ReadError` (Faz 3.5): okunamayan kaynaklar rapora "Okunamayan kaynak" kartı ve notları olarak eklenir.
-- `_Common/dev/mocks.ps1`: `M365_MOCK_READ_ERRORS=1` (okuma hatası kenar durumları).
+- `_Common/dev/mocks.ps1`: `M365_MOCK_READ_ERRORS=1` (okuma hatası kenar durumları: 07, 11, 18, 26, 41, 61).
+- Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Düzeltilenler
 - 04, 05, 08, 11, 14, 15, 17, 21, 24, 25, 26: hata yollarındaki çıplak `exit` çıkış kodu 0 döndürüyordu; artık 1.
 - 11: MFA yöntemleri okunamayan kullanıcı `Unknown` (önceden "Not Registered").
 - 07: harici kullanıcıları okunamayan site raporda `Okunamadı` satırı olarak görünür.
 - 26: okunamayan Defender ilkeleri ve denetim günlüğü raporda listelenir; hiçbir veri okunamazsa hata ile durur.
+- 26 scriptte 56 veri okuması `-ErrorAction SilentlyContinue` yerine `Invoke-M365Read` kullanır; okunamayan kaynaklar raporda listelenir (aynı kaynak tekrarları tek satırda sayılır).
 - README: Graph SDK'nın 429 yeniden deneme davranışı doğru anlatıldı (önceki "yeniden deneme yok" ifadesi yanlıştı).
 
 ### Değişenler

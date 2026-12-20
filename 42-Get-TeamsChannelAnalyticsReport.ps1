@@ -101,7 +101,7 @@ try {
 
         try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
-            $channels = @(Get-TeamChannel -GroupId $groupId -ErrorAction SilentlyContinue)
+            $channels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -ScriptBlock { Get-TeamChannel -GroupId $groupId })
 
             foreach ($channel in $channels) {
                 $totalChannels++
@@ -117,7 +117,7 @@ try {
                 $memberCount = 0
                 if ($IncludeMemberCounts -and $isPrivate) {
                     try {
-                        $members = @(Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) -ErrorAction SilentlyContinue)
+                        $members = @(Invoke-M365Read -Source 'Kanal üyeleri (Get-TeamChannelUser)' -ScriptBlock { Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) })
                         $memberCount = $members.Count
                     }
                     catch {

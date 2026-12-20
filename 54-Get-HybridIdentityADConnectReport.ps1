@@ -100,8 +100,8 @@ try {
             # Get on-premises synced objects
             Write-Host "Retrieving synced objects..." -ForegroundColor Cyan
 
-            $syncedUsers = @(Get-MgUser -Filter "onPremisesSyncEnabled eq true" -All -ErrorAction SilentlyContinue)
-            $syncedGroups = @(Get-MgGroup -Filter "onPremisesSyncEnabled eq true" -All -ErrorAction SilentlyContinue)
+            $syncedUsers = @(Invoke-M365Read -Source 'Eşitlenen kullanıcılar (onPremisesSyncEnabled)' -ScriptBlock { Get-MgUser -Filter "onPremisesSyncEnabled eq true" -All })
+            $syncedGroups = @(Invoke-M365Read -Source 'Eşitlenen gruplar (onPremisesSyncEnabled)' -ScriptBlock { Get-MgGroup -Filter "onPremisesSyncEnabled eq true" -All })
             $userTotal = $syncedUsers.Count
 
             Write-Host "Found $userTotal synced users" -ForegroundColor White

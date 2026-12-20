@@ -113,9 +113,9 @@ try {
         if ($IncludeResourceCounts) {
             try {
                 $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
-                $apps = @(Get-AdminPowerApp -EnvironmentName $envId -ErrorAction SilentlyContinue)
-                $flows = @(Get-AdminFlow -EnvironmentName $envId -ErrorAction SilentlyContinue)
-                $connectors = @(Get-AdminPowerAppConnector -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $apps = @(Invoke-M365Read -Source 'Ortam uygulamaları (Get-AdminPowerApp)' -ScriptBlock { Get-AdminPowerApp -EnvironmentName $envId })
+                $flows = @(Invoke-M365Read -Source 'Ortam akışları (Get-AdminFlow)' -ScriptBlock { Get-AdminFlow -EnvironmentName $envId })
+                $connectors = @(Invoke-M365Read -Source 'Ortam bağlayıcıları (Get-AdminPowerAppConnector)' -ScriptBlock { Get-AdminPowerAppConnector -EnvironmentName $envId })
 
                 $appCount = $apps.Count
                 $flowCount = $flows.Count
@@ -131,7 +131,7 @@ try {
         if ($ShowDLPPolicies) {
             try {
                 $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
-                $policies = @(Get-AdminDlpPolicy -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $policies = @(Invoke-M365Read -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -ScriptBlock { Get-AdminDlpPolicy -EnvironmentName $envId })
                 $dlpPolicies = if ($policies.Count -gt 0) { ($policies | ForEach-Object { Get-M365PropValue $_ 'DisplayName' }) -join "; " } else { "None" }
             }
             catch {

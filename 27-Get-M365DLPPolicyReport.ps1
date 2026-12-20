@@ -117,7 +117,7 @@ try {
 
         # Get policy rules
         $policyName = [string](Get-M365PropValue $policy 'Name')
-        $policyRules = @(Get-DlpComplianceRule -Policy $policyName -ErrorAction SilentlyContinue)
+        $policyRules = @(Invoke-M365Read -Source 'DLP ilke kuralları (Get-DlpComplianceRule)' -ScriptBlock { Get-DlpComplianceRule -Policy $policyName })
 
         # Parse workload locations
         $locations = @()
@@ -184,7 +184,7 @@ try {
         Write-Host "`nRetrieving DLP policy match incidents..." -ForegroundColor Cyan
 
         try {
-            $incidents = @(Get-DlpDetailReport -StartDate $IncidentStartDate -EndDate (Get-Date) -ErrorAction SilentlyContinue)
+            $incidents = @(Invoke-M365Read -Source 'DLP olay ayrıntıları (Get-DlpDetailReport)' -ScriptBlock { Get-DlpDetailReport -StartDate $IncidentStartDate -EndDate (Get-Date) })
             $incidentCount = $incidents.Count
 
             if ($incidentCount -gt 0) {
