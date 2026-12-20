@@ -68,11 +68,12 @@ try {
     $userTotal = $registrationDetails.Count
     Write-Host "Retrieved $userTotal user registration record(s).`n" -ForegroundColor Green
 
-    foreach ($detail in $registrationDetails) {
+    # foreach ciktisi dogrudan atanir: '+=' her ogede diziyi kopyalar (O(n^2), TA-08 / IP-18).
+    $script:Results = @(foreach ($detail in $registrationDetails) {
         $methodsRegistered = @(Get-M365PropValue $detail 'MethodsRegistered' | Where-Object { $null -ne $_ })
         $systemPreferred = @(Get-M365PropValue $detail 'SystemPreferredAuthenticationMethods' | Where-Object { $null -ne $_ })
 
-        $script:Results += [PSCustomObject]@{
+        [PSCustomObject]@{
             UserPrincipalName = Get-M365PropValue $detail 'UserPrincipalName'
             UserDisplayName = Get-M365PropValue $detail 'UserDisplayName'
             UserType = Get-M365PropValue $detail 'UserType'
@@ -89,7 +90,7 @@ try {
             UserPreferredMethodForSecondaryAuthentication = Get-M365PropValue $detail 'UserPreferredMethodForSecondaryAuthentication'
             LastUpdatedDateTime = Get-M365PropValue $detail 'LastUpdatedDateTime'
         }
-    }
+    })
     Write-Host "Processing complete.`n" -ForegroundColor Green
 }
 catch {
@@ -137,7 +138,8 @@ if ($script:Results.Count -gt 0) {
     )
     $authNotes = @(
         'MFA kaydı olmayan yöneticileri derhal MFA''ya kaydedin; koşullu erişimle MFA zorunlu kılın.',
-        'Bu veri Entra ID tarafından saatler düzeyinde gecikmeli güncellenebilir.'
+        'Bu veri Entra ID tarafından 36 saate kadar gecikmeli güncellenebilir (Microsoft Learn).',
+        'Devre dışı ve geçici silinmiş hesaplar bu rapora girmez; onların MFA durumu için 11 numaralı scripti kullanın.'
     )
 
     $null = Export-M365Report -Data $script:Results `

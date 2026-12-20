@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- 11: `-UseRegistrationReport` (isteğe bağlı, Faz 4.6, IP-11): MFA durumu tek toplu v1.0 `userRegistrationDetails` raporundan okunur (`AuditLog.Read.All`). Rapor 36 saate kadar gecikmeli; devre dışı / geçici silinmiş hesaplar `Unknown` görünür; yöntem başına sayılar boştur. Rapor okunamazsa 1 ile durur. Varsayılan davranış ve izinler değişmedi.
 - 09: `-Location` (şehir veya bina) ve `-MinimumCapacity` filtreleri uygulandı (Faz 4.5, IP-09).
 - 11: `-PrivilegedUsersOnly` uygulandı (v1.0 `roleManagement/directory/roleAssignments` + rol atanmış grupların geçişli üyeleri; ek izin gerekmez).
 - Ortak katmana `Register-M365IgnoredParameter`: etkisiz bir parametre verilirse uyarı yazar ve rapora "Etkisiz parametre" notu ekler.
@@ -25,6 +26,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Değişenler
+- 75: sonuçlar döngüde `+=` yerine tek geçişte toplanır (büyük kiracıda O(n²) yavaşlık, TA-08). Rapor notları 36 saatlik gecikmeyi ve devre dışı / geçici silinmiş hesapların listelenmediğini belirtir.
 - 09 `-ReportDays`, 18 `-InactiveDays`, 55 `-Status` / `-DetailedOutput`, 56 `-DetailedAnalytics` / `-TopUsers`, 57 `-DetailedBreakdown`: hiçbir zaman etkileri yoktu; artık verilirse uyarı ve rapor notu çıkar. Parametreler kaldırılmadı.
 - 47, 49, 59, 63, 67, 68, 71: Graph beta → v1.0 (Faz 4.4, IP-10). Yalnızca devre dışı 55 beta kullanır.
 - 47, 71: izin yalnızca `SecurityAlert.Read.All` (`SecurityEvents.Read.All` istenmiyor).

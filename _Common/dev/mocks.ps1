@@ -1140,21 +1140,45 @@ function Get-MgDeviceManagementDeviceConfigurationAssignment {
     }
     return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; GroupId = 'grp-mobil' } })
 }
+# v1.0 userRegistrationDetails (Learn): devre disi ve gecici silinmis kullanicilar listelenmez
+# (mock: Mehmet '2' devre disi, listede yok). systemPreferredAuthenticationMethods degerleri
+# push/oath/voiceMobile/... (Learn enum). M365_MOCK_REGDETAILS_FAIL=1 : rapor okunamaz (403).
 function Get-MgReportAuthenticationMethodUserRegistrationDetail {
     param([switch]$All, $Filter, $ErrorAction)
+    if ($env:M365_MOCK_REGDETAILS_FAIL -eq '1') { throw 'Forbidden: insufficient privileges or license to read user registration details.' }
     @(
         [pscustomobject]@{
-            UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'; UserType = 'member'; IsAdmin = $false
+            Id = '1'; UserPrincipalName = 'ayse@contoso.com'; UserDisplayName = 'Ayşe Yılmaz'; UserType = 'member'; IsAdmin = $false
             IsSsprRegistered = $true; IsSsprEnabled = $true; IsSsprCapable = $true
             IsMfaRegistered = $true; IsMfaCapable = $true; IsPasswordlessCapable = $true
             MethodsRegistered = @('microsoftAuthenticatorPush', 'mobilePhone')
             IsSystemPreferredAuthenticationMethodEnabled = $true
-            SystemPreferredAuthenticationMethods = @('microsoftAuthenticatorPush')
+            SystemPreferredAuthenticationMethods = @('push')
             UserPreferredMethodForSecondaryAuthentication = 'push'
             LastUpdatedDateTime = (Get-Date).AddHours(-2)
         },
         [pscustomobject]@{
-            UserPrincipalName = 'admin@contoso.com'; UserDisplayName = 'Admin'; UserType = 'member'; IsAdmin = $true
+            Id = '3'; UserPrincipalName = 'zeynep@contoso.com'; UserDisplayName = 'Zeynep Kaya'; UserType = 'member'; IsAdmin = $false
+            IsSsprRegistered = $false; IsSsprEnabled = $true; IsSsprCapable = $false
+            IsMfaRegistered = $false; IsMfaCapable = $false; IsPasswordlessCapable = $false
+            MethodsRegistered = @('email')
+            IsSystemPreferredAuthenticationMethodEnabled = $true
+            SystemPreferredAuthenticationMethods = @()
+            UserPreferredMethodForSecondaryAuthentication = 'none'
+            LastUpdatedDateTime = (Get-Date).AddHours(-2)
+        },
+        [pscustomobject]@{
+            Id = 'g1'; UserPrincipalName = 'partner_example.com#EXT#@contoso.onmicrosoft.com'; UserDisplayName = 'Partner Kullanıcı'; UserType = 'guest'; IsAdmin = $true
+            IsSsprRegistered = $false; IsSsprEnabled = $false; IsSsprCapable = $false
+            IsMfaRegistered = $true; IsMfaCapable = $true; IsPasswordlessCapable = $false
+            MethodsRegistered = @('softwareOneTimePasscode')
+            IsSystemPreferredAuthenticationMethodEnabled = $true
+            SystemPreferredAuthenticationMethods = @('oath')
+            UserPreferredMethodForSecondaryAuthentication = 'oath'
+            LastUpdatedDateTime = (Get-Date).AddHours(-30)
+        },
+        [pscustomobject]@{
+            Id = 'adm-1'; UserPrincipalName = 'admin@contoso.com'; UserDisplayName = 'Admin'; UserType = 'member'; IsAdmin = $true
             IsSsprRegistered = $false; IsSsprEnabled = $true; IsSsprCapable = $false
             IsMfaRegistered = $false; IsMfaCapable = $false; IsPasswordlessCapable = $false
             MethodsRegistered = @()
