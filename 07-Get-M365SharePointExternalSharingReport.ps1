@@ -111,7 +111,21 @@ try {
 
         try {
             # Direct external users on this site collection
-            $externalUsers = @(Get-SPOExternalUser -SiteUrl $siteUrlValue -ErrorAction Stop)
+            # Learn: -PageSize <= 50, -Position = sifir tabanli baslangic indeksi. Sayfa dolu geldikce devam.
+            $externalUsers = New-Object System.Collections.Generic.List[object]
+            $seenExternal = @{}
+            $position = 0
+            for ($pageNo = 0; $pageNo -lt 2000; $pageNo++) {
+                $page = @(Get-SPOExternalUser -SiteUrl $siteUrlValue -Position $position -PageSize 50 -ErrorAction Stop)
+                $added = 0
+                foreach ($u in $page) {
+                    $key = [string](Get-M365PropValue $u 'Email')
+                    if (-not $key) { $key = "#$position-$added" }
+                    if (-not $seenExternal.ContainsKey($key)) { $seenExternal[$key] = $true; $externalUsers.Add($u); $added++ }
+                }
+                if ($page.Count -lt 50 -or $added -eq 0) { break }
+                $position += $page.Count
+            }
             if ($SharingLinkType -eq "All" -or $SharingLinkType -eq "Direct") {
                 foreach ($externalUser in $externalUsers) {
                     $results += [PSCustomObject]@{

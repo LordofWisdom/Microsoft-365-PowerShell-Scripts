@@ -319,12 +319,20 @@ Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "V
 | 60 | Microsoft dışındaki her uygulama "Kurum" uygulaması sayılıyordu. | Microsoft / Kurum / Üçüncü taraf / Bilinmiyor olarak sınıflandırılır. |
 | 69 | Süre sonu ilkesi yanlış kaynaktan okunuyor, süre sonu tarihi oluşturma tarihinden hesaplanıyordu. | `groupLifecyclePolicies` ve grubun kendi `expirationDateTime` değeri kullanılır. |
 
+**Düzeltilenler (Faz 4, sayfalama):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 07 | Site başına en fazla 50 harici kullanıcı listeleniyordu. | 50'lik sayfalarla tamamı alınır. |
+| 17 | Karantinada ilk 1.000 ileti listeleniyordu. | Sayfa sayfa tamamı alınır (en fazla 1.000 × 1.000; aşılırsa rapor "eksik sonuç" der). |
+| 38 | Kullanımdan kalkan `Get-MessageTrace` ile ilk 5.000 ileti; 10 günden uzun aralıkta rapor yerine kiracıda **geçmiş arama işi başlatılıyordu**. | `Get-MessageTraceV2`: 90 güne kadar 10 günlük pencerelerle tüm kayıtlar; `-MaxResults` (varsayılan 50.000) aşılırsa rapor "eksik sonuç" der. Zaman damgaları UTC. Kiracıda iş oluşturulmaz. |
+| 08, 21, 24, 25, 26 | Denetim günlüğü ilk sayfayla sınırlıydı (21, 24, 25, 26) veya 50.000 sınırı sessizdi (08). | Ortak sayfalama; sınıra ulaşılırsa rapor "eksik sonuç" der. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
 - Okunamayan veri: veri okuyan tüm `-ErrorAction SilentlyContinue` çağrıları `Invoke-M365Read`'e taşındı; okunamayan kaynak raporda "Okunamayan kaynak" kartı ve notu olarak görünür. Satır düzeyinde işaretleme yalnızca 07 ve 11'de var; diğer scriptlerde eksik satır yalnızca rapor notundan anlaşılır.
-- Sayfalama eksikleri: 07 (`Get-SPOExternalUser`, en fazla 50 kayıt), 17, 38, 08/26 (denetim günlüğü 50.000 kayıt sınırı).
-- 38: kullanımdan kalkan `Get-MessageTrace` ve `Start-HistoricalSearch` için geçersiz parametreler.
+- Denetim günlüğü işlem adları: 21 (Msol cmdlet adları), 24 (`-SiteIds`'e URL), 26 (`AdvancedThreatProtection`) canlıda kayıt döndürmeyebilir.
 - Bazı parametreler tanımlı olduğu hâlde kullanılmıyor (09, 11 `-PrivilegedUsersOnly`, 55, 56, 57).
 - Eksik modüller çalışma anında sürüm sabitlenmeden otomatik kurulur.
 

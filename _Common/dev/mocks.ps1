@@ -354,6 +354,40 @@ function Get-MessageTrace {
         [pscustomobject]@{ Received = (Get-Date).AddHours(-2); SenderAddress = 'zeynep@contoso.com'; RecipientAddress = 'yok@example.com'; Subject = 'Rapor'; Status = 'Failed'; FromIP = '203.0.113.6'; ToIP = ''; Size = '22 KB'; MessageId = 'm2'; MessageTraceId = 't2' }
     )
 }
+# Get-MessageTraceV2 (Learn): sorgu basina en fazla 10 gun, ResultSize 1..5000 (varsayilan 1000),
+# sayfalama yok; devam: -StartingRecipientAddress + -EndDate (son kaydin alicisi / Received).
+# Sonuclar Received'a gore yeniden eskiye (siralama belgelenmemis; mock varsayimi).
+#   M365_MOCK_PAGING=1: son 20 gune yayilmis 12.000 kayit (her 144 saniyede bir)
+function Get-MessageTraceV2 {
+    param($StartDate, $EndDate, $ResultSize, $StartingRecipientAddress, $SenderAddress, $RecipientAddress, $Status, $MessageId, $MessageTraceId, $ErrorAction)
+    if (-not $StartDate) { $StartDate = (Get-Date).AddHours(-48) }
+    if (-not $EndDate) { $EndDate = Get-Date }
+    if (([datetime]$EndDate - [datetime]$StartDate).TotalDays -gt 10.0001) { throw 'The date range must be 10 days or less per query.' }
+    $size = if ($ResultSize) { [int]$ResultSize } else { 1000 }
+    if ($size -lt 1 -or $size -gt 5000) { throw 'ResultSize must be between 1 and 5000.' }
+    if (-not (Test-Path variable:global:M365MockTraceData)) {
+        $now = Get-Date
+        if ($env:M365_MOCK_PAGING -eq '1') {
+            $global:M365MockTraceData = @(for ($i = 0; $i -lt 12000; $i++) {
+                    [pscustomobject]@{ Received = $now.AddSeconds(-144 * $i - 60); SenderAddress = "gonderen$($i % 40)@example.com"; RecipientAddress = "alici$($i % 7)@contoso.com"; Subject = "İleti $i"; Status = $(if ($i % 25 -eq 0) { 'Failed' } else { 'Delivered' }); FromIP = '203.0.113.5'; ToIP = ''; Size = 2048; MessageId = "<m$i@example.com>"; MessageTraceId = [guid]::NewGuid().ToString() }
+                })
+        }
+        else {
+            $global:M365MockTraceData = @(
+                [pscustomobject]@{ Received = $now.AddHours(-1); SenderAddress = 'ayse@contoso.com'; RecipientAddress = 'mehmet@contoso.com'; Subject = 'Toplantı'; Status = 'Delivered'; FromIP = '203.0.113.5'; ToIP = '198.51.100.8'; Size = 15360; MessageId = 'm1'; MessageTraceId = 't1' },
+                [pscustomobject]@{ Received = $now.AddHours(-2); SenderAddress = 'zeynep@contoso.com'; RecipientAddress = 'yok@example.com'; Subject = 'Rapor'; Status = 'Failed'; FromIP = '203.0.113.6'; ToIP = ''; Size = 22528; MessageId = 'm2'; MessageTraceId = 't2' }
+            )
+        }
+    }
+    $hits = @($global:M365MockTraceData | Where-Object {
+            $_.Received -ge [datetime]$StartDate -and $_.Received -le [datetime]$EndDate -and
+            (-not $StartingRecipientAddress -or $_.Received -lt [datetime]$EndDate -or $_.RecipientAddress -gt $StartingRecipientAddress) -and
+            (-not $SenderAddress -or $_.SenderAddress -eq $SenderAddress) -and
+            (-not $RecipientAddress -or $_.RecipientAddress -eq $RecipientAddress) -and
+            (-not $Status -or $_.Status -eq $Status)
+        })
+    return @($hits | Select-Object -First $size)
+}
 function Get-Mailbox {
     param($ResultSize, $RecipientTypeDetails, $Identity, $Filter, $ErrorAction)
     @(
@@ -423,12 +457,23 @@ function Get-AntiPhishPolicy {
     param($ErrorAction)
     @([pscustomobject]@{ Name = 'Default AntiPhish'; Enabled = $true; EnableMailboxIntelligence = $true; EnableSpoofIntelligence = $true; PhishThresholdLevel = 2; TargetedUserProtectionAction = 'NoAction'; Priority = 0 })
 }
+# Learn: -Page ve -PageSize 1..1000; varsayilan PageSize 100, Page 1.
+#   M365_MOCK_PAGING=1: 2300 karantina iletisi
 function Get-QuarantineMessage {
-    param($StartReceivedDate, $EndReceivedDate, $PageSize, $RecipientAddress, $ErrorAction)
-    @(
+    param($StartReceivedDate, $EndReceivedDate, $PageSize, $Page, $RecipientAddress, $ErrorAction)
+    $all = @(
         [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-1); SenderAddress = 'spam@example.com'; RecipientAddress = @('ayse@contoso.com'); Subject = 'Şüpheli teklif'; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '12 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q1' },
         [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-2); SenderAddress = 'bad@example.net'; RecipientAddress = @('mehmet@contoso.com'); Subject = 'Fatura'; QuarantineTypes = @('Malware'); PolicyName = 'Default'; PolicyType = 'Malware'; Direction = 'Inbound'; Size = '34 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q2' }
     )
+    if ($env:M365_MOCK_PAGING -eq '1') {
+        $all += @(for ($i = 3; $i -le 2300; $i++) { [pscustomobject]@{ ReceivedTime = (Get-Date).AddMinutes(-$i); SenderAddress = "spam$i@example.com"; RecipientAddress = @('ayse@contoso.com'); Subject = "Toplu ileti $i"; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '5 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = "q$i" } })
+    }
+    $size = if ($PageSize) { [int]$PageSize } else { 100 }
+    $pg = if ($Page) { [int]$Page } else { 1 }
+    if ($size -lt 1 -or $size -gt 1000 -or $pg -lt 1 -or $pg -gt 1000) { throw 'Page and PageSize must be between 1 and 1000.' }
+    $start = ($pg - 1) * $size
+    if ($start -ge $all.Count) { return @() }
+    return @($all[$start..([Math]::Min($start + $size, $all.Count) - 1)])
 }
 function New-MockTransportRule {
     param($Name, $State, $Priority)
@@ -465,14 +510,46 @@ function Get-CalendarProcessing {
         AllBookInPolicy = $true; BookInPolicy = @(); RequestInPolicy = @()
     }
 }
+# Birlesik denetim gunlugu (Learn: Search-UnifiedAuditLog). SessionId + ReturnLargeSet ile ayni
+# komut tekrarlandikca sonraki sayfa doner; bitince bos. Her kayitta ResultIndex / ResultCount.
+#   M365_MOCK_AUDIT_COUNT=N          : N adet uretilmis kayit (sayfalama sinamasi)
+#   M365_MOCK_AUDIT_REPORTED_TOTAL=N : hizmetin bildirdigi toplam (ResultCount) N; oturum ise
+#                                      eldeki kayitlarla biter (50.000 siniri benzetimi)
+$global:M365MockAuditSessions = @{}
 function Search-UnifiedAuditLog {
-    param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $UserIds, $Operations, $RecordType, $ErrorAction)
+    param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $UserIds, $Operations, $RecordType, $ObjectIds, $SiteIds, $ErrorAction)
     if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The operation could not be performed because the user does not have the required role (View-Only Audit Logs).' }
-    @(
-        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-1); UserIds = 'ayse@contoso.com'; Operations = 'FileAccessed'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","UserId":"ayse@contoso.com","ClientIP":"203.0.113.5","ObjectId":"doc1","SiteUrl":"https://contoso.sharepoint.com"}' },
-        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"Workload":"Exchange","UserId":"mehmet@contoso.com"}' },
-        [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-3); UserIds = 'admin@contoso.com'; Operations = 'Set-Mailbox'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":"Admin","Workload":"Exchange","ObjectId":"ayse@contoso.com","ClientIP":"10.0.0.5","UserAgent":"PowerShell","ResultStatus":"Success","Parameters":[{"Name":"ForwardingSmtpAddress","Value":"x"}]}' }
-    )
+    if ($ResultSize -and [int]$ResultSize -gt 5000) { throw 'ResultSize must be between 1 and 5000.' }
+    $n = 0
+    if ($env:M365_MOCK_AUDIT_COUNT) { $n = [int]$env:M365_MOCK_AUDIT_COUNT }
+    if ($n -gt 0) {
+        $now = Get-Date
+        $data = for ($i = 0; $i -lt $n; $i++) {
+            [pscustomobject]@{ CreationDate = $now.AddMinutes(-$i); UserIds = "u$($i % 50)@contoso.com"; Operations = 'FileDeleted'; RecordType = 'SharePointFileOperation'; AuditData = ('{{"Workload":"SharePoint","UserId":"u{0}@contoso.com","ObjectId":"doc{1}","SiteUrl":"https://contoso.sharepoint.com/sites/s{0}","SourceFileName":"dosya{1}.docx","SourceFileExtension":"docx"}}' -f ($i % 50), $i); ResultIndex = 0; ResultCount = 0 }
+        }
+        $data = @($data)
+    }
+    else {
+        $data = @(
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-1); UserIds = 'ayse@contoso.com'; Operations = 'FileAccessed'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","UserId":"ayse@contoso.com","ClientIP":"203.0.113.5","ObjectId":"doc1","SiteUrl":"https://contoso.sharepoint.com"}'; ResultIndex = 0; ResultCount = 0 },
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"Workload":"Exchange","UserId":"mehmet@contoso.com"}'; ResultIndex = 0; ResultCount = 0 },
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-3); UserIds = 'admin@contoso.com'; Operations = 'Set-Mailbox'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":"Admin","Workload":"Exchange","ObjectId":"ayse@contoso.com","ClientIP":"10.0.0.5","UserAgent":"PowerShell","ResultStatus":"Success","Parameters":[{"Name":"ForwardingSmtpAddress","Value":"x"}]}'; ResultIndex = 0; ResultCount = 0 }
+        )
+    }
+    $reported = $data.Count
+    if ($env:M365_MOCK_AUDIT_REPORTED_TOTAL) { $reported = [int]$env:M365_MOCK_AUDIT_REPORTED_TOTAL }
+    $cap = [Math]::Min($data.Count, 50000)
+    $size = if ($ResultSize) { [int]$ResultSize } else { 100 }
+    $offset = 0
+    if ($SessionId) {
+        if ($global:M365MockAuditSessions.ContainsKey($SessionId)) { $offset = $global:M365MockAuditSessions[$SessionId] }
+    }
+    if ($offset -ge $cap) { return @() }
+    $last = [Math]::Min($offset + $size, $cap) - 1
+    if ($SessionId) { $global:M365MockAuditSessions[$SessionId] = $last + 1 }
+    $page = @($data[$offset..$last])
+    for ($i = 0; $i -lt $page.Count; $i++) { $page[$i].ResultIndex = $offset + $i + 1; $page[$i].ResultCount = $reported }
+    return $page
 }
 function Get-MailboxPermission {
     param($Identity, $ErrorAction)
@@ -974,13 +1051,24 @@ function Get-SPOSite {
     if ($Identity) { return @($sites | Where-Object { $_.Url -eq $Identity }) }
     return $sites
 }
+# Learn: -PageSize en fazla 50; -Position sifir tabanli indeks. PageSize verilmezse kac kayit
+# dondugu belgelenmemis; mock ilk 50'yi dondurur (TA-03 varsayimi).
+#   M365_MOCK_PAGING=1: 'satis' sitesinde 120 harici kullanici
 function Get-SPOExternalUser {
     param($SiteUrl, $PageSize, $Position, $ErrorAction)
     if ($env:M365_MOCK_READ_ERRORS -eq '1' -and $SiteUrl -eq 'https://contoso.sharepoint.com/sites/ik') { throw 'Access denied. You do not have permission to perform this action.' }
+    if ($PageSize -and [int]$PageSize -gt 50) { throw 'PageSize must be less than or equal to 50.' }
+    $all = @()
     if ($SiteUrl -eq 'https://contoso.sharepoint.com/sites/satis') {
-        return @([pscustomobject]@{ Email = 'partner@example.com'; DisplayName = 'Partner Kullanıcı'; InvitedBy = 'ayse@contoso.com'; WhenCreated = (Get-Date).AddDays(-100) })
+        $all = @([pscustomobject]@{ Email = 'partner@example.com'; DisplayName = 'Partner Kullanıcı'; InvitedBy = 'ayse@contoso.com'; WhenCreated = (Get-Date).AddDays(-100) })
+        if ($env:M365_MOCK_PAGING -eq '1') {
+            $all += @(for ($i = 2; $i -le 120; $i++) { [pscustomobject]@{ Email = "misafir$i@example.com"; DisplayName = "Misafir $i"; InvitedBy = 'ayse@contoso.com'; WhenCreated = (Get-Date).AddDays(-$i) } })
+        }
     }
-    return @()
+    $start = if ($Position) { [int]$Position } else { 0 }
+    $size = if ($PageSize) { [int]$PageSize } else { 50 }
+    if ($start -ge $all.Count) { return @() }
+    return @($all[$start..([Math]::Min($start + $size, $all.Count) - 1)])
 }
 function Get-SPOHubSite {
     param($Identity, $ErrorAction)

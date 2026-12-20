@@ -126,7 +126,7 @@ try {
         $searchParams.Add("RecordType", $Workload)
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams
+    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (yönetici etkinlikleri)').Records)
     
     Write-Host "Found $(@($auditRecords).Count) audit record(s). Filtering admin activities...`n" -ForegroundColor Green
     

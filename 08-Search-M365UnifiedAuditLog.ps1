@@ -131,63 +131,51 @@ if ($RecordType -and $RecordType -ne "All") {
 Write-Host "Searching Unified Audit Log..." -ForegroundColor Cyan
 Write-Host "Note: Large searches may take several minutes.`n" -ForegroundColor Yellow
 
-$results = @()
-$sessionId = [Guid]::NewGuid().ToString()
-$searchParams.Add("SessionId", $sessionId)
-$searchParams.Add("SessionCommand", "ReturnLargeSet")
+$results = New-Object System.Collections.Generic.List[object]
 
 try {
-    $totalRecords = 0
-    $batchNumber = 1
-    
-    do {
-        Write-Progress -Activity "Searching Audit Logs" -Status "Retrieving batch $batchNumber (Total records: $totalRecords)" -PercentComplete -1
-        
-        $auditData = Search-UnifiedAuditLog @searchParams
-        
-        if ($auditData) {
-            $totalRecords += @($auditData).Count
-            
-            foreach ($record in $auditData) {
-                try {
-                    $auditInfo = $record.AuditData | ConvertFrom-Json
-                    
-                    $obj = [PSCustomObject]@{
-                        CreationDate = $record.CreationDate
-                        UserIds = $record.UserIds
-                        Operations = $record.Operations
-                        RecordType = $record.RecordType
-                        Workload = Get-M365PropValue $auditInfo 'Workload'
-                        ObjectId = Get-M365PropValue $auditInfo 'ObjectId'
-                        UserId = Get-M365PropValue $auditInfo 'UserId'
-                        ClientIP = Get-M365PropValue $auditInfo 'ClientIP'
-                        UserAgent = Get-M365PropValue $auditInfo 'UserAgent'
-                        SiteUrl = Get-M365PropValue $auditInfo 'SiteUrl'
-                        SourceFileName = Get-M365PropValue $auditInfo 'SourceFileName'
-                        DestinationFileName = Get-M365PropValue $auditInfo 'DestinationFileName'
-                        ItemType = Get-M365PropValue $auditInfo 'ItemType'
-                        EventSource = Get-M365PropValue $auditInfo 'EventSource'
-                        ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
-                        AuditDataJson = $record.AuditData
-                    }
-                    
-                    # Apply workload filter
-                    if ($Workload -eq "All" -or $obj.Workload -eq $Workload) {
-                        $results += $obj
-                    }
-                }
-                catch {
-                    Write-Warning "Error parsing audit record: $_"
-                }
+    # Tam sayfalama: ReturnLargeSet + ayni SessionId, sifir sonuca kadar (en fazla 50.000; ortak katman)
+    $search = Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü' -PageSize $searchParams.ResultSize
+    $auditData = $search.Records
+    $totalRecords = $auditData.Count
+
+    foreach ($record in $auditData) {
+        try {
+            $auditInfo = $record.AuditData | ConvertFrom-Json
+
+            $obj = [PSCustomObject]@{
+                CreationDate = $record.CreationDate
+                UserIds = $record.UserIds
+                Operations = $record.Operations
+                RecordType = $record.RecordType
+                Workload = Get-M365PropValue $auditInfo 'Workload'
+                ObjectId = Get-M365PropValue $auditInfo 'ObjectId'
+                UserId = Get-M365PropValue $auditInfo 'UserId'
+                ClientIP = Get-M365PropValue $auditInfo 'ClientIP'
+                UserAgent = Get-M365PropValue $auditInfo 'UserAgent'
+                SiteUrl = Get-M365PropValue $auditInfo 'SiteUrl'
+                SourceFileName = Get-M365PropValue $auditInfo 'SourceFileName'
+                DestinationFileName = Get-M365PropValue $auditInfo 'DestinationFileName'
+                ItemType = Get-M365PropValue $auditInfo 'ItemType'
+                EventSource = Get-M365PropValue $auditInfo 'EventSource'
+                ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
+                AuditDataJson = $record.AuditData
             }
-            
-            $batchNumber++
+
+            # Apply workload filter (istemci tarafinda; sunucu limiti filtrelenmemis kayitlarla dolar)
+            if ($Workload -eq "All" -or $obj.Workload -eq $Workload) {
+                $results.Add($obj)
+            }
         }
-        
-    } while ($auditData -and @($auditData).Count -eq $searchParams.ResultSize -and $totalRecords -lt 50000)
-    
-    Write-Progress -Activity "Searching Audit Logs" -Completed
-    
+        catch {
+            Write-Warning "Error parsing audit record: $_"
+        }
+    }
+
+    if ($search.Incomplete) {
+        Write-Host "WARNING: audit log search limit reached; results are incomplete. Narrow the date range." -ForegroundColor Yellow
+    }
+
     Write-Host "Search completed. Found $totalRecords total audit records.`n" -ForegroundColor Green
 }
 catch {

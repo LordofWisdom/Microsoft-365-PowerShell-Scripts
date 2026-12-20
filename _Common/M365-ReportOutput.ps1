@@ -1036,6 +1036,56 @@ function Invoke-M365Read {
 }
 
 # --------------------------------------------------------------------------------
+# Birlesik denetim gunlugu: tam sayfalama (Faz 4.3, IP-07)
+#   Learn (Search-UnifiedAuditLog): ayni SessionId ile SessionCommand ReturnLargeSet
+#   tekrar calistirilir, sifir sonuc donene kadar; en fazla 50.000 kayit, siralama yok.
+#   ResultSize sayfa basina en fazla 5.000. Ayni SessionId icin SessionCommand degistirilmez.
+#   Sinira ulasilirsa veya ResultCount toplanandan buyukse sonuc EKSIK sayilir ve
+#   raporda "Okunamayan kaynak" olarak gorunur (sessiz kesinti yok).
+# --------------------------------------------------------------------------------
+function Invoke-M365AuditLogSearch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][hashtable]$Parameters,
+        [Parameter(Mandatory = $true)][string]$Source,
+        [ValidateRange(1, 5000)][int]$PageSize = 5000,
+        [ValidateRange(1, 50000)][int]$MaxRecords = 50000
+    )
+    $p = @{}
+    foreach ($k in $Parameters.Keys) {
+        if ($k -notin @('ResultSize', 'SessionId', 'SessionCommand')) { $p[$k] = $Parameters[$k] }
+    }
+    $p['ResultSize'] = $PageSize
+    $p['SessionId'] = [guid]::NewGuid().ToString()
+    $p['SessionCommand'] = 'ReturnLargeSet'
+
+    $all = New-Object System.Collections.Generic.List[object]
+    $reportedTotal = 0
+    $maxCalls = [int][Math]::Ceiling(50000 / $PageSize) + 2
+    $calls = 0
+    $stoppedByLimit = $false
+    while ($true) {
+        $calls++
+        $batch = @(Search-UnifiedAuditLog @p -ErrorAction Stop)
+        if ($batch.Count -eq 0) { break }
+        foreach ($r in $batch) { $all.Add($r) }
+        $rc = Get-M365PropValue $batch[$batch.Count - 1] 'ResultCount'
+        if ($null -ne $rc -and [int]$rc -gt $reportedTotal) { $reportedTotal = [int]$rc }
+        if ($reportedTotal -gt 0 -and $all.Count -ge $reportedTotal) { break }
+        if ($all.Count -ge $MaxRecords -or $calls -ge $maxCalls) { $stoppedByLimit = $true; break }
+        Write-Progress -Activity $Source -Status "$($all.Count) kayıt" -PercentComplete -1
+    }
+    Write-Progress -Activity $Source -Completed
+
+    $incomplete = $stoppedByLimit -or ($reportedTotal -gt $all.Count)
+    if ($incomplete) {
+        $total = if ($reportedTotal -gt $all.Count) { " (hizmetin bildirdiği toplam: $reportedTotal)" } else { '' }
+        Add-M365ReadError -Source "$Source (eksik sonuç)" -Message ("Denetim günlüğü arama sınırına ulaşıldı: {0} kayıt alındı{1}. Tarih aralığını daraltın veya filtre ekleyin." -f $all.Count, $total)
+    }
+    return [pscustomobject]@{ Records = $all.ToArray(); Incomplete = $incomplete; ReportedTotal = $reportedTotal }
+}
+
+# --------------------------------------------------------------------------------
 # Scripti hatayla durdurma (IP-20, secenek C)
 #   Varsayilan: mesaji kirmizi yazar ve 'exit <kod>' ile cikar. Cikis kodu sozlesmesi
 #   degismez: '-File' ile calistiran zamanlayicilar ve '& .\script.ps1; $LASTEXITCODE'
