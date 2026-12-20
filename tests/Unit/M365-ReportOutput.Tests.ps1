@@ -492,3 +492,242 @@ Describe 'Graph baglanti secenekleri (IP-12 / SA-04)' -Tag 'Unit' {
         Should -Invoke Connect-MgGraph -Times 1 -Exactly
     }
 }
+
+Describe 'Rapor maskeleme (IP-15 / SA-09, Faz 5.1b)' -Tag 'Unit' {
+    BeforeAll {
+        $script:SavedRedact = $env:M365_REPORT_REDACT
+        Mock Get-M365TenantInfo { 'test.onmicrosoft.com' }
+        Mock Save-M365ReportSettings { }
+        Mock Write-Host { }
+        function script:Read-XlsxEntry([string]$Path, [string]$Entry) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+            try {
+                $sr = New-Object IO.StreamReader($zip.GetEntry($Entry).Open())
+                try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+            } finally { $zip.Dispose() }
+        }
+    }
+    BeforeEach {
+        $env:M365_REPORT_REDACT = $null
+        Reset-M365Redaction
+    }
+    AfterAll { $env:M365_REPORT_REDACT = $script:SavedRedact }
+
+    Context 'Test-M365RedactionEnabled' {
+        It 'varsayilan olarak kapalidir' {
+            Test-M365RedactionEnabled | Should -BeFalse
+        }
+        It "M365_REPORT_REDACT '1' veya 'true' ile acilir" {
+            $env:M365_REPORT_REDACT = '1'; Test-M365RedactionEnabled | Should -BeTrue
+            $env:M365_REPORT_REDACT = 'True'; Test-M365RedactionEnabled | Should -BeTrue
+        }
+        It "baska degerlerde ('0', 'hayir') kapali kalir" {
+            $env:M365_REPORT_REDACT = '0'; Test-M365RedactionEnabled | Should -BeFalse
+            $env:M365_REPORT_REDACT = 'hayir'; Test-M365RedactionEnabled | Should -BeFalse
+        }
+    }
+
+    Context 'Protect-M365Text' {
+        It 'UPN yerel kismini takma adla degistirir, alan adini korur' {
+            Protect-M365Text 'ayse@contoso.com' | Should -Be 'kisi-0001@contoso.com'
+        }
+        It 'ayni adres (buyuk/kucuk harf farkiyla) ayni takma adi, farkli adres yeni takma adi alir' {
+            Protect-M365Text 'ayse@contoso.com' | Should -Be 'kisi-0001@contoso.com'
+            Protect-M365Text 'mehmet@contoso.com' | Should -Be 'kisi-0002@contoso.com'
+            Protect-M365Text 'Ayse@Contoso.com' | Should -Be 'kisi-0001@Contoso.com'
+        }
+        It 'metin icindeki birden cok adresi maskeler' {
+            Protect-M365Text 'Ayşe Yılmaz (ayse@contoso.com); mehmet@contoso.com' | Should -Be 'Ayşe Yılmaz (kisi-0001@contoso.com); kisi-0002@contoso.com'
+        }
+        It 'misafir UPN''sini (#EXT#) tumuyle maskeler' {
+            Protect-M365Text 'partner_example.com#EXT#@contoso.onmicrosoft.com' | Should -Be 'kisi-0001@contoso.onmicrosoft.com'
+        }
+        It 'IPv4 adresinin son iki oktetini maskeler (port korunur)' {
+            Protect-M365Text '203.0.113.45' | Should -Be '203.0.x.x'
+            Protect-M365Text '10.0.0.5:443' | Should -Be '10.0.x.x:443'
+        }
+        It 'surum numaralarini ve gecersiz IPv4''u degistirmez' {
+            Protect-M365Text 'Mozilla/5.0 Chrome/120.0.6099.109' | Should -Be 'Mozilla/5.0 Chrome/120.0.6099.109'
+            Protect-M365Text '1.2.3.4.5' | Should -Be '1.2.3.4.5'
+            Protect-M365Text '999.1.1.1' | Should -Be '999.1.1.1'
+        }
+        It 'IPv6 adresinin ilk iki grubundan sonrasini maskeler' {
+            Protect-M365Text '2001:db8:85a3::8a2e:370:7334' | Should -Be '2001:db8::x'
+            Protect-M365Text 'kaynak fe80::1 uzerinden' | Should -Be 'kaynak fe80:0::x uzerinden'
+        }
+        It 'saat ve MAC adresini IPv6 saymaz' {
+            Protect-M365Text '2026-12-20 12:30:45' | Should -Be '2026-12-20 12:30:45'
+            Protect-M365Text '00:1A:2B:3C:4D:5E' | Should -Be '00:1A:2B:3C:4D:5E'
+        }
+        It 'bos ve $null degerde bos metin dondurur' {
+            Protect-M365Text '' | Should -Be ''
+            Protect-M365Text $null | Should -Be ''
+        }
+    }
+
+    Context 'Export-M365Report' {
+        BeforeAll {
+            $script:RedactRows = @(
+                [pscustomobject]@{ Kullanici = 'ayse@contoso.com'; IP = '203.0.113.45'; Sayi = 3; Etkin = $true },
+                [pscustomobject]@{ Kullanici = 'mehmet@contoso.com'; IP = '2001:db8:85a3::8a2e:370:7334'; Sayi = 5; Etkin = $false }
+            )
+        }
+        It 'varsayilan olarak hicbir degeri maskelemez' {
+            $r = Export-M365Report -Data $script:RedactRows -Title 'T' -BaseName 'Acik' -OutputDirectory (Join-Path $TestDrive 'acik') -NoPrompt -NoOpen -Formats Html
+            $html = [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html))
+            $html | Should -Match 'ayse@contoso\.com'
+            $html | Should -Match '203\.0\.113\.45'
+            $html | Should -Not -Match 'Maskeleme'
+        }
+        It 'M365_REPORT_REDACT=1 ile HTML hucrelerini, ozeti, alt basligi ve notlari maskeler' {
+            $env:M365_REPORT_REDACT = '1'
+            $r = Export-M365Report -Data $script:RedactRows -Title 'T' -Subtitle 'Kullanici: ayse@contoso.com' -BaseName 'Maske' `
+                -Summary @(@{ Label = 'En etkin'; Value = 'mehmet@contoso.com' }) -Notes @('Okunamadi: zeynep@contoso.com') `
+                -OutputDirectory (Join-Path $TestDrive 'maske') -NoPrompt -NoOpen
+            $html = [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html))
+            $html | Should -Not -Match '(ayse|mehmet|zeynep)@contoso\.com'
+            $html | Should -Not -Match '203\.0\.113\.45|8a2e'
+            $html | Should -Match 'kisi-0001@contoso\.com'
+            $html | Should -Match '203\.0\.x\.x'
+            $html | Should -Match 'Maskeleme'
+            $xlsx = (Read-XlsxEntry $r.Xlsx 'xl/worksheets/sheet1.xml') + (Read-XlsxEntry $r.Xlsx 'xl/worksheets/sheet2.xml')
+            $xlsx | Should -Not -Match '(ayse|mehmet|zeynep)@contoso\.com'
+            $xlsx | Should -Match 'kisi-0001@contoso\.com'
+        }
+        It 'maskelemede sayi ve evet/hayir hucrelerinin turunu korur' {
+            $env:M365_REPORT_REDACT = '1'
+            $r = Export-M365Report -Data $script:RedactRows -Title 'T' -BaseName 'Tur' -OutputDirectory (Join-Path $TestDrive 'tur') -NoPrompt -NoOpen -Formats Html
+            $html = [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html))
+            $html | Should -Match 'Evet'
+            $html | Should -Match 'Hayır'
+        }
+        It 'her rapor takma ad numaralamasina bastan baslar ve islem sonunda maskelemeyi kapatir' {
+            $env:M365_REPORT_REDACT = '1'
+            $null = Export-M365Report -Data @([pscustomobject]@{ U = 'x@contoso.com' }) -Title 'T' -BaseName 'Bir' -OutputDirectory (Join-Path $TestDrive 'bir') -NoPrompt -NoOpen -Formats Html
+            $r = Export-M365Report -Data @([pscustomobject]@{ U = 'y@contoso.com' }) -Title 'T' -BaseName 'Iki' -OutputDirectory (Join-Path $TestDrive 'iki') -NoPrompt -NoOpen -Formats Html
+            [IO.File]::ReadAllText($r.Html) | Should -Match 'kisi-0001@contoso\.com'
+            (ConvertTo-M365Cell 'z@contoso.com').Text | Should -Be 'z@contoso.com'
+        }
+        It 'CSV ciktisini da maskeler' {
+            $env:M365_REPORT_REDACT = '1'
+            $r = Export-M365Report -Data $script:RedactRows -Title 'T' -BaseName 'Csv' -OutputDirectory (Join-Path $TestDrive 'csv') -NoPrompt -NoOpen -Formats Csv
+            $csv = [IO.File]::ReadAllText($r.Csv)
+            $csv | Should -Not -Match '(ayse|mehmet)@contoso\.com|203\.0\.113\.45'
+            $csv | Should -Match 'kisi-0002@contoso\.com'
+        }
+    }
+}
+
+Describe 'Eski rapor temizligi (IP-15, Faz 5.1b)' -Tag 'Unit' {
+    BeforeAll {
+        $script:SavedRetention = $env:M365_REPORT_RETENTION_DAYS
+        Mock Get-M365TenantInfo { 'test.onmicrosoft.com' }
+        Mock Save-M365ReportSettings { }
+        Mock Write-Host { }
+        function script:New-TestReportFile([string]$Dir, [string]$Name, [int]$AgeDays) {
+            $p = Join-Path $Dir $Name
+            [IO.File]::WriteAllText($p, 'x')
+            (Get-Item -LiteralPath $p).LastWriteTime = (Get-Date).AddDays(-$AgeDays)
+            return $p
+        }
+    }
+    BeforeEach {
+        $env:M365_REPORT_RETENTION_DAYS = $null
+        Mock Remove-M365ReportFile { }
+        $script:Dir = Join-Path $TestDrive ('ret-' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $script:Dir
+        $script:OldHtml = New-TestReportFile $script:Dir 'Teams_Ilkeleri_2020-01-05_0930.html' 400
+        $script:OldXlsx = New-TestReportFile $script:Dir 'Teams_Ilkeleri_2020-01-05_0930.xlsx' 400
+        $script:NewHtml = New-TestReportFile $script:Dir ('Teams_Ilkeleri_{0}.html' -f (Get-Date).AddDays(-2).ToString('yyyy-MM-dd_HHmm')) 2
+        $script:OtherReport = New-TestReportFile $script:Dir 'Entra_PIM_Atamalari_2020-01-05_0930.html' 400
+        $script:Foreign = New-TestReportFile $script:Dir 'Teams_Ilkeleri_notlarim.html' 400
+        $script:TouchedRecently = New-TestReportFile $script:Dir 'Teams_Ilkeleri_2020-02-01_1000.html' 1
+        $sub = Join-Path $script:Dir 'arsiv'
+        $null = New-Item -ItemType Directory -Path $sub
+        $script:SubOld = New-TestReportFile $sub 'Teams_Ilkeleri_2020-01-05_0930.html' 400
+    }
+    AfterAll { $env:M365_REPORT_RETENTION_DAYS = $script:SavedRetention }
+
+    Context 'Get-M365OldReportFile' {
+        It 'yalnizca ayni rapor adindaki, adi ve degistirilme tarihi N gunden eski dosyalari bulur' {
+            $found = @(Get-M365OldReportFile -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days 30 | ForEach-Object { $_.FullName } | Sort-Object)
+            $found | Should -Be (@($script:OldHtml, $script:OldXlsx) | Sort-Object)
+        }
+        It 'alt klasorlere inmez, baska raporlara ve desene uymayan dosyalara dokunmaz' {
+            $found = @(Get-M365OldReportFile -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days 30 | ForEach-Object { $_.FullName })
+            $found | Should -Not -Contain $script:SubOld
+            $found | Should -Not -Contain $script:OtherReport
+            $found | Should -Not -Contain $script:Foreign
+            $found | Should -Not -Contain $script:TouchedRecently
+            $found | Should -Not -Contain $script:NewHtml
+        }
+        It 'rapor adindaki duzenli ifade karakterlerini harfiyen esler' {
+            $p = New-TestReportFile $script:Dir 'AxB_2020-01-05_0930.html' 400
+            @(Get-M365OldReportFile -Directory $script:Dir -BaseName 'A.B' -Days 30).Count | Should -Be 0
+            @(Get-M365OldReportFile -Directory $script:Dir -BaseName 'AxB' -Days 30 | ForEach-Object { $_.FullName }) | Should -Be @($p)
+        }
+    }
+
+    Context 'Invoke-M365ReportRetention' {
+        It 'etkilesimli onayla (E) eski dosyalari Geri Donusum Kutusu''na tasir' {
+            Mock Read-Host { 'E' }
+            Invoke-M365ReportRetention -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days '30' -Interactive
+            Should -Invoke Remove-M365ReportFile -Times 2 -Exactly
+            Should -Invoke Remove-M365ReportFile -ParameterFilter { $Path -eq $script:OldHtml } -Times 1 -Exactly
+        }
+        It 'onay verilmezse (Enter = Hayir) hicbir dosyaya dokunmaz' {
+            Mock Read-Host { '' }
+            Invoke-M365ReportRetention -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days '30' -Interactive
+            Should -Invoke Remove-M365ReportFile -Times 0 -Exactly
+        }
+        It 'etkilesimsiz calismada silmez, yalnizca uyarir' {
+            Mock Read-Host { 'E' }
+            Invoke-M365ReportRetention -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days '30'
+            Should -Invoke Remove-M365ReportFile -Times 0 -Exactly
+            Should -Invoke Read-Host -Times 0 -Exactly
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match '2 eski rapor' }
+        }
+        It 'gecersiz gun degerinde ("abc", "0", "5000") islem yapmaz ve uyarir' {
+            Mock Read-Host { 'E' }
+            foreach ($d in @('abc', '0', '5000')) {
+                Invoke-M365ReportRetention -Directory $script:Dir -BaseName 'Teams_Ilkeleri' -Days $d -Interactive
+            }
+            Should -Invoke Remove-M365ReportFile -Times 0 -Exactly
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'M365_REPORT_RETENTION_DAYS' } -Times 3 -Exactly
+        }
+        It 'ag paylasiminda (UNC) Geri Donusum Kutusu olmadigi icin silmez' {
+            Mock Read-Host { 'E' }
+            Mock Get-ChildItem { throw 'ag yolu okunmamali' }
+            Invoke-M365ReportRetention -Directory '\\sunucu\paylasim\raporlar' -BaseName 'Teams_Ilkeleri' -Days '30' -Interactive
+            Should -Invoke Remove-M365ReportFile -Times 0 -Exactly
+            Should -Invoke Get-ChildItem -Times 0 -Exactly
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'ağ' }
+        }
+    }
+
+    Context 'Export-M365Report' {
+        It 'M365_REPORT_RETENTION_DAYS yoksa eski dosyalari aramaz' {
+            Mock Get-M365OldReportFile { }
+            $null = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Teams_Ilkeleri' -OutputDirectory $script:Dir -NoPrompt -NoOpen -Formats Html
+            Should -Invoke Get-M365OldReportFile -Times 0 -Exactly
+        }
+        It 'M365_REPORT_RETENTION_DAYS ile -NoPrompt calismada eski raporlari bildirir ama silmez; yeni rapor korunur' {
+            $env:M365_REPORT_RETENTION_DAYS = '30'
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Teams_Ilkeleri' -OutputDirectory $script:Dir -NoPrompt -NoOpen -Formats Html
+            Should -Invoke Remove-M365ReportFile -Times 0 -Exactly
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match '2 eski rapor' }
+            Test-Path -LiteralPath $r.Html | Should -BeTrue
+        }
+    }
+
+    Context 'Remove-M365ReportFile' {
+        It 'kalici silme yolu yoktur: Geri Donusum Kutusu''nu (SendToRecycleBin) kullanir' {
+            # Mock'lu oldugu icin kaynak dosyadan okunur.
+            $src = [regex]::Match([IO.File]::ReadAllText($script:Common), '(?s)function Remove-M365ReportFile \{.*?\r?\n\}').Value
+            $src | Should -Not -BeNullOrEmpty
+            $src | Should -Match 'SendToRecycleBin'
+            $src | Should -Not -Match 'Remove-Item|\.Delete\(|DeletePermanently'
+        }
+    }
+}

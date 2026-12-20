@@ -127,6 +127,9 @@ Raporlar kişisel veri ve saldırganın işine yarayacak bilgiler içerir: kulla
 - **Geniş erişim uyarısı:** Seçilen klasördeki dosyaları Everyone, Authenticated Users, Users veya Domain Users okuyabiliyorsa konsolda ve raporun notlarında uyarı çıkar.
 - **`C:\IT-Raporlar`:** Menüdeki bu seçenek klasörü ilk kez oluştururken devralmayı kapatır; yalnızca scripti çalıştıran hesap, Administrators ve SYSTEM erişebilir. (`C:\` altında varsayılan izinlerle oluşturulan bir klasördeki dosyaları makinedeki her hesap okuyabilir.) Klasör zaten varsa izinlerine dokunulmaz; geniş erişim varsa yukarıdaki uyarı çıkar.
 - **Korumalı yerel klasör:** Menüdeki `[9]` seçeneği raporu `%LOCALAPPDATA%\M365Reports` altına yazar. Bu klasör yalnızca hesabın kendisine (ve yöneticilere) açıktır ve OneDrive ile eşitlenmez. Zamanlanmış görevlerde aynı yeri `-OutputDirectory "$env:LOCALAPPDATA\M365Reports"` ile verebilirsiniz.
+- **Maskeleme (isteğe bağlı):** `M365_REPORT_REDACT=1` ortam değişkeni ayarlanırsa tüm raporlarda UPN/e-posta adresleri rapor içinde tutarlı takma adlarla (`kisi-0001@contoso.com`; aynı kişi aynı takma adı alır, alan adı korunur), IP adresleri kısmen (`203.0.x.x`, `2001:db8::x`) yazılır. Görünen adlar, dosya ve site adları ve rapor üst bilgisindeki çalıştıran hesap **maskelenmez**; maskeli rapor da gizli veridir. Rapor notu ve üst bilgisi maskelemenin açık olduğunu belirtir. Varsayılan: kapalı.
+- **Eski rapor temizliği (isteğe bağlı):** `M365_REPORT_RETENTION_DAYS=N` (1–3650) ayarlanırsa rapor yazıldıktan sonra aynı klasörde **aynı rapor adını** ve zaman damgasını taşıyan (ör. `M365_Denetim_Gunlugu_2026-01-05_0930.html`), adı ve değiştirilme tarihi N günden eski dosyalar listelenir. Yalnızca etkileşimli çalışmada ve onayınızla (Enter = Hayır) Geri Dönüşüm Kutusu'na taşınır; kalıcı silme yoktur. `-NoPrompt` / zamanlanmış görevde, ağ paylaşımında veya çıkarılabilir sürücüde yalnızca uyarı yazılır, hiçbir dosya silinmez. Alt klasörlere ve başka raporların dosyalarına dokunulmaz.
+- **Ham denetim verisi:** 08, 21 ve 25 denetim kaydının ham JSON'unu (`AuditData`) rapora yazmaz; yalnızca tabloda görünen alanlar (IP ve istemci bilgisi dahil) yazılır.
 
 Varsayılan kayıt yeri bilerek değiştirilmedi (Masaüstü): mevcut otomasyonlar ve alışkanlıklar kırılmasın diye. Raporları paylaşmadan önce gerçekten gerekli olup olmadığını değerlendirin ve işiniz bitince silin.
 
@@ -396,6 +399,7 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | Ortak katman | Raporlarda veri sınıflandırması yoktu. | HTML ve XLSX başlığında "Gizli – İç Kullanım" (`M365_REPORT_CLASSIFICATION` ile değiştirilebilir). Ayrıntı: [Raporlar hassastır](#raporlar-hassastır). |
 | Ortak katman | Menüdeki `C:\IT-Raporlar`, `C:\` izinlerini devralıyordu: makinedeki her hesap raporları okuyup değiştirebiliyordu. | Yeni oluşturulursa yalnızca çalıştıran hesap, Administrators ve SYSTEM erişir. Var olan klasöre dokunulmaz. |
 | Ortak katman | OneDrive ile eşitlenen veya geniş erişimli klasöre yazılan rapor için uyarı yoktu. | Konsolda ve raporun notlarında uyarı. Menüye korumalı yerel klasör (`[9]`, `%LOCALAPPDATA%\M365Reports`) eklendi. |
+| Ortak katman | Paylaşılacak raporda UPN ve IP adreslerini gizlemenin yolu yoktu; eski raporlar klasörde birikiyordu. | İsteğe bağlı `M365_REPORT_REDACT=1` (takma ad + kısmi IP) ve `M365_REPORT_RETENTION_DAYS=N` (onaylı, Geri Dönüşüm Kutusu'na). Ayrıntı: [Raporlar hassastır](#raporlar-hassastır). |
 
 **Faz 5, Graph izinleri (IP-12, SA-04):**
 

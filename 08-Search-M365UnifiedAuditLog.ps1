@@ -194,7 +194,6 @@ try {
                 ItemType = Get-M365PropValue $auditInfo 'ItemType'
                 EventSource = Get-M365PropValue $auditInfo 'EventSource'
                 ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
-                AuditDataJson = $record.AuditData
             }
 
             # Apply workload filter (istemci tarafinda; sunucu limiti filtrelenmemis kayitlarla dolar)
