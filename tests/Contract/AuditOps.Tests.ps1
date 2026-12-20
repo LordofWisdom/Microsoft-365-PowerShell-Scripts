@@ -15,6 +15,11 @@ BeforeAll {
         @{ Id = '25'; Script = '25' }
         @{ Id = '25-exch'; Script = '25'; ArgText = '-Workload Exchange' }
         @{ Id = '25-teams'; Script = '25'; ArgText = '-Workload Teams' }
+        @{ Id = '08-exch'; Script = '08'; ArgText = '-RecordType Exchange' }
+        @{ Id = '08-aad'; Script = '08'; ArgText = '-RecordType AzureActiveDirectory' }
+        @{ Id = '08-skype'; Script = '08'; ArgText = '-RecordType Skype' }
+        @{ Id = '08-scc'; Script = '08'; ArgText = '-RecordType SecurityComplianceCenter' }
+        @{ Id = '08-yammer'; Script = '08'; ArgText = '-RecordType Yammer' }
     )
     function script:Get-Row([string]$Id, [string]$Pattern) { @($script:R[$Id].Rows | Select-Object -Skip 1 | Where-Object { ($_ -join '|') -match $Pattern }) }
     function script:Get-DataRowCount([string]$Id) { @($script:R[$Id].Rows | Select-Object -Skip 1).Count }
@@ -41,6 +46,28 @@ Describe '25 yonetici etkinlikleri: islem adlari, kayit turu, UserType (Faz 5.2c
     }
     It '-Workload Teams gecerli kayit turuyle (MicrosoftTeams) arar, hata vermez' {
         $script:R['25-teams'].Exit | Should -Be 0 -Because $script:R['25-teams'].StdErr
+    }
+}
+
+Describe '08 -RecordType: AuditLogRecordType adlari (Faz 5.2d)' -Tag 'Contract' {
+    It '-RecordType Exchange, ExchangeAdmin + ExchangeItem + ExchangeItemGroup ile ayri aranip birlestirilir' {
+        $script:R['08-exch'].Exit | Should -Be 0 -Because $script:R['08-exch'].StdErr
+        Get-DataRowCount '08-exch' | Should -Be 3
+        @(Get-Row '08-exch' 'MailboxLogin').Count | Should -Be 1
+        @(Get-Row '08-exch' 'Set-Mailbox').Count | Should -Be 1
+        @(Get-Row '08-exch' 'FileAccessed|Change user license').Count | Should -Be 0
+    }
+    It '-RecordType AzureActiveDirectory yalnizca Entra kayitlarini dondurur' {
+        $script:R['08-aad'].Exit | Should -Be 0 -Because $script:R['08-aad'].StdErr
+        Get-DataRowCount '08-aad' | Should -Be 3
+    }
+    It '-RecordType Skype ve SecurityComplianceCenter gecerli turlerle arar, hata vermez' {
+        $script:R['08-skype'].Exit | Should -Be 0 -Because $script:R['08-skype'].StdErr
+        $script:R['08-scc'].Exit | Should -Be 0 -Because $script:R['08-scc'].StdErr
+    }
+    It '-RecordType Yammer (tur adi dogrulanamadi) acik hatayla durur, rapor uretmez' {
+        $script:R['08-yammer'].Exit | Should -Be 1
+        $script:R['08-yammer'].Files | Should -Be 0
     }
 }
 

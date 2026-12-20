@@ -128,8 +128,28 @@ if ($Operations) {
     $searchParams.Add("Operations", $Operations)
 }
 
+# Faz 5.2d: -RecordType degerleri AuditLogRecordType adlarina eslenir (Learn, Management Activity API
+# schema; Search-UnifiedAuditLog -RecordType <AuditRecordType>, tek deger). "Exchange", "Skype",
+# "SecurityComplianceCenter" ve "Yammer" bu listede yok; dogrudan gonderilince arama hata verirdi.
+# Birden fazla ture denk gelen deger icin her tur ayri aranir ve sonuclar birlestirilir.
+# Parametre degerleri kullanicilarin otomasyonlarina bagli oldugu icin degismedi.
+$recordTypeMap = [ordered]@{
+    AzureActiveDirectory     = @('AzureActiveDirectory')
+    Exchange                 = @('ExchangeAdmin', 'ExchangeItem', 'ExchangeItemGroup')
+    SharePoint               = @('SharePoint')
+    OneDrive                 = @('OneDrive')
+    Skype                    = @('SkypeForBusinessCmdlets', 'SkypeForBusinessPSTNUsage', 'SkypeForBusinessUsersBlocked')
+    SecurityComplianceCenter = @('SecurityComplianceCenterEOPCmdlet')
+    ThreatIntelligence       = @('ThreatIntelligence')
+}
+$searchRecordTypes = @($null)
 if ($RecordType -and $RecordType -ne "All") {
-    $searchParams.Add("RecordType", $RecordType)
+    if ($RecordType -eq 'Yammer') {
+        # Learn'de 22 numarali tur "Viva Engage" (bosluklu) olarak listeleniyor; cmdlet'in kabul ettigi ad dogrulanamadi.
+        Stop-M365Script -Message "ERROR: -RecordType Yammer: Viva Engage kayit turunun denetim aramasinda kabul edilen adi dogrulanamadi. -RecordType vermeden arayin; rapordaki 'Kayit turu' sutununu kullanin."
+    }
+    $searchRecordTypes = @($recordTypeMap[$RecordType])
+    Write-Host "  Record types: $($searchRecordTypes -join ', ')" -ForegroundColor White
 }
 
 # Execute search
@@ -140,8 +160,18 @@ $results = New-Object System.Collections.Generic.List[object]
 
 try {
     # Tam sayfalama: ReturnLargeSet + ayni SessionId, sifir sonuca kadar (en fazla 50.000; ortak katman)
-    $search = Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü' -PageSize $searchParams.ResultSize
-    $auditData = $search.Records
+    # Kayit turu basina ayri arama (her biri kendi oturumu ve 50.000 siniriyla)
+    $auditList = New-Object System.Collections.Generic.List[object]
+    $searchIncomplete = $false
+    foreach ($rt in $searchRecordTypes) {
+        $p = $searchParams.Clone()
+        $source = 'Birleşik denetim günlüğü'
+        if ($rt) { $p['RecordType'] = $rt; $source = "Birleşik denetim günlüğü ($rt)" }
+        $search = Invoke-M365AuditLogSearch -Parameters $p -Source $source -PageSize $searchParams.ResultSize
+        foreach ($r in @($search.Records)) { $auditList.Add($r) }
+        if ($search.Incomplete) { $searchIncomplete = $true }
+    }
+    $auditData = $auditList.ToArray()
     $totalRecords = $auditData.Count
 
     foreach ($record in $auditData) {
@@ -177,7 +207,7 @@ try {
         }
     }
 
-    if ($search.Incomplete) {
+    if ($searchIncomplete) {
         Write-Host "WARNING: audit log search limit reached; results are incomplete. Narrow the date range." -ForegroundColor Yellow
     }
 
