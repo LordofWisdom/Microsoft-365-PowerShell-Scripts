@@ -23,7 +23,7 @@ REQUIREMENTS:
 • Microsoft.Graph.Users module
 • Microsoft.Graph.Identity.DirectoryManagement module
 • User.Read.All permission
-• Directory.Read.All permission
+• LicenseAssignment.Read.All permission
 
 ====================================================================================
 #>
@@ -88,7 +88,7 @@ Write-Host ""
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("User.Read.All", "Directory.Read.All")
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "LicenseAssignment.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }
@@ -163,7 +163,7 @@ try {
 }
 catch {
     Write-Host "Error retrieving license SKUs: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "Ensure you have Directory.Read.All permissions." -ForegroundColor Yellow
+    Write-Host "Ensure you have LicenseAssignment.Read.All permission." -ForegroundColor Yellow
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
     Stop-M365Script -Message "Error retrieving license SKUs: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }

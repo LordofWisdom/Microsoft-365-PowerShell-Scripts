@@ -15,7 +15,11 @@ function Get-Module {
     param($Name, [switch]$ListAvailable)
     [pscustomobject]@{ Name = $Name; Version = [version]'9.9.9' }
 }
-function Connect-MgGraph { param($Scopes, [switch]$NoWelcome, $ErrorAction) }
+# Son Connect-MgGraph cagrisinin parametreleri $global:M365MockGraphConnect'e yazilir (IP-12 testleri).
+function Connect-MgGraph {
+    param($Scopes, $ClientId, $TenantId, [switch]$NoWelcome, $ErrorAction)
+    $global:M365MockGraphConnect = [pscustomobject]@{ Scopes = @($Scopes); ClientId = $ClientId; TenantId = $TenantId }
+}
 function Disconnect-MgGraph { param($ErrorAction) }
 # $env:M365_MOCK_APPONLY = '1' -> sertifikali uygulama (app-only) oturumu gibi davranir.
 function Get-MgContext {
@@ -250,7 +254,7 @@ function Get-MgAuditLogSignIn {
             Location = [pscustomobject]@{ City = 'İstanbul'; CountryOrRegion = 'TR' }
             IpAddress = '203.0.113.5'
             Status = [pscustomobject]@{ ErrorCode = 0; FailureReason = '' }
-            ConditionalAccessPolicies = @([pscustomobject]@{ DisplayName = 'Yöneticiler için MFA'; Result = 'success' })
+            AppliedConditionalAccessPolicies = @([pscustomobject]@{ DisplayName = 'Yöneticiler için MFA'; Result = 'success' })
             IsInteractive = $true; RiskLevelDuringSignIn = 'none'; RiskLevelAggregated = 'none'; RiskState = 'none'; RiskDetail = 'none'
             RiskEventTypesV2 = @(); CorrelationId = 'c1'
         },
@@ -259,7 +263,7 @@ function Get-MgAuditLogSignIn {
             AppDisplayName = 'Exchange Online'; ClientAppUsed = 'Mobile Apps and Desktop clients'
             DeviceDetail = $null; Location = $null; IpAddress = '198.51.100.7'
             Status = [pscustomobject]@{ ErrorCode = 50126; FailureReason = 'Invalid username or password' }
-            ConditionalAccessPolicies = @()
+            AppliedConditionalAccessPolicies = @()
             IsInteractive = $false; RiskLevelDuringSignIn = 'medium'; RiskLevelAggregated = 'medium'; RiskState = 'atRisk'; RiskDetail = 'none'
             RiskEventTypesV2 = @('anonymizedIPAddress'); CorrelationId = 'c2'
         },
@@ -268,7 +272,7 @@ function Get-MgAuditLogSignIn {
             AppDisplayName = 'Azure Portal'; ClientAppUsed = 'Browser'
             DeviceDetail = $null; Location = [pscustomobject]@{ City = 'Lagos'; CountryOrRegion = 'NG' }; IpAddress = '192.0.2.44'
             Status = [pscustomobject]@{ ErrorCode = 0; FailureReason = '' }
-            ConditionalAccessPolicies = @()
+            AppliedConditionalAccessPolicies = @()
             IsInteractive = $true; RiskLevelDuringSignIn = 'high'; RiskLevelAggregated = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'
             RiskEventTypesV2 = @('unlikelyTravel'); CorrelationId = 'c3'
         }

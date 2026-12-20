@@ -52,7 +52,7 @@ catch {
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('Organization.Read.All','Directory.Read.All')
+    $null = Connect-M365GraphService -Scopes @('LicenseAssignment.Read.All')
     Write-Host ""
 }
 catch {

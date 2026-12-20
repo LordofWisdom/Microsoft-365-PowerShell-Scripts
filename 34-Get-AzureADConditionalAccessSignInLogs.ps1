@@ -77,7 +77,7 @@ if ($StartDate -gt $EndDate) {
 # Connect (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Directory.Read.All")
+    $context = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Policy.Read.All")
 }
 catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
@@ -129,10 +129,14 @@ try {
         $caPolicies = @()
         $caResult = "Not Applied"
         
-        if ($signIn.ConditionalAccessPolicies) {
+        # Graph signIn kaynaginda alan adi appliedConditionalAccessPolicies'tir (SDK: AppliedConditionalAccessPolicies).
+        # Yalnizca uygulama Policy.Read.All (veya Policy.Read.ConditionalAccess) iznine, oturum acan kullanici da
+        # kosullu erisim verisini okuyabilen bir role sahipse doldurulur (Learn: signIn kaynagi).
+        $appliedPolicies = @(Get-M365PropValue $signIn 'AppliedConditionalAccessPolicies' | Where-Object { $null -ne $_ })
+        if ($appliedPolicies.Count -gt 0) {
             $caAppliedCount++
-            foreach ($policy in $signIn.ConditionalAccessPolicies) {
-                $caPolicies += "$($policy.DisplayName) ($($policy.Result))"
+            foreach ($policy in $appliedPolicies) {
+                $caPolicies += "$(Get-M365PropValue $policy 'DisplayName') ($(Get-M365PropValue $policy 'Result'))"
             }
             $caResult = $caPolicies -join "; "
         }

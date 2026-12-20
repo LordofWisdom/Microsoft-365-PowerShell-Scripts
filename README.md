@@ -52,7 +52,12 @@ Her script, hedeflediği hizmete uygun bağlantı yöntemini kullanır: `Connect
 
 Fork'taki bağlantı yardımcıları (`Connect-M365GraphService`, `Connect-M365ExchangeOnline` vb.) açık bir oturumu yeniden kullanır; aynı oturumda birden fazla script çalıştırıldığında tekrar kimlik doğrulaması istenmez. Scriptler iş bitiminde oturumu kapatmaz. Kapatmak için `-Disconnect` parametresi verilmelidir.
 
-İstenen izinler scriptin kaynağında tanımlıdır. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde bulunmadığından, çalıştırmadan önce scriptin başındaki parametre ve bağlantı bloklarını okumak yerinde olur.
+Microsoft Graph scriptlerinin istediği izinler ve gerekçeleri [docs/permissions.md](docs/permissions.md) belgesindedir. Tüm izinler salt okunurdur; `Directory.Read.All` yalnızca daha dar bir iznin yetmediği scriptlerde istenir. Statik test, scriptlerin bu belgedeki izinleri birebir istediğini denetler.
+
+- **Kuruluş adına onay:** Onay ekranında "Kuruluşunuz adına onay ver" kutusu işaretlenirse izin, aynı uygulamayı ("Microsoft Graph Command Line Tools") kullanan tüm kullanıcılara açılır. Gerekmedikçe işaretlemeyin.
+- **Kurumun kendi uygulama kaydı:** `M365_GRAPH_CLIENT_ID` (uygulama kimliği, GUID) ve isteğe bağlı `M365_GRAPH_TENANT_ID` (kiracı GUID'i veya alan adı) ortam değişkenleri ayarlanırsa tüm Graph scriptleri bu uygulamayla bağlanır. Script parametreleri değişmez.
+
+Diğer hizmetlerin (Exchange Online, Purview, Teams, SharePoint, Power Platform) izinleri scriptin kaynağında tanımlıdır. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde bulunmadığından, çalıştırmadan önce scriptin başındaki parametre ve bağlantı bloklarını okumak yerinde olur.
 
 ## Kurulum
 
@@ -391,6 +396,15 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | Ortak katman | Raporlarda veri sınıflandırması yoktu. | HTML ve XLSX başlığında "Gizli – İç Kullanım" (`M365_REPORT_CLASSIFICATION` ile değiştirilebilir). Ayrıntı: [Raporlar hassastır](#raporlar-hassastır). |
 | Ortak katman | Menüdeki `C:\IT-Raporlar`, `C:\` izinlerini devralıyordu: makinedeki her hesap raporları okuyup değiştirebiliyordu. | Yeni oluşturulursa yalnızca çalıştıran hesap, Administrators ve SYSTEM erişir. Var olan klasöre dokunulmaz. |
 | Ortak katman | OneDrive ile eşitlenen veya geniş erişimli klasöre yazılan rapor için uyarı yoktu. | Konsolda ve raporun notlarında uyarı. Menüye korumalı yerel klasör (`[9]`, `%LOCALAPPDATA%\M365Reports`) eklendi. |
+
+**Faz 5, Graph izinleri (IP-12, SA-04):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 33, 70 | Var olmayan `DeviceAppManagement.Read.All` izni isteniyordu; oturum açma başarısız olurdu. | `DeviceManagementApps.Read.All`. |
+| 34 | Koşullu erişim sonucu SDK'da olmayan `ConditionalAccessPolicies` alanından okunuyordu (gerçek SDK nesnesinde StrictMode hatası beklenir; canlıda doğrulanmadı). Alanın dolması için gereken `Policy.Read.All` da istenmiyordu. | `AppliedConditionalAccessPolicies` okunur; `Directory.Read.All` yerine `Policy.Read.All`. |
+| 01, 02, 15, 22, 32, 40, 52, 63, 72 | Learn'e göre gerekmeyen `Directory.Read.All` (22 ve 72'de ayrıca `Organization.Read.All`) isteniyordu. | Kaldırıldı; lisans SKU'ları için `LicenseAssignment.Read.All`. Matris: [docs/permissions.md](docs/permissions.md). |
+| Ortak katman | Kurum kendi uygulama kaydını kullanamıyordu. | `M365_GRAPH_CLIENT_ID` / `M365_GRAPH_TENANT_ID` ortam değişkenleri. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

@@ -423,3 +423,72 @@ Describe 'Rapor koruma (IP-15 / SA-03)' -Tag 'Unit' {
         }
     }
 }
+
+Describe 'Graph baglanti secenekleri (IP-12 / SA-04)' -Tag 'Unit' {
+    BeforeAll {
+        # Gercek SDK yuklenmeden: ayni adli fonksiyonlar cmdlet'leri golgeler, Pester bunlari mock'lar.
+        function Connect-MgGraph { param($Scopes, $ClientId, $TenantId, [switch]$NoWelcome) }
+        function Get-MgContext { param($ErrorAction) }
+        $script:SavedCid = $env:M365_GRAPH_CLIENT_ID
+        $script:SavedTid = $env:M365_GRAPH_TENANT_ID
+    }
+    AfterAll {
+        $env:M365_GRAPH_CLIENT_ID = $script:SavedCid
+        $env:M365_GRAPH_TENANT_ID = $script:SavedTid
+    }
+    BeforeEach {
+        $env:M365_GRAPH_CLIENT_ID = $null
+        $env:M365_GRAPH_TENANT_ID = $null
+    }
+
+    It 'ortam degiskeni yoksa ClientId/TenantId gondermez' {
+        Mock Get-MgContext { $null }
+        Mock Connect-MgGraph { }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All') 6>$null
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter {
+            $null -eq $ClientId -and $null -eq $TenantId -and (@($Scopes) -join ',') -eq 'User.Read.All'
+        }
+    }
+    It 'M365_GRAPH_CLIENT_ID ve M365_GRAPH_TENANT_ID Connect-MgGraph''e iletilir' {
+        $env:M365_GRAPH_CLIENT_ID = ' AAAAAAAA-1111-2222-3333-444444444444 '
+        $env:M365_GRAPH_TENANT_ID = 'contoso.onmicrosoft.com'
+        Mock Get-MgContext { $null }
+        Mock Connect-MgGraph { }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All') 6>$null
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter {
+            $ClientId -eq 'aaaaaaaa-1111-2222-3333-444444444444' -and $TenantId -eq 'contoso.onmicrosoft.com'
+        }
+    }
+    It 'gecersiz ClientId ile baglanmadan hata verir' {
+        $env:M365_GRAPH_CLIENT_ID = 'benim-uygulamam'
+        Mock Get-MgContext { $null }
+        Mock Connect-MgGraph { }
+        { Connect-M365GraphService -Scopes @('User.Read.All') 6>$null } | Should -Throw '*M365_GRAPH_CLIENT_ID*'
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+    }
+    It 'gecersiz TenantId ile hata verir' {
+        $env:M365_GRAPH_TENANT_ID = 'contoso tenant'
+        { Get-M365GraphConnectionOption } | Should -Throw '*M365_GRAPH_TENANT_ID*'
+    }
+    It 'ayni uygulamayla acik oturum yeniden kullanilir' {
+        $env:M365_GRAPH_CLIENT_ID = 'aaaaaaaa-1111-2222-3333-444444444444'
+        Mock Get-MgContext { [pscustomobject]@{ Account = 'a@contoso.com'; ClientId = 'aaaaaaaa-1111-2222-3333-444444444444'; TenantId = 't'; Scopes = @('User.Read.All') } }
+        Mock Connect-MgGraph { }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All') 6>$null
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+    }
+    It 'farkli uygulamayla acik oturum yeniden kullanilmaz' {
+        $env:M365_GRAPH_CLIENT_ID = 'aaaaaaaa-1111-2222-3333-444444444444'
+        Mock Get-MgContext { [pscustomobject]@{ Account = 'a@contoso.com'; ClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'; TenantId = 't'; Scopes = @('User.Read.All') } }
+        Mock Connect-MgGraph { }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All') 6>$null
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $ClientId -eq 'aaaaaaaa-1111-2222-3333-444444444444' }
+    }
+    It 'farkli kiraci GUID''i ile acik oturum yeniden kullanilmaz' {
+        $env:M365_GRAPH_TENANT_ID = '11111111-2222-3333-4444-555555555555'
+        Mock Get-MgContext { [pscustomobject]@{ Account = 'a@contoso.com'; ClientId = 'x'; TenantId = '99999999-2222-3333-4444-555555555555'; Scopes = @('User.Read.All') } }
+        Mock Connect-MgGraph { }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All') 6>$null
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly
+    }
+}
