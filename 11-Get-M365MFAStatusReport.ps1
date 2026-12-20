@@ -80,6 +80,8 @@ Write-Host "Retrieving user accounts and MFA status..." -ForegroundColor Cyan
 $results = @()
 $unregisteredCount = 0
 $registeredCount = 0
+$unknownCount = 0
+$firstReadError = ''
 
 try {
     if ($UserPrincipalName) {
@@ -100,7 +102,14 @@ try {
         
         try {
             # Get authentication methods for user
-            $authMethods = Get-MgUserAuthenticationMethod -UserId $user.Id -ErrorAction SilentlyContinue
+            # Okunamazsa kullanici "MFA yok" sayilmaz; durumu Unknown olur (Faz 3.5).
+            $readError = ''
+            try { $authMethods = @(Get-MgUserAuthenticationMethod -UserId $user.Id -ErrorAction Stop) }
+            catch {
+                $authMethods = @()
+                $readError = $_.Exception.Message
+                if (-not $firstReadError) { $firstReadError = $readError }
+            }
             
             $mfaMethods = @()
             $hasMFA = $false
@@ -145,9 +154,11 @@ try {
                 }
             }
             
-            $mfaStatus = if ($hasMFA) { "Registered" } else { "Not Registered" }
+            $mfaStatus = if ($readError) { "Unknown" } elseif ($hasMFA) { "Registered" } else { "Not Registered" }
             
-            if ($hasMFA) {
+            if ($readError) {
+                $unknownCount++
+            } elseif ($hasMFA) {
                 $registeredCount++
             } else {
                 $unregisteredCount++
@@ -163,14 +174,14 @@ try {
                 UserPrincipalName = $user.UserPrincipalName
                 AccountEnabled = $user.AccountEnabled
                 MFAStatus = $mfaStatus
-                MFAMethods = ($mfaMethods | Select-Object -Unique) -join "; "
+                MFAMethods = if ($readError) { "Okunamadı: $readError" } else { ($mfaMethods | Select-Object -Unique) -join "; " }
                 MethodCount = @($mfaMethods | Select-Object -Unique).Count
                 PhoneAuth = $phoneCount
                 EmailAuth = $emailCount
                 AuthenticatorApp = $appCount
                 FIDO2Key = $fido2Count
                 UserType = $user.UserType
-                RiskLevel = if (-not $hasMFA -and $user.AccountEnabled) { "High" } elseif (-not $hasMFA) { "Medium" } else { "Low" }
+                RiskLevel = if ($readError) { "Unknown" } elseif (-not $hasMFA -and $user.AccountEnabled) { "High" } elseif (-not $hasMFA) { "Medium" } else { "Low" }
             }
             
             $results += $obj
@@ -181,11 +192,14 @@ try {
     }
     
     Write-Progress -Activity "Checking MFA Status" -Completed
+    if ($unknownCount -gt 0) {
+        Add-M365ReadError -Source "MFA yöntemleri ($unknownCount kullanıcı; durumları Unknown)" -Message $firstReadError
+    }
 }
 catch {
     Write-Host "Error retrieving users or authentication methods: $_" -ForegroundColor Red
     Disconnect-MgGraph | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving users or authentication methods: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -229,6 +243,7 @@ if ($results.Count -gt 0) {
         @{ Label = 'İncelenen kullanıcı'; Value = $results.Count },
         @{ Label = 'MFA kayıtlı';         Value = $registeredCount;   Tone = 'ok' },
         @{ Label = 'MFA kayıtsız';        Value = $unregisteredCount; Tone = $(if ($unregisteredCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label = 'MFA durumu okunamadı'; Value = $unknownCount; Tone = $(if ($unknownCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label = 'MFA kayıt oranı (%)'; Value = $mfaRate; Tone = $(if ($mfaRate -ge 95) { 'ok' } elseif ($mfaRate -ge 80) { 'warn' } else { 'bad' }) },
         @{ Label = 'Yüksek risk (aktif + MFA yok)'; Value = $highRisk; Tone = $(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
     )
@@ -240,7 +255,7 @@ if ($results.Count -gt 0) {
         -Subtitle 'Kullanıcıların çok faktörlü kimlik doğrulama kayıt durumu' `
         -BaseName 'M365_MFA_Durumu' `
         -Columns $mfaCols -Summary $mfaSummary -Notes $mfaNotes `
-        -BadgeRules @{ MFAStatus = @{ 'Registered' = 'ok'; 'Not Registered' = 'bad' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -BadgeRules @{ MFAStatus = @{ 'Registered' = 'ok'; 'Not Registered' = 'bad'; 'Unknown' = 'warn' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok'; 'Unknown' = 'warn' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 
 }

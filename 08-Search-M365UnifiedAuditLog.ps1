@@ -87,8 +87,7 @@ if ($dateRangeDays -gt $maxRetentionDays) {
 }
 
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan

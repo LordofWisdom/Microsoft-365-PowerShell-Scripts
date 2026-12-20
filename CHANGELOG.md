@@ -14,6 +14,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - `.github/workflows/ci.yml`: Windows üzerinde PS 5.1 (tüm testler) ve PS 7 (Unit + Static) iş akışı.
 - Ortak katmana `Stop-M365Script` (IP-20). `M365_THROW_ON_ERROR=1` ile scriptler `exit` yerine istisna fırlatır; özgün hata ve çıkış kodu korunur.
 - README'ye "Çıkış kodları ve hata yönetimi" bölümü.
+- Ortak katmana `Invoke-M365Read`, `Add-M365ReadError`, `Get-M365ReadError` (Faz 3.5): okunamayan kaynaklar rapora "Okunamayan kaynak" kartı ve notları olarak eklenir.
+- `_Common/dev/mocks.ps1`: `M365_MOCK_READ_ERRORS=1` (okuma hatası kenar durumları).
+
+### Düzeltilenler
+- 04, 05, 08, 11, 14, 15, 17, 21, 24, 25, 26: hata yollarındaki çıplak `exit` çıkış kodu 0 döndürüyordu; artık 1.
+- 11: MFA yöntemleri okunamayan kullanıcı `Unknown` (önceden "Not Registered").
+- 07: harici kullanıcıları okunamayan site raporda `Okunamadı` satırı olarak görünür.
+- 26: okunamayan Defender ilkeleri ve denetim günlüğü raporda listelenir; hiçbir veri okunamazsa hata ile durur.
+- README: Graph SDK'nın 429 yeniden deneme davranışı doğru anlatıldı (önceki "yeniden deneme yok" ifadesi yanlıştı).
 
 ### Değişenler
 - 74 scriptte ortak katman yüklendikten sonraki 222 `Write-Host ... ; exit 1` bloğu `Stop-M365Script` çağrısına çevrildi. Çıkış kodları ve ekran çıktısı değişmedi (74 scriptin taraması önceki sürümle aynı).

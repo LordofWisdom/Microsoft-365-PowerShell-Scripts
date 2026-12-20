@@ -8,6 +8,8 @@ BeforeAll {
         @{ Id = 'exit'; Script = '12'; MockEnv = @{ M365_MOCK_RISK_HIDDEN = '1' } }
         @{ Id = 'throw'; Script = '12'; MockEnv = @{ M365_MOCK_RISK_HIDDEN = '1'; M365_THROW_ON_ERROR = '1' } }
         @{ Id = 'throw-ok'; Script = '01'; MockEnv = @{ M365_THROW_ON_ERROR = '1' } }
+        @{ Id = '08-badrange'; Script = '08'; ArgText = '-StartDate (Get-Date) -EndDate (Get-Date).AddDays(-5)' }
+        @{ Id = '21-badrange'; Script = '21'; ArgText = '-StartDate (Get-Date) -EndDate (Get-Date).AddDays(-5)' }
     )
 }
 
@@ -26,5 +28,10 @@ Describe 'Cikis kodu sozlesmesi' -Tag 'Contract' {
         $r = $script:R['throw-ok']
         $r.Exit | Should -Be 0 -Because $r.StdErr
         $r.Files | Should -BeGreaterOrEqual 2
+    }
+    It 'gecersiz tarih araligi: <_> exit 1 verir (onceden ciplak exit ile 0 donuyordu)' -ForEach @('08-badrange', '21-badrange') {
+        $r = $script:R[$_]
+        $r.Exit | Should -Be 1 -Because $r.StdErr
+        $r.Files | Should -Be 0
     }
 }

@@ -79,8 +79,7 @@ catch {
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date after end date."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days

@@ -982,6 +982,52 @@ function Close-M365Session {
 }
 
 # --------------------------------------------------------------------------------
+# Okunamayan veri gorunurlugu (Faz 3.5, IP-02)
+#   Bir kaynak (ilke listesi, denetim gunlugu, kullanici bazli sorgu) okunamazsa bu
+#   kaydedilir; Export-M365Report kayitlari rapora "Okunamayan kaynak" ozet karti ve
+#   notlar olarak ekler. Boylece eksik veri "sorun yok" gibi gorunmez.
+# --------------------------------------------------------------------------------
+$script:M365ReadErrors = New-Object System.Collections.ArrayList
+
+function Add-M365ReadError {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [string]$Message = ''
+    )
+    $null = $script:M365ReadErrors.Add([pscustomobject]@{ Source = $Source; Message = $Message })
+    Write-Warning ("Okunamadı: {0}{1}" -f $Source, $(if ($Message) { " - $Message" } else { '' }))
+}
+
+function Get-M365ReadError {
+    return @($script:M365ReadErrors)
+}
+
+function Invoke-M365Read {
+    <#
+    .SYNOPSIS
+        Okuma komutunu calistirir; hata olursa kaydeder ve -Default dondurur.
+    .EXAMPLE
+        $policies = @(Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { Get-SafeLinksPolicy })
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][scriptblock]$ScriptBlock,
+        $Default = $null
+    )
+    # Sonlandirmayan hatalar da yakalansin (komutlar -ErrorAction vermeden cagrilabilir).
+    $ErrorActionPreference = 'Stop'
+    try {
+        return (& $ScriptBlock)
+    }
+    catch {
+        Add-M365ReadError -Source $Source -Message $_.Exception.Message
+        return $Default
+    }
+}
+
+# --------------------------------------------------------------------------------
 # Scripti hatayla durdurma (IP-20, secenek C)
 #   Varsayilan: mesaji kirmizi yazar ve 'exit <kod>' ile cikar. Cikis kodu sozlesmesi
 #   degismez: '-File' ile calistiran zamanlayicilar ve '& .\script.ps1; $LASTEXITCODE'
@@ -1047,6 +1093,17 @@ function Export-M365Report {
     $dir  = $dest.Path
     if (-not (Test-M365WritableDirectory $dir)) {
         throw "Rapor klasörüne yazılamadı: $dir"
+    }
+
+    # Okunamayan kaynaklar raporda gorunur olmali (Invoke-M365Read / Add-M365ReadError).
+    $readErrors = @(Get-M365ReadError)
+    if ($readErrors.Count -gt 0) {
+        $Summary = @(@($Summary) | Where-Object { $null -ne $_ }) + @(@{ Label = 'Okunamayan kaynak'; Value = $readErrors.Count; Tone = 'bad' })
+        $errNotes = @('DİKKAT: Aşağıdaki kaynaklar okunamadı; rapor bu kaynaklar için eksiktir ve "bulgu yok" olarak yorumlanmamalıdır.')
+        foreach ($e in $readErrors) {
+            $errNotes += ("Okunamadı: {0}{1}" -f $e.Source, $(if ($e.Message) { " - $($e.Message)" } else { '' }))
+        }
+        $Notes = @($errNotes) + @(@($Notes) | Where-Object { $_ })
     }
 
     $cols = ConvertTo-M365ColumnList -Columns $Columns -Data $Data

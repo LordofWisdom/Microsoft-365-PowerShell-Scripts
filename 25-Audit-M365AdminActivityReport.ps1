@@ -68,8 +68,7 @@ catch {
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Invalid date range." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Invalid date range."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days

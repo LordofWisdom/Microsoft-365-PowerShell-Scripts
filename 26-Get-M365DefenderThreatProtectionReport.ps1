@@ -68,8 +68,7 @@ catch {
 
 # Validate date range
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -107,9 +106,10 @@ try {
     # Get ATP policy information
     Write-Host "Checking ATP policies..." -ForegroundColor Cyan
     
-    $safeLinksPolicy = Get-SafeLinksPolicy -ErrorAction SilentlyContinue
-    $safeAttachmentPolicy = Get-SafeAttachmentPolicy -ErrorAction SilentlyContinue
-    $antiPhishPolicy = Get-AntiPhishPolicy -ErrorAction SilentlyContinue
+    # Okunamayan ilke/kayit raporda gorunur (Faz 3.5); "ilke yok" sanilmasin.
+    $safeLinksPolicy = @(Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { Get-SafeLinksPolicy } -Default @())
+    $safeAttachmentPolicy = @(Invoke-M365Read -Source 'Safe Attachments ilkeleri' -ScriptBlock { Get-SafeAttachmentPolicy } -Default @())
+    $antiPhishPolicy = @(Invoke-M365Read -Source 'Anti-Phish ilkeleri' -ScriptBlock { Get-AntiPhishPolicy } -Default @())
     
     Write-Host "Found $(@($safeLinksPolicy).Count) Safe Links policy/policies" -ForegroundColor Green
     Write-Host "Found $(@($safeAttachmentPolicy).Count) Safe Attachments policy/policies" -ForegroundColor Green
@@ -129,7 +129,9 @@ try {
         $searchParams.Add("UserIds", $RecipientAddress)
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams -ErrorAction SilentlyContinue
+    $auditErrorsBefore = @(Get-M365ReadError).Count
+    $auditRecords = @(Invoke-M365Read -Source 'Birleşik denetim günlüğü (ATP algılamaları)' -ScriptBlock { Search-UnifiedAuditLog @searchParams } -Default @())
+    $auditUnreadable = (@(Get-M365ReadError).Count -gt $auditErrorsBefore)
     
     if ($auditRecords) {
         Write-Host "Found $(@($auditRecords).Count) ATP detection record(s). Processing...`n" -ForegroundColor Green
@@ -188,7 +190,11 @@ try {
         Write-Progress -Activity "Processing ATP Detections" -Completed
     }
     else {
-        Write-Host "No ATP detections found in audit log for the specified date range." -ForegroundColor Yellow
+        if ($auditUnreadable) {
+            Write-Host "Audit log could not be read; ATP detections are unknown (not 'none')." -ForegroundColor Yellow
+        } else {
+            Write-Host "No ATP detections found in audit log for the specified date range." -ForegroundColor Yellow
+        }
         Write-Host "Generating policy configuration report instead...`n" -ForegroundColor Cyan
         
         # Create policy configuration report
@@ -300,6 +306,10 @@ if ($script:Results.Count -gt 0) {
         -Columns $defCols -Summary $defSummary -Notes $defNotes `
         -BadgeRules @{ ProtectionType = @{ 'SafeLinks' = 'info'; 'SafeAttachments' = 'warn'; 'AntiPhish' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
+}
+elseif (@(Get-M365ReadError).Count -gt 0) {
+    # Hicbir veri okunamadi: bos bir "temiz" rapor yerine hata ile dur.
+    Stop-M365Script -Message "No threat protection data could be read: $((@(Get-M365ReadError) | ForEach-Object { $_.Source }) -join ', ')"
 }
 else {
     Write-Host "No threat protection data found for the specified criteria." -ForegroundColor Yellow

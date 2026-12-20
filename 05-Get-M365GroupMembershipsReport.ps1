@@ -205,7 +205,7 @@ try {
 catch {
     Write-Host "Error retrieving groups: $_" -ForegroundColor Red
     Disconnect-MgGraph | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving groups: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
