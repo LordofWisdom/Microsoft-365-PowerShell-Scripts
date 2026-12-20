@@ -118,75 +118,95 @@ try {
     # Get threat detections from audit log
     Write-Host "Searching for threat detections in audit log..." -ForegroundColor Cyan
     
-    $searchParams = @{
-        StartDate = $StartDate
-        EndDate = $EndDate
-        Operations = "AdvancedThreatProtection"
-        ResultSize = 5000
+    # Defender for Office 365 olaylari denetim gunlugunde ayri kayit turleridir (Learn: Management
+    # Activity API schema, AuditLogRecordType 28/41/47). Onceden "Operations = AdvancedThreatProtection"
+    # araniyordu; boyle bir islem adi yok, sonuc her zaman bos donerdi.
+    #   AntiPhish       -> ThreatIntelligence          (e-posta: kimlik avi ve kotu amacli yazilim)
+    #   SafeLinks       -> ThreatIntelligenceUrl       (Safe Links tiklama/engelleme)
+    #   SafeAttachments -> ThreatIntelligenceAtpContent (SharePoint/OneDrive/Teams dosyalari)
+    $recordTypeMap = [ordered]@{ AntiPhish = 'ThreatIntelligence'; SafeLinks = 'ThreatIntelligenceUrl'; SafeAttachments = 'ThreatIntelligenceAtpContent' }
+    $urlClickActions = @{ '2' = 'Blockpage'; '3' = 'PendingDetonationPage'; '4' = 'BlockPageOverride'; '5' = 'PendingDetonationPageOverride' }
+    $sourceWorkloads = @{ '0' = 'SharePoint Online'; '1' = 'OneDrive for Business'; '2' = 'Microsoft Teams' }
+    # AuditData olay zamanlari (MessageTime, TimeOfClick) UTC ISO 8601 metindir; CreationDate ile ayni bicimde gostermek icin yerel saate cevrilir
+    $toLocalTime = {
+        param($Value)
+        $dto = [DateTimeOffset]::MinValue
+        if ([DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dto)) { $dto.LocalDateTime } else { $Value }
     }
-    
-    if ($RecipientAddress) {
-        $searchParams.Add("UserIds", $RecipientAddress)
-    }
-    
-    $auditErrorsBefore = @(Get-M365ReadError).Count
-    $auditRecords = @(Invoke-M365Read -Source 'Birleşik denetim günlüğü (ATP algılamaları)' -ScriptBlock { (Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (ATP algılamaları)').Records } -Default @())
-    $auditUnreadable = (@(Get-M365ReadError).Count -gt $auditErrorsBefore)
-    
-    if ($auditRecords) {
-        Write-Host "Found $(@($auditRecords).Count) ATP detection record(s). Processing...`n" -ForegroundColor Green
-        
-        $progressCounter = 0
-        
-        foreach ($record in $auditRecords) {
-            $progressCounter++
-            Write-Progress -Activity "Processing ATP Detections" -Status "Record $progressCounter of $(@($auditRecords).Count)" -PercentComplete (($progressCounter / @($auditRecords).Count) * 100)
-            
+    $auditUnreadable = $false
+    $auditRecordCount = 0
+
+    foreach ($protection in @($recordTypeMap.Keys)) {
+        if ($ProtectionType -ne 'All' -and $ProtectionType -ne $protection) { continue }
+        $recordType = $recordTypeMap[$protection]
+        $searchParams = @{ StartDate = $StartDate; EndDate = $EndDate; RecordType = $recordType }
+        $src = "Birleşik denetim günlüğü ($recordType)"
+        $errorsBefore = @(Get-M365ReadError).Count
+        $records = @(Invoke-M365Read -Source $src -ScriptBlock { (Invoke-M365AuditLogSearch -Parameters $searchParams -Source $src).Records } -Default @())
+        if (@(Get-M365ReadError).Count -gt $errorsBefore) { $auditUnreadable = $true }
+        $auditRecordCount += $records.Count
+
+        foreach ($record in $records) {
             try {
                 $auditData = $record.AuditData | ConvertFrom-Json
-                
-                $auditWorkload = [string](Get-M365PropValue $auditData 'Workload')
-                $detectionType = "Unknown"
-                if ($auditWorkload -like "*SafeLinks*") {
-                    $detectionType = "SafeLinks"
-                    $safeLinksCount++
-                }
-                elseif ($auditWorkload -like "*SafeAttachments*") {
-                    $detectionType = "SafeAttachments"
-                    $safeAttachmentsCount++
-                }
-                elseif ($auditWorkload -like "*AntiPhish*") {
-                    $detectionType = "AntiPhish"
-                    $antiPhishCount++
-                }
-                
-                # Filter by protection type
-                if ($ProtectionType -ne "All" -and $detectionType -ne $ProtectionType) {
-                    continue
-                }
-                
-                $obj = [PSCustomObject]@{
-                    DetectionTime = $record.CreationDate
-                    ProtectionType = $detectionType
-                    RecipientAddress = Get-M365PropValue $auditData 'RecipientAddress'
-                    SenderAddress = Get-M365PropValue $auditData 'SenderAddress'
-                    Subject = Get-M365PropValue $auditData 'Subject'
-                    ThreatType = Get-M365PropValue $auditData 'ThreatType'
-                    Action = Get-M365PropValue $auditData 'Action'
-                    FileName = Get-M365PropValue $auditData 'FileName'
-                    URL = Get-M365PropValue $auditData 'Url'
+                $row = [ordered]@{
+                    DetectionTime = $record.CreationDate; ProtectionType = $protection
+                    RecipientAddress = $null; SenderAddress = $null; Subject = $null; ThreatType = $null
+                    Action = $null; FileName = $null; URL = $null
                     DetectionMethod = Get-M365PropValue $auditData 'DetectionMethod'
-                    Verdict = Get-M365PropValue $auditData 'Verdict'
-                    ClientIP = Get-M365PropValue $auditData 'ClientIP'
+                    Verdict = $null; ClientIP = $null
                 }
-                
-                $script:Results += $obj
+                switch ($protection) {
+                    'AntiPhish' {
+                        $row.RecipientAddress = (@(Get-M365PropValue $auditData 'Recipients') -join '; ')
+                        $p2 = Get-M365PropValue $auditData 'P2Sender'
+                        $row.SenderAddress = if ($p2) { $p2 } else { Get-M365PropValue $auditData 'P1Sender' }
+                        $row.Subject = Get-M365PropValue $auditData 'Subject'
+                        $row.ThreatType = Get-M365PropValue $auditData 'ThreatsAndDetectionTech'
+                        $row.Action = Get-M365PropValue $auditData 'Delivery Action'
+                        $row.Verdict = Get-M365PropValue $auditData 'Verdict'
+                        $row.ClientIP = Get-M365PropValue $auditData 'SenderIp'
+                        $mt = Get-M365PropValue $auditData 'MessageTime'
+                        if ($mt) { $row.DetectionTime = & $toLocalTime $mt }
+                    }
+                    'SafeLinks' {
+                        $row.RecipientAddress = Get-M365PropValue $auditData 'UserId'
+                        $row.URL = Get-M365PropValue $auditData 'URL'
+                        $act = [string](Get-M365PropValue $auditData 'URLClickAction')
+                        $row.Action = if ($urlClickActions.ContainsKey($act)) { $urlClickActions[$act] } else { $act }
+                        $row.ClientIP = Get-M365PropValue $auditData 'UserIp'
+                        $toc = Get-M365PropValue $auditData 'TimeOfClick'
+                        if ($toc) { $row.DetectionTime = & $toLocalTime $toc }
+                    }
+                    'SafeAttachments' {
+                        $row.RecipientAddress = Get-M365PropValue $auditData 'LastModifiedBy'
+                        $fd = Get-M365PropValue $auditData 'FileData'
+                        # FileData alt alanlari semada listelenmiyor; ham icerik gosterilir (alan adi uydurulmaz)
+                        $row.FileName = if ($null -ne $fd) { $fd | ConvertTo-Json -Compress -Depth 4 } else { $null }
+                        $wl = [string](Get-M365PropValue $auditData 'SourceWorkload')
+                        $row.ThreatType = if ($sourceWorkloads.ContainsKey($wl)) { $sourceWorkloads[$wl] } else { $wl }
+                    }
+                }
+
+                # -RecipientAddress istemci tarafinda: e-posta olaylarinda alicilar, digerlerinde kullanici
+                if ($RecipientAddress -and ([string]$row.RecipientAddress) -notlike "*$RecipientAddress*") { continue }
+
+                switch ($protection) {
+                    'SafeLinks' { $safeLinksCount++ }
+                    'SafeAttachments' { $safeAttachmentsCount++ }
+                    'AntiPhish' { $antiPhishCount++ }
+                }
+                $script:Results += [PSCustomObject]$row
             }
             catch {
                 Write-Warning "Error parsing ATP record: $_"
             }
         }
-        
+    }
+    $auditRecords = @($script:Results)
+
+    if ($auditRecords) {
+        Write-Host "Found $auditRecordCount Defender audit record(s)." -ForegroundColor Green
         Write-Progress -Activity "Processing ATP Detections" -Completed
     }
     else {
