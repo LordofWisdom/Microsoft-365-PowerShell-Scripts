@@ -90,7 +90,6 @@ try {
     Write-Host "Found $deviceTotal device(s). Checking compliance...`n" -ForegroundColor Green
 
     $progressCounter = 0
-    $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 
     foreach ($device in $devices) {
         $progressCounter++

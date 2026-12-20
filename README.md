@@ -351,11 +351,24 @@ Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "V
 | 68 | Beta; v1.0'da olmayan `catalogId` okunuyordu. | v1.0 + `$expand=catalog`; katalog adı ve kimliği. |
 | 08 | Başlangıç tarihi sessizce 90 güne kırpılıyordu; Audit (Standard) 180 gün, Audit (Premium) 1 yıl ve üzeri saklar. | Tarih kırpılmaz; 180 günden eski aralıkta uyarı ve rapor notu. |
 
+**Düzeltilenler (Faz 4, kullanılmayan parametreler):**
+
+Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. Etkisiz bir parametre verilirse konsolda uyarı çıkar ve raporun notlarında "Etkisiz parametre" satırı görünür.
+
+| Script | Parametre | Durum |
+|---|---|---|
+| 09 | `-Location`, `-MinimumCapacity` | Uygulandı: oda konumu (şehir veya bina; `*` joker) ve en az kapasite `Get-Place` verisine göre filtrelenir. Konum bilgisi okunamayan oda filtrede elenir; okuma hatası raporda görünür. |
+| 09 | `-ReportDays` | Etkisiz: rapor rezervasyon geçmişi okumaz. |
+| 11 | `-PrivilegedUsersOnly` | Uygulandı: yalnızca etkin Entra dizin rolü ataması olan kullanıcılar (doğrudan veya rol atanmış grup üzerinden). PIM uygun (eligible) atamalar dahil değildir. Ek izin gerekmez (`Directory.Read.All`). Rol atamaları okunamazsa script filtresiz rapor üretmek yerine 1 ile durur. |
+| 18 | `-InactiveDays` | Etkisiz: rapor ekip etkinlik verisi okumaz (önceden de hiçbir etkisi yoktu). |
+| 55 | `-Status`, `-DetailedOutput` | Etkisiz: rapor değerlendirme listesi değil, tek bir uyumluluk puanı okur. |
+| 56 | `-DetailedAnalytics`, `-TopUsers` | Etkisiz: kişi sıralaması gizlilik nedeniyle üretilmez. |
+| 57 | `-DetailedBreakdown` | Etkisiz: ek kırılım üretilmez. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
 - Okunamayan veri: veri okuyan tüm `-ErrorAction SilentlyContinue` çağrıları `Invoke-M365Read`'e taşındı; okunamayan kaynak raporda "Okunamayan kaynak" kartı ve notu olarak görünür. Satır düzeyinde işaretleme yalnızca 07 ve 11'de var; diğer scriptlerde eksik satır yalnızca rapor notundan anlaşılır.
-- Bazı parametreler tanımlı olduğu hâlde kullanılmıyor (09, 11 `-PrivilegedUsersOnly`, 55, 56, 57).
 - Eksik modüller çalışma anında sürüm sabitlenmeden otomatik kurulur.
 
 ## Katkıda Bulunma

@@ -28,7 +28,7 @@ param(
     [Parameter(Mandatory=$false)]
     [switch]$IncludeTrendAnalysis,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ek kırılım üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedBreakdown,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -51,6 +51,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    DetailedBreakdown = 'Ek kırılım üretilmez; rapor her zaman hizmet bazında kullanıcı sayılarını içerir.'
+})
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Usage Analytics Report" -ForegroundColor Green
