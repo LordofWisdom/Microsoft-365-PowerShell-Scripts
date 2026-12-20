@@ -50,6 +50,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Mailbox Permissions Audit" -ForegroundColor Green
@@ -79,7 +82,7 @@ $script:Results = @()
 
 try {
     $filter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq '$UserPrincipalName'"
+        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
     } elseif ($SharedMailboxesOnly) {
         "RecipientTypeDetails -eq 'SharedMailbox'"
     } else {

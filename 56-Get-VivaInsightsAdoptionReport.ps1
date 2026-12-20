@@ -19,6 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$DaysBack = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="KALDIRILDI: kişi bazlı iyilik/tükenmişlik tahmini artık üretilmez (geriye uyumluluk için kabul edilir)")]

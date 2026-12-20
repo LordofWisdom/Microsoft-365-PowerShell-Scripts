@@ -64,6 +64,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
@@ -120,10 +123,10 @@ $results = @()
 
 try {
     $mailboxFilter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq '$UserPrincipalName'"
+        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
     }
     elseif ($MailboxType -ne "All") {
-        "RecipientTypeDetails -eq '$MailboxType'"
+        "RecipientTypeDetails -eq $(ConvertTo-M365OPathLiteral $MailboxType)"
     }
     else {
         $null

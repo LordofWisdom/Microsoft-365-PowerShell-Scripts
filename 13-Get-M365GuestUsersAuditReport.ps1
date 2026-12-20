@@ -19,6 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 90,
 
     [Parameter(Mandatory=$false)]

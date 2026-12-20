@@ -89,8 +89,25 @@ function New-MockUser {
     }
 }
 
+# Faz 5.3: Graph OData ve Exchange OPATH filtrelerinde metin degerindeki tek tirnak '' olarak yazilir
+# (Learn: graph/query-parameters "Escaping single quotes"; powershell/exchange/recipient-filters).
+# Kacissiz tirnak gercek hizmette sozdizimi hatasidir; mock da tek sayida tirnak iceren filtreyi reddeder.
+function Assert-MockFilterSyntax {
+    param([string]$Filter)
+    if ($Filter -and ((($Filter.ToCharArray() | Where-Object { $_ -eq "'" }) | Measure-Object).Count % 2) -ne 0) {
+        throw "Invalid filter clause: Unbalanced quotes in filter: $Filter"
+    }
+}
+# Filtredeki '...' metin literalini cozer ('' -> ').
+function ConvertFrom-MockFilterLiteral {
+    param([string]$Filter, [string]$Prefix)
+    if ($Filter -match ([regex]::Escape($Prefix) + "\s*'((?:[^']|'')*)'")) { return $Matches[1].Replace("''", "'") }
+    return $null
+}
+
 function Get-MgUser {
     param($UserId, $Filter, $ConsistencyLevel, $CountVariable, [switch]$All, $Property, $Top, $ErrorAction)
+    Assert-MockFilterSyntax $Filter
     $allUsers = @(
         New-MockUser -Id '1' -Name 'Ayşe Yılmaz' -Upn 'ayse@contoso.com' -Enabled $true `
             -Licenses @('a1111111-1111-1111-1111-111111111111') -LastSignIn (Get-Date).AddDays(-200) -LastNonInteractive (Get-Date).AddDays(-150) `
@@ -125,6 +142,7 @@ function Get-MgUser {
 # --- Gruplar --------------------------------------------------------------------
 function Get-MgGroup {
     param($GroupId, $Filter, [switch]$All, $Property, $ErrorAction)
+    Assert-MockFilterSyntax $Filter
     $allGroups = @(
         [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); ExpirationDateTime = (Get-Date).AddDays(20); Visibility = 'Private' },
         [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
@@ -136,6 +154,7 @@ function Get-MgGroup {
 # --- Dizin rolleri --------------------------------------------------------------
 function Get-MgDirectoryRole {
     param($DirectoryRoleId, $Filter, [switch]$All, $Property, $ErrorAction)
+    Assert-MockFilterSyntax $Filter
     $allRoles = @(
         [pscustomobject]@{ Id = 'role1'; DisplayName = 'Global Administrator'; Description = 'Global admin'; RoleTemplateId = 'rt1' },
         [pscustomobject]@{ Id = 'role2'; DisplayName = 'User Administrator'; Description = 'User admin'; RoleTemplateId = 'rt2' }
@@ -241,6 +260,7 @@ function Get-MgRiskDetection {
 # $env:M365_MOCK_RISK_HIDDEN = '1' -> P2 olmayan kiraci gibi risk alanlari 'hidden' doner.
 function Get-MgAuditLogSignIn {
     param($Filter, [switch]$All, $Top, $Property, $ErrorAction)
+    Assert-MockFilterSyntax $Filter
     $hidden = ($env:M365_MOCK_RISK_HIDDEN -eq '1')
     $rows = @(
         [pscustomobject]@{
@@ -280,8 +300,8 @@ function Get-MgAuditLogSignIn {
         $lvl = $Matches[1]
         $rows = @($rows | Where-Object { $_.RiskLevelDuringSignIn -eq $lvl })
     }
-    if ($Filter -and $Filter -match "userPrincipalName eq '([^']+)'") {
-        $upn = $Matches[1]
+    $upn = ConvertFrom-MockFilterLiteral $Filter 'userPrincipalName eq'
+    if ($null -ne $upn) {
         $rows = @($rows | Where-Object { $_.UserPrincipalName -eq $upn })
     }
     if ($Top) { $rows = @($rows | Select-Object -First ([int]$Top)) }
@@ -390,6 +410,7 @@ function Get-MessageTraceV2 {
 }
 function Get-Mailbox {
     param($ResultSize, $RecipientTypeDetails, $Identity, $Filter, $ErrorAction)
+    Assert-MockFilterSyntax $Filter
     @(
         [pscustomobject]@{ DisplayName = 'Ayşe Yılmaz'; PrimarySmtpAddress = 'ayse@contoso.com'; UserPrincipalName = 'ayse@contoso.com'; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:disari@example.org'; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
         [pscustomobject]@{ DisplayName = 'Satış Havuzu'; PrimarySmtpAddress = 'satis@contoso.com'; UserPrincipalName = 'satis@contoso.com'; RecipientTypeDetails = 'SharedMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = $null; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
@@ -1074,8 +1095,13 @@ function Get-SPOSite {
         New-MockSpoSite -Url 'https://contoso-my.sharepoint.com/personal/ayse_contoso_com' -Title 'OneDrive - Ayşe' -Owner 'ayse@contoso.com' -Template 'SPSPERS#10' -StorageMB 2048 -QuotaMB 1048576 -Sharing 'Disabled' -Modified (Get-Date).AddDays(-5) -Lock 'Unlock'
     )
     if ($Filter) {
-        if ($Filter -match "Owner -eq '([^']+)'") {
-            $ownerFilter = $Matches[1]
+        Assert-MockFilterSyntax $Filter
+        # Learn (Get-SPOSite -Filter): Template yalnizca filtredeki tek ozellikse kullanilabilir.
+        if ($Filter -match '\bTemplate\b' -and $Filter -match '\b(Owner|Url|LockState|IsAuthoritative)\b') {
+            throw "Template filter can be used only when it is the only property in the filter: $Filter"
+        }
+        $ownerFilter = ConvertFrom-MockFilterLiteral $Filter 'Owner -eq'
+        if ($null -ne $ownerFilter) {
             $sites = @($sites | Where-Object { $_.Owner -eq $ownerFilter })
         }
         elseif ($Filter -match "Template -eq 'SPSPERS#10'") {

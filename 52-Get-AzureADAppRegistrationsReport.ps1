@@ -22,6 +22,7 @@ param(
     [switch]$ExpiringCredentialsOnly,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(0, 3650)]
     [int]$ExpiringInDays = 30,
 
     [Parameter(Mandatory=$false)]

@@ -1519,6 +1519,48 @@ function Stop-M365Script {
 }
 
 # --------------------------------------------------------------------------------
+# GIRDI DOGRULAMA VE FILTRE KACISI (IP-21 / SA-11, Faz 5.3)
+# Graph OData $filter ve Exchange OPATH -Filter metin degerleri tek tirnakla sarilir;
+# degerdeki tek tirnak '' olarak yazilir (Learn: graph/query-parameters "Escaping single
+# quotes"; powershell/exchange/recipient-filters "Additional OPATH syntax information").
+# Kullanici girdisi filtre metnine yalnizca bu yardimcilarla eklenir (statik test).
+# SharePoint Get-SPOSite -Filter icin kacis belgelenmedigi icin yardimci yok; 06 sahibi
+# istemcide suzer.
+# --------------------------------------------------------------------------------
+function ConvertTo-M365ODataLiteral {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Value)
+    return "'" + ([string]$Value).Replace("'", "''") + "'"
+}
+
+function ConvertTo-M365OPathLiteral {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Value)
+    return "'" + ([string]$Value).Replace("'", "''") + "'"
+}
+
+<#
+    UPN / e-posta parametresini dogrular; gecerliyse kirpilmis degeri dondurur.
+    Yerel kisim bosluk ve @ icermez (kesme isareti, #EXT# gibi gecerli karakterler serbest);
+    alan adi en az iki etiketli ASCII ad olmalidir. Gecersizse Stop-M365Script ile durur.
+#>
+function Assert-M365UserPrincipalName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Position = 0)][AllowNull()][AllowEmptyString()][string]$Value,
+        [string]$ParameterName = 'UserPrincipalName'
+    )
+    $v = ([string]$Value).Trim()
+    if ($v -notmatch '^[^\s@]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,}$') {
+        Stop-M365Script -Message ("HATA: -{0} gecersiz: '{1}'. Beklenen bicim: kullanici@alan.adi (ornek: ayse@contoso.com)." -f $ParameterName, $Value)
+    }
+    return $v
+}
+
+# --------------------------------------------------------------------------------
 # ANA FONKSIYON
 # --------------------------------------------------------------------------------
 function Export-M365Report {

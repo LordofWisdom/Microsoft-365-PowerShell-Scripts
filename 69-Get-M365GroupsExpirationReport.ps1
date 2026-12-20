@@ -19,6 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(0, 3650)]
     [int]$ExpiringInDays = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]

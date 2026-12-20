@@ -413,6 +413,15 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 25 | Yönetici etkinliği filtresi gerçek kayıtlarla eşleşmiyordu: `Set-MsolUser` bir denetim işlem adı değil, `-Workload Exchange` / `Teams` geçersiz kayıt türü olarak gönderiliyordu (arama hata verirdi), `UserType` sayı olduğu halde `"Admin"` metniyle karşılaştırılıyordu. | Learn'deki Entra işlem adları ("Update user." vb.); `ExchangeAdmin` / `MicrosoftTeams`; `UserType = 2`. Teams yönetim merkezi kayıtları (`MicrosoftTeamsAdmin`) `-Workload Teams` seçimine dahil değil. |
 | 40 | SDK'da olmayan `Get-MgPolicyExternalIdentitiesPolicy` çağrılıyordu; "dış kimlikler" satırı canlıda okuma hatası verirdi. | Ayar (dış kullanıcıların kiracıdan ayrılması) yalnızca Graph beta'da; okunmuyor, raporda "Okunamadı" olarak görünüyor. Entra yönetim merkezinden denetleyin. |
 
+**Faz 5, girdi doğrulama (IP-21, SA-11):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 02, 04, 05, 14, 23, 34 | `-Department`, `-GroupDisplayName`, `-RoleName`, `-UserPrincipalName` değeri filtre metnine kaçışsız ekleniyordu: kesme işareti içeren bir değer (ör. `O'Neil`) sorguyu bozardı. | Değerler kaçışlı yazılır (`'` → `''`; Graph OData ve Exchange OPATH için Learn'deki kural). 03 ve 12 zaten kaçış yapıyordu; ortak yardımcıya taşındı. |
+| 03, 04, 06, 12, 23, 34 | `-UserPrincipalName` biçimi denetlenmiyordu. | `kullanici@alan.adi` biçiminde değilse script bağlanmadan 1 ile durur. Kesme işareti ve `#EXT#` gibi geçerli karakterler kabul edilir. |
+| 06 | `-UserPrincipalName` ile SharePoint'e `Owner` ve `Template` birlikte gönderiliyordu; Learn'e göre `Template` yalnızca tek başına kullanılabilir. | Sunucuya yalnızca `Template` gider, sahip PowerShell'de eşleştirilir. Tek kullanıcı için de tüm OneDrive listesi okunur (büyük kiracıda daha yavaş). |
+| 06, 13, 20, 32, 51, 52, 53, 54, 56, 69 | Gün parametrelerinde (`-InactiveDays`, `-DaysBack`, `-ExpiringInDays`) 0 veya negatif değer sessizce boş ya da yanlış rapor üretiyordu. | Geçerli aralık 1–3650 (`-ExpiringInDays` için 0–3650; 0 yalnızca süresi dolmuşları gösterir). Aralık dışı değer çalıştırma başında reddedilir. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.

@@ -88,6 +88,30 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '=\s*\$\w+\.AuditData\s*;?\s*$' -or $_ -match '\bAuditDataJson\b') })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> filtre metnine degiskeni kacissiz koymaz (Faz 5.3, SA-11)' -ForEach $script:ReportScripts {
+        # OData/OPATH karsilastirmasinda tirnak icinde degisken yasak; ConvertTo-M365ODataLiteral / ConvertTo-M365OPathLiteral kullanin.
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match "(?i)\s-?(eq|ne|like|notlike)\s+'\$" })
+        $bad | Should -BeNullOrEmpty
+    }
+    It '<Name> gun parametrelerinde ValidateRange var (Faz 5.3)' -ForEach $script:ReportScripts {
+        # Etkisiz (Register-M365IgnoredParameter) gun parametreleri haric: verilmeleri zaten yalnizca uyari uretir.
+        $ignored = @{ '09' = @('ReportDays'); '18' = @('InactiveDays') }
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $missing = @()
+        if ($ast.ParamBlock) {
+            foreach ($p in $ast.ParamBlock.Parameters) {
+                $pname = $p.Name.VariablePath.UserPath
+                if ($p.StaticType -ne [int] -or $pname -notmatch 'Days') { continue }
+                if ($ignored[$Name.Substring(0, 2)] -contains $pname) { continue }
+                $range = @($p.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateRange' })
+                if ($range.Count -eq 0 -or [int]$range[0].PositionalArguments[0].Value -lt 0) { $missing += $pname }
+            }
+        }
+        $missing | Should -BeNullOrEmpty
+    }
+    It '<Name> filtreye giden UPN''yi dogrular (Faz 5.3)' -ForEach @($script:ReportScripts | Where-Object { $_.Name.Substring(0, 2) -in '03', '04', '06', '12', '23', '34' }) {
+        [System.IO.File]::ReadAllText($Path) | Should -Match 'Assert-M365UserPrincipalName \$UserPrincipalName'
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }

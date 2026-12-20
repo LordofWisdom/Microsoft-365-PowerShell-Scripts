@@ -731,3 +731,42 @@ Describe 'Eski rapor temizligi (IP-15, Faz 5.1b)' -Tag 'Unit' {
         }
     }
 }
+
+Describe 'Filtre kacisi ve UPN dogrulama (IP-21 / SA-11, Faz 5.3)' -Tag 'Unit' {
+    BeforeAll { $script:SavedThrow = $env:M365_THROW_ON_ERROR }
+    AfterAll { $env:M365_THROW_ON_ERROR = $script:SavedThrow }
+    BeforeEach { Mock Write-Host { }; $env:M365_THROW_ON_ERROR = '1' }
+
+    It 'OData metnini tek tirnakla sarar ve tek tirnagi ikiler (Learn: query-parameters)' {
+        ConvertTo-M365ODataLiteral "O'Neil" | Should -BeExactly "'O''Neil'"
+        ConvertTo-M365ODataLiteral 'Satış' | Should -BeExactly "'Satış'"
+        ConvertTo-M365ODataLiteral "a' or 1 eq 1 or 'b" | Should -BeExactly "'a'' or 1 eq 1 or ''b'"
+    }
+    It 'OData: bos ve null deger bos metin literali olur' {
+        ConvertTo-M365ODataLiteral '' | Should -BeExactly "''"
+        ConvertTo-M365ODataLiteral $null | Should -BeExactly "''"
+    }
+    It 'OPATH metnini tek tirnakla sarar ve tek tirnagi ikiler (Learn: recipient-filters)' {
+        ConvertTo-M365OPathLiteral "o'brien@contoso.com" | Should -BeExactly "'o''brien@contoso.com'"
+        ConvertTo-M365OPathLiteral 'UserMailbox' | Should -BeExactly "'UserMailbox'"
+    }
+    It 'gecerli UPN''leri kabul eder ve bosluklari kirpar' {
+        Assert-M365UserPrincipalName 'ayse@contoso.com' | Should -BeExactly 'ayse@contoso.com'
+        Assert-M365UserPrincipalName "o'brien@contoso.com" | Should -BeExactly "o'brien@contoso.com"
+        Assert-M365UserPrincipalName '  Ayse.Yilmaz+test@sub.contoso.com.tr ' | Should -BeExactly 'Ayse.Yilmaz+test@sub.contoso.com.tr'
+        Assert-M365UserPrincipalName 'partner_example.com#EXT#@contoso.onmicrosoft.com' | Should -BeExactly 'partner_example.com#EXT#@contoso.onmicrosoft.com'
+    }
+    It 'gecersiz UPN''de parametre adini iceren acik hatayla durur: <Value>' -ForEach @(
+        @{ Value = 'ayse' }
+        @{ Value = 'ayse@contoso' }
+        @{ Value = 'ayse @contoso.com' }
+        @{ Value = 'a@b@contoso.com' }
+        @{ Value = "x' or userType eq 'Guest" }
+        @{ Value = '' }
+    ) {
+        { Assert-M365UserPrincipalName $Value } | Should -Throw -ExpectedMessage '*-UserPrincipalName*'
+    }
+    It 'hata mesajinda farkli parametre adi kullanilabilir' {
+        { Assert-M365UserPrincipalName 'yanlis' -ParameterName 'Mailbox' } | Should -Throw -ExpectedMessage '*-Mailbox*'
+    }
+}
