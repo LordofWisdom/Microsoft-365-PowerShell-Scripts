@@ -382,12 +382,20 @@ function Get-M365PropPath {
 
 # Graph REST uzerinden tum sayfalari (nextLink) dolasarak okur.
 # Cmdlet'i olmayan uclarda (or. deviceAppManagement) kullanilir.
+# -Headers her sayfa istegine eklenir. Ornek: evolvable enum uyelerinin
+# 'unknownFutureValue' yerine gercek adlariyla donmesi icin
+# @{ Prefer = 'include-unknown-enum-members' } (Learn: Graph best practices).
 function Get-M365GraphAll {
-    param([Parameter(Mandatory = $true)][string]$Uri)
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [hashtable]$Headers
+    )
     $items = New-Object System.Collections.ArrayList
     $next = $Uri
+    $extra = @{}
+    if ($Headers -and $Headers.Count -gt 0) { $extra['Headers'] = $Headers }
     while ($next) {
-        $resp = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType PSObject -ErrorAction Stop
+        $resp = Invoke-MgGraphRequest -Method GET -Uri $next -OutputType PSObject -ErrorAction Stop @extra
         $vals = Get-M365PropValue $resp 'value'
         foreach ($v in @($vals)) { if ($null -ne $v) { $null = $items.Add($v) } }
         $next = Get-M365PropValue $resp '@odata.nextLink'

@@ -124,7 +124,7 @@ Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki dur
 - **App-only gerekir:** Yalnızca uygulama (sertifika) izniyle çalışan Graph API'sini kullanır; önce app-only `Connect-MgGraph` oturumu açılmalıdır.
 - **Devre dışı:** Kullandığı API doğrulanamadığı için varsayılan olarak çalışmaz. Bkz. [Bilinen Sorunlar](#bilinen-sorunlar).
 
-Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir. Bu kapsamda özellikle `10` (CallRecords), `47` ve `71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup beta) ile `67` (attackSimulation) öne çıkar.
+Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir. Bu kapsamda özellikle `10` (CallRecords), `47` ve `71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup) ile `67` (attackSimulation) öne çıkar. Faz 4.4'ten sonra yalnızca `55` (devre dışı) beta uç noktası kullanır; diğerleri Graph v1.0'dadır.
 
 | Script | Açıklama | Bağlantı | Durum |
 | --- | --- | --- | --- |
@@ -187,7 +187,7 @@ Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek ki
 | 56-Get-VivaInsightsAdoptionReport | Viva Insights benimseme raporu (kullanım raporlarından; kişi bazlı iyilik tahmini yok) | Microsoft Graph | Hazır (mock) |
 | 57-Get-M365UsageAnalyticsReport | M365 kullanım analitiği raporu | Microsoft Graph | Hazır (mock) |
 | 58-Get-NetworkConnectivityReport | Ağ bağlantısı raporu | Yerel ağ (DNS + TCP) | Hazır (mock) |
-| 59-Get-BackupPoliciesReport | Yedekleme ilkeleri raporu | Microsoft Graph (beta) | Hazır (mock) |
+| 59-Get-BackupPoliciesReport | Yedekleme ilkeleri raporu | Microsoft Graph | Hazır (mock) |
 | 60-Get-ServicePrincipalPermissionsReport | Servis sorumlusu izinleri raporu | Microsoft Graph | Hazır (mock) |
 | 61-Get-EOPAdvancedConfigReport | Exchange Online Protection gelişmiş yapılandırma raporu | Exchange Online | Hazır (mock) |
 | 62-Get-PowerPlatformDLPPoliciesReport | Power Platform DLP ilkeleri raporu | Power Platform | Hazır (mock) |
@@ -195,7 +195,7 @@ Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek ki
 | 64-Get-TeamsAppPermissionsReport | Teams uygulama izinleri raporu | Microsoft Teams (Get-TeamsApp) | Hazır (mock) |
 | 65-Get-SharePointSiteCollectionsReport | SharePoint site koleksiyonları raporu | SharePoint Online | Hazır (mock) |
 | 66-Get-ExchangeMailboxDatabasesReport | Exchange posta kutusu dağılımı raporu | Exchange Online | Hazır (mock) |
-| 67-Get-DefenderAttackSimulationReport | Defender saldırı simülasyonu raporu | Microsoft Graph (beta) | Hazır (mock) |
+| 67-Get-DefenderAttackSimulationReport | Defender saldırı simülasyonu raporu | Microsoft Graph | Hazır (mock) |
 | 68-Get-AzureADEntitlementManagementReport | Entra ID erişim paketleri raporu | Microsoft Graph | Hazır (mock) |
 | 69-Get-M365GroupsExpirationReport | M365 grup süre sonu raporu | Microsoft Graph | Hazır (mock) |
 | 70-Get-IntuneAppInventoryReport | Intune uygulama envanteri | Microsoft Graph REST (DeviceAppManagement) | Hazır (mock) |
@@ -335,6 +335,21 @@ Proje **ön sürüm (v0.x)** aşamasındadır. Script başlıklarındaki eski "V
 | 21 | Denetim günlüğünde Msol cmdlet adları aranıyordu; gerçek işlem adlarıyla eşleşmediği için rapor büyük olasılıkla hep boştu. | `Change user license.`, `Set license properties.`, `Add member to role.`, `Remove member from role.` aranır. |
 | 24 | İşlem adları virgüllü tek dize olarak gönderiliyordu; `-SiteUrl` site GUID'i bekleyen bir alana veriliyordu. Geri dönüşüm kutusu aşamaları aranmıyordu. | Dört dosya silme işlemi aranır; `-SiteUrl` site adresiyle (`<site>/*`) filtreler. |
 | 26 | Denetim günlüğünde var olmayan `AdvancedThreatProtection` işlemi aranıyordu; algılamalar büyük olasılıkla hiç görünmüyordu. `-RecipientAddress` alıcıya değil işlemi yapan kullanıcıya uygulanıyordu. | Defender kayıt türleri (`ThreatIntelligence`, `ThreatIntelligenceUrl`, `ThreatIntelligenceAtpContent`) okunur; alıcı, gönderen, URL, karar ve eylem şemadaki alanlardan gelir. `-RecipientAddress` alıcılara uygulanır. |
+
+**Düzeltilenler (Faz 4, API geçişleri):**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 10 | Düzenleyici ve katılımcılar kullanımdan kalkan `organizer` / `participants` alanlarından okunuyordu; bu alanlar 30 Haziran 2026'dan beri veri döndürmüyor (katılımcı sayısı 0, düzenleyici boş). | `organizer_v2` ve kayıt başına `participants_v2` okunur. Katılımcıları okunamayan kayıt 0 değil boş görünür, okuma hatası raporda listelenir. Microsoft'un `participants_v2` için bildirdiği "eksik katılımcı" sorunu nedeniyle sayılar alt sınırdır. |
+| 47 | Insider risk uyarıları beta uçtan, ad tahminiyle ("Insider" / "Purview") ayıklanıyordu; v1.0 bu tespit kaynağını özel başlık olmadan `unknownFutureValue` döndürür. | v1.0 `alerts_v2`, `detectionSource = microsoftInsiderRiskManagement` ve `Prefer: include-unknown-enum-members`. İzin yalnızca `SecurityAlert.Read.All`. |
+| 71 | Beta uç; uyarılar ad tahminiyle ayıklanıyordu. | v1.0, sunucu tarafında `serviceSource eq 'microsoftDefenderForCloudApps'`. İzin yalnızca `SecurityAlert.Read.All`. |
+| 47, 71 | `-AlertStatus dismissed` Graph'ta olmayan bir durum. | Parametre kabul edilir, boş sonuç uyarısı verilir (değerler: new, inProgress, resolved). |
+| 49 | Asıl (principal) adı, UPN ve türü `$expand` olmadan okunuyordu (v1.0 bu ilişkiyi `$expand` olmadan döndürmez); `status` alanı bu kaynakta yok. | v1.0 + `$expand=principal`. "Durum" yerine "Aktif atama türü" (`Assigned` / `Activated`). |
+| 59 | Beta, iş yükü başına ayrı uçlar; saklama süresi v1.0 şemasında olmayan `retentionPeriod` alanından okunuyordu. İstenen izin (`BackupRestore.Read.All`) v1.0 belgesinde geçmiyor. | v1.0 `protectionPolicies` (iş yükü `@odata.type`'tan), saklama `retentionSettings`'ten. İzin `BackupRestore-Configuration.Read.All`. `activeWithErrors` durumu ayrıca sayılır; `-EnabledOnly` bu ilkeleri de tutar. |
+| 63 | Beta; açıklama v1.0'da olmayan `description` alanından, örnek sayısı liste yanıtında olmayan `instances`'tan okunuyordu (hep 0). | v1.0; açıklama `descriptionForAdmins`. "Örnek sayısı" sütunu kaldırıldı. |
+| 67 | Beta; oluşturan `createdBy.user.displayName` yolundan okunuyordu (v1.0'da `emailIdentity`, hep boş). `-Status cancelled` v1.0'daki `canceled` ile eşleşmiyordu. | v1.0; oluşturan `createdBy.displayName` / `email`. `-Status cancelled` ve `canceled` ikisi de çalışır. |
+| 68 | Beta; v1.0'da olmayan `catalogId` okunuyordu. | v1.0 + `$expand=catalog`; katalog adı ve kimliği. |
+| 08 | Başlangıç tarihi sessizce 90 güne kırpılıyordu; Audit (Standard) 180 gün, Audit (Premium) 1 yıl ve üzeri saklar. | Tarih kırpılmaz; 180 günden eski aralıkta uyarı ve rapor notu. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

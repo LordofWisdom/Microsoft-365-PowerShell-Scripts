@@ -67,15 +67,16 @@ Write-Host "Retrieving role definitions and PIM assignments..." -ForegroundColor
 $script:Results = @()
 
 try {
-    $roles = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleDefinitions')
+    $roles = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions')
     $roleMap = @{}
     foreach ($r in $roles) {
         $roleId = [string](Get-M365PropValue $r 'id')
         if ($roleId) { $roleMap[$roleId] = [string](Get-M365PropValue $r 'displayName') }
     }
 
-    $active = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleAssignmentScheduleInstances')
-    $eligible = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/roleManagement/directory/roleEligibilityScheduleInstances')
+    # v1.0 schedule instance'lari 'principal' iliskisini ancak $expand ile dondurur (Learn: $expand destekli).
+    $active = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal')
+    $eligible = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances?$expand=principal')
 
     Write-Host "Found $($active.Count) active, $($eligible.Count) eligible assignment(s).`n" -ForegroundColor Green
 
@@ -100,14 +101,21 @@ try {
         $roleDefId = [string](Get-M365PropValue $item 'roleDefinitionId')
         $roleName = if ($roleDefId -and $roleMap.ContainsKey($roleDefId)) { $roleMap[$roleDefId] } else { $roleDefId }
 
+        $principal = Get-M365PropValue $item 'principal'
+        $principalName = [string](Get-M365PropValue $principal 'displayName')
+        if (-not $principalName) { $principalName = [string](Get-M365PropValue $item 'principalId') }
+        $principalType = [string](Get-M365PropValue $principal '@odata.type')
+
         $script:Results += [PSCustomObject]@{
-            PrincipalName = Get-M365PropPath $item 'principal.displayName'
-            PrincipalUPN = Get-M365PropPath $item 'principal.userPrincipalName'
-            PrincipalType = Get-M365PropValue $item 'principal.@odata.type'
+            PrincipalName = $principalName
+            PrincipalUPN = Get-M365PropValue $principal 'userPrincipalName'
+            PrincipalType = ($principalType -replace '^#microsoft\.graph\.', '')
             RoleName = $roleName
             AssignmentType = $entry.Type
             MemberType = Get-M365PropValue $item 'memberType'
-            Status = Get-M365PropValue $item 'status'
+            # Yalnizca aktif atamalarda: Assigned (dogrudan) / Activated (uygunluktan etkinlestirilmis).
+            # v1.0 schedule instance'larinda 'status' alani yoktur (Learn: unifiedRoleAssignmentScheduleInstance).
+            ActivationType = Get-M365PropValue $item 'assignmentType'
             StartDateTime = Get-M365PropValue $item 'startDateTime'
             EndDateTime = Get-M365PropValue $item 'endDateTime'
             DirectoryScopeId = Get-M365PropValue $item 'directoryScopeId'
@@ -142,7 +150,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='RoleName'; Label='Rol' },
         @{ Name='AssignmentType'; Label='Atama türü' },
         @{ Name='MemberType'; Label='Üye türü' },
-        @{ Name='Status'; Label='Durum' },
+        @{ Name='ActivationType'; Label='Aktif atama türü' },
         @{ Name='StartDateTime'; Label='Başlangıç' },
         @{ Name='EndDateTime'; Label='Bitiş' },
         @{ Name='DirectoryScopeId'; Label='Dizin kapsamı' },
@@ -156,7 +164,8 @@ if ($script:Results.Count -gt 0) {
     )
     $pimNotes = @(
         'Ayrıcalıklı roller için kalıcı (bitişsiz) atamalar yerine onaylı, süreli PIM atamalarını tercih edin.',
-        'Eligible atamaları düzenli gözden geçirin; kullanılmayan uygunlukları kaldırın.'
+        'Eligible atamaları düzenli gözden geçirin; kullanılmayan uygunlukları kaldırın.',
+        '"Aktif atama türü": Assigned = doğrudan atanmış, Activated = uygun atamadan PIM ile etkinleştirilmiş (yalnızca aktif atamalarda dolu). Veri Graph v1.0 roleAssignmentScheduleInstances / roleEligibilityScheduleInstances kaynağındandır.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -166,7 +175,7 @@ if ($script:Results.Count -gt 0) {
         -Columns $pimCols -Summary $pimSummary -Notes $pimNotes `
         -BadgeRules @{
             AssignmentType = @{ 'Active' = 'info'; 'Eligible' = 'ok' }
-            Status = @{ 'Provisioned' = 'ok'; 'PendingProvisioning' = 'warn' }
+            ActivationType = @{ 'Assigned' = 'info'; 'Activated' = 'warn' }
         } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

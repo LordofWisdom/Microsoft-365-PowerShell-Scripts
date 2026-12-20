@@ -146,30 +146,62 @@ try {
             continue
         }
 
-        $organizerName = [string](Get-M365PropPath $rec 'organizer.user.displayName')
-        if (-not $organizerName) { $organizerName = [string](Get-M365PropPath $rec 'organizer.user.id') }
+        # 'organizer' ve 'participants' kullanimdan kalkti; 30 Haziran 2026'dan beri veri donmuyor.
+        # Yerine organizer_v2 (callRecord metodlarinda varsayilan olarak genisletilir) ve
+        # participants_v2 iliskisi kullanilir (Learn: callrecords-callrecord).
+        $orgIdentity = Get-M365PropPath $rec 'organizer_v2.identity'
+        $organizerName = ''
+        $orgId = ''
+        $orgUpn = ''
+        foreach ($kind in @('user', 'guest', 'phone', 'acsUser', 'spoolUser', 'applicationInstance', 'application')) {
+            $who = Get-M365PropValue $orgIdentity $kind
+            if ($null -ne $who) {
+                $organizerName = [string](Get-M365PropValue $who 'displayName')
+                $orgId = [string](Get-M365PropValue $who 'id')
+                $orgUpn = [string](Get-M365PropValue $who 'userPrincipalName')
+                break
+            }
+        }
+        if (-not $organizerName) { $organizerName = [string](Get-M365PropPath $rec 'organizer.user.displayName') }
+        if (-not $orgId) { $orgId = [string](Get-M365PropPath $rec 'organizer.user.id') }
+        if (-not $organizerName) { $organizerName = $orgId }
 
         if ($OrganizerEmail) {
-            $orgId = [string](Get-M365PropPath $rec 'organizer.user.id')
-            $match = ($organizerName -like "*$OrganizerEmail*") -or ($orgId -like "*$OrganizerEmail*")
+            $match = ($organizerName -like "*$OrganizerEmail*") -or ($orgId -like "*$OrganizerEmail*") -or ($orgUpn -like "*$OrganizerEmail*")
             if (-not $match) { continue }
         }
 
-        $participants = @((Get-M365PropValue $rec 'participants') | Where-Object { $null -ne $_ })
-        $externalCount = 0
-        foreach ($p in $participants) {
-            if ($null -ne (Get-M365PropPath $p 'identity.guest')) { $externalCount++ }
+        # Liste yaniti participants_v2'yi icermez; kayit basina ayri okunur (sayfa basina en fazla 130).
+        $callId = [string](Get-M365PropValue $rec 'id')
+        # Bos liste ile okuma hatasi ayirt edilmeli (Invoke-M365Read bos diziyi $null'a indirger).
+        $totalCount = $null
+        $externalCount = $null
+        $participants = $null
+        try {
+            $participants = @(Get-M365GraphAll -Uri "https://graph.microsoft.com/v1.0/communications/callRecords/$callId/participants_v2")
         }
-        if ($ExternalParticipantsOnly -and $externalCount -eq 0) { continue }
+        catch {
+            Add-M365ReadError -Source 'callRecords participants_v2 (katılımcılar)' -Message $_.Exception.Message
+        }
+        if ($null -ne $participants) {
+            $totalCount = $participants.Count
+            $externalCount = 0
+            foreach ($p in $participants) {
+                if ($null -ne (Get-M365PropPath $p 'identity.guest')) { $externalCount++ }
+            }
+        }
+        # Katilimcilari okunamayan kayit "harici yok" sayilmaz; -ExternalParticipantsOnly ile elenir,
+        # okuma hatasi raporda "Okunamayan kaynak" olarak gorunur.
+        if ($ExternalParticipantsOnly -and -not ($externalCount -gt 0)) { continue }
 
         $script:Results += [PSCustomObject]@{
-            CallId = Get-M365PropValue $rec 'id'
+            CallId = $callId
             CallType = Get-M365PropValue $rec 'type'
             Organizer = $organizerName
             StartTime = $startRaw
             EndTime = $endRaw
             DurationMinutes = $durationMinutes
-            TotalParticipants = $participants.Count
+            TotalParticipants = $totalCount
             ExternalParticipants = $externalCount
             JoinWebUrl = Get-M365PropValue $rec 'joinWebUrl'
         }
@@ -187,7 +219,9 @@ catch {
 }
 
 if ($script:Results.Count -gt 0) {
-    $totalParticipants = ($script:Results | Measure-Object -Property TotalParticipants -Sum).Sum
+    # Katilimcilari okunamayan kayitlar ($null) toplama girmez.
+    $totalParticipants = 0
+    foreach ($row in $script:Results) { if ($null -ne $row.TotalParticipants) { $totalParticipants += [int]$row.TotalParticipants } }
     $avgDuration = [math]::Round(($script:Results | Measure-Object -Property DurationMinutes -Average).Average, 1)
     $withExternal = @($script:Results | Where-Object { $_.ExternalParticipants -gt 0 }).Count
 
@@ -215,7 +249,8 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Harici katılımlı'; Value=$withExternal; Tone=$(if ($withExternal -gt 0) { 'warn' } else { 'ok' }) }
     )
     $mtNotes = @(
-        'Katılım verisi Graph callRecords üzerinden okunur; E5/Teams Premium ve CallRecords.Read.All izni gerekir.',
+        'Katılım verisi Graph v1.0 callRecords üzerinden okunur; E5/Teams Premium ve CallRecords.Read.All izni gerekir.',
+        'Düzenleyici organizer_v2, katılımcılar participants_v2 ilişkisinden okunur (eski organizer/participants alanları 30 Haziran 2026''dan beri veri döndürmüyor). Microsoft, participants_v2 için eksik katılımcıyla ilgili bilinen bir sorun yayımladı; sayılar alt sınır olarak değerlendirilmelidir. Boş katılımcı hücresi, o kaydın katılımcılarının okunamadığını gösterir.',
         'Harici katılımcılar guest kimliğiyle işaretlenmiştir; düzenli toplantılarda gözden geçirin.'
     )
 
