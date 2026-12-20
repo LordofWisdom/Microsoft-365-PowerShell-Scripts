@@ -62,36 +62,22 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Read group expiration policy (Group.Unified directory setting)
+# Read the Microsoft 365 group expiration policy (groupLifecyclePolicies, v1.0; one per tenant)
+# Learn: https://learn.microsoft.com/graph/api/resources/grouplifecyclepolicy
 $expirationEnabled = $false
 $lifetimeDays = $null
+$managedGroupTypes = $null
 
-try {
-    $settings = @(Invoke-M365Read -Source 'Grup ayarları (süre sonu ilkesi)' -ScriptBlock { Get-MgGroupSetting -All })
-    foreach ($setting in $settings) {
-        $settingName = [string](Get-M365PropValue $setting 'DisplayName')
-        if ($settingName -ne 'Group.Unified') { continue }
-
-        $values = @(Get-M365PropValue $setting 'Values' | Where-Object { $null -ne $_ })
-        foreach ($v in $values) {
-            $name = [string](Get-M365PropValue $v 'Name')
-            $value = Get-M365PropValue $v 'Value'
-            if ($name -eq 'ExpirationRequired') {
-                $expirationEnabled = ("$value" -eq 'True' -or "$value" -eq 'true')
-            }
-            elseif ($name -eq 'GroupLifetimeInDays') {
-                $parsed = 0
-                if ([int]::TryParse([string]$value, [ref]$parsed)) { $lifetimeDays = $parsed }
-            }
-        }
-        break
-    }
-}
-catch {
-    Write-Warning "Grup süre sonu ilkesi okunamadı: $($_.Exception.Message)"
+$policies = @(Invoke-M365Read -Source 'Grup süre sonu ilkesi (groupLifecyclePolicies)' -ScriptBlock { Get-MgGroupLifecyclePolicy -All })
+$policy = $policies | Select-Object -First 1
+if ($policy) {
+    $managedGroupTypes = [string](Get-M365PropValue $policy 'ManagedGroupTypes')
+    $parsed = 0
+    if ([int]::TryParse([string](Get-M365PropValue $policy 'GroupLifetimeInDays'), [ref]$parsed)) { $lifetimeDays = $parsed }
+    $expirationEnabled = ($managedGroupTypes -and $managedGroupTypes -ne 'None')
 }
 
-Write-Host "Group expiration enabled: $expirationEnabled (lifetime: $lifetimeDays days)" -ForegroundColor Cyan
+Write-Host "Group expiration enabled: $expirationEnabled (applies to: $managedGroupTypes; lifetime: $lifetimeDays days)" -ForegroundColor Cyan
 
 $script:Results = @()
 $groupsTotal = 0
@@ -122,10 +108,8 @@ try {
         $createdRaw = Get-M365PropValue $group 'CreatedDateTime'
         $expiryRaw = Get-M365PropValue $group 'ExpirationDateTime'
 
-        # If the group has no explicit expiry, derive from policy + creation date
-        if (-not $expiryRaw -and $createdRaw -and $lifetimeDays) {
-            $expiryRaw = ([datetime]$createdRaw).AddDays([double]$lifetimeDays)
-        }
+        # expirationDateTime is set by the service and moves on renewal; it is not derived from
+        # createdDateTime (that would be wrong for renewed groups and for groups outside the policy)
 
         $daysLeft = $null
         $isExpired = $false
@@ -190,11 +174,12 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Grup'; Value=$groupsTotal },
         @{ Label='Süresi geçmiş'; Value=$expiredCount; Tone=$(if ($expiredCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Yakında dolacak'; Value=$expiringCount; Tone=$(if ($expiringCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label='İlke'; Value=$(if ($expirationEnabled) { "$lifetimeDays gün" } else { 'Kapalı' }); Tone=$(if ($expirationEnabled) { 'ok' } else { 'info' }) }
+        @{ Label='İlke'; Value=$(if ($expirationEnabled) { "$lifetimeDays gün ($managedGroupTypes)" } else { 'Kapalı' }); Tone=$(if ($expirationEnabled) { 'ok' } else { 'info' }) }
     )
     $grpNotes = @(
         'Süresi dolan grupların içeriğini yedekleyin; sahipleriyle iletişime geçerek süreyi uzatın veya grubu kapatın.',
-        'Süre sonu ilkesi Group.Unified dizin ayarından okunur; grup için açık bir son kullanma tarihi yoksa ilke süresinden hesaplanır.'
+        'Süre sonu ilkesi groupLifecyclePolicies kaynağından okunur (Microsoft Graph v1.0). Süre sonu tarihi her grubun expirationDateTime değeridir; yenilemede hizmet tarafından ileri alınır.',
+        'İlke yalnızca Microsoft 365 gruplarına uygulanır. "Selected" kapsamında yalnızca ilkeye eklenen grupların süre sonu vardır; güvenlik ve dağıtım gruplarında süre sonu olmaz.'
     )
 
     $null = Export-M365Report -Data $script:Results `

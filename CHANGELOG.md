@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- 14: `-IncludePIMEligible` uygulandı (v1.0 `roleEligibilityScheduleInstances`; ek izin gerekmez).
 - Pester 5.5+ test altyapısı (`tests/`):
   - `Unit`: ortak çıktı katmanı (özellik okuma, hücre dönüşümü, çıktı hedefi, HTML kaçışı, XLSX).
   - `Contract`: Faz 1 davranışları ve tüm scriptlerin sahte cmdlet'lerle taraması.
@@ -19,6 +20,13 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Düzeltilenler
+- 01: `-LicenseSkuId` SKU GUID'i ile boş rapor veriyordu; artık GUID veya `SkuPartNumber` kabul edilir.
+- 01, 02, 04, 11, 14, 22: tek sonuç dönen sorgularda (`.Count`) StrictMode hatası; 14 `-RoleName` / `-GlobalAdminsOnly` ile her zaman duruyordu.
+- 11: `-UnregisteredOnly` ile özet sayıları ve MFA oranı filtrelenmiş satırlardan hesaplanıyordu.
+- 34: tarih filtresi yerel saati UTC olarak etiketliyordu.
+- 51: risk düzeyi uyumluluktan türetilmiyor; `partnerReportedThreatState` okunuyor, veri yoksa `None`.
+- 60: uygulama sahibi Microsoft / Kurum / Üçüncü taraf / Bilinmiyor olarak sınıflandırılıyor (önceden Microsoft dışı her şey "Kurum").
+- 69: süre sonu ilkesi `Get-MgGroupLifecyclePolicy` ile okunuyor; süre sonu tarihi oluşturma tarihinden uydurulmuyor.
 - 04, 05, 08, 11, 14, 15, 17, 21, 24, 25, 26: hata yollarındaki çıplak `exit` çıkış kodu 0 döndürüyordu; artık 1.
 - 11: MFA yöntemleri okunamayan kullanıcı `Unknown` (önceden "Not Registered").
 - 07: harici kullanıcıları okunamayan site raporda `Okunamadı` satırı olarak görünür.

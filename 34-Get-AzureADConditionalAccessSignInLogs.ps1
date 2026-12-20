@@ -93,7 +93,10 @@ $failureCount = 0
 $caAppliedCount = 0
 
 try {
-    $filter = "createdDateTime ge $($StartDate.ToString('yyyy-MM-ddTHH:mm:ssZ')) and createdDateTime le $($EndDate.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+    # 'Z' in a format string only labels the value as UTC; convert local time first
+    $startUtc = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $endUtc = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $filter = "createdDateTime ge $startUtc and createdDateTime le $endUtc"
     
     if ($UserPrincipalName) {
         $filter += " and userPrincipalName eq '$UserPrincipalName'"

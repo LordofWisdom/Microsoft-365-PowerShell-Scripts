@@ -142,7 +142,7 @@ $totalUnused = 0
 $totalWaste = 0
 
 try {
-    $subscriptions = Get-MgSubscribedSku -All
+    $subscriptions = @(Get-MgSubscribedSku -All)
     
     Write-Host "Found $($subscriptions.Count) license SKU(s).`n" -ForegroundColor Green
     

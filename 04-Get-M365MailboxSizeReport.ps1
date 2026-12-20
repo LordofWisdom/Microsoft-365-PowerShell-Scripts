@@ -130,10 +130,10 @@ try {
     }
     
     if ($mailboxFilter) {
-        $mailboxes = Get-Mailbox -Filter $mailboxFilter -ResultSize Unlimited
+        $mailboxes = @(Get-Mailbox -Filter $mailboxFilter -ResultSize Unlimited)
     }
     else {
-        $mailboxes = Get-Mailbox -ResultSize Unlimited
+        $mailboxes = @(Get-Mailbox -ResultSize Unlimited)
     }
     
     Write-Host "Found $($mailboxes.Count) mailbox(es). Retrieving size statistics...`n" -ForegroundColor Green
