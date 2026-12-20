@@ -365,6 +365,13 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 56 | `-DetailedAnalytics`, `-TopUsers` | Etkisiz: kişi sıralaması gizlilik nedeniyle üretilmez. |
 | 57 | `-DetailedBreakdown` | Etkisiz: ek kırılım üretilmez. |
 
+**Faz 4, kimlik doğrulama kayıt raporu:**
+
+| Script | Değişiklik | Durum |
+|---|---|---|
+| 11 | Yeni `-UseRegistrationReport` anahtarı (isteğe bağlı) | Kullanıcı başına yöntem okumak yerine tek toplu `userRegistrationDetails` raporu okunur. İzin `UserAuthenticationMethod.Read.All` yerine `AuditLog.Read.All` (Reports Reader rolü yeter). Sınırlar: rapor 36 saate kadar gecikmeli; devre dışı ve geçici silinmiş hesaplar raporda yoktur (bu kullanıcılar `Unknown` görünür); yöntem başına sayılar boştur. Rapor okunamazsa script 1 ile durur, kullanıcı başına okumaya sessizce dönmez. Varsayılan davranış değişmedi. |
+| 75 | Sonuçlar döngüde `+=` ile biriktiriliyordu (büyük kiracıda yavaş). | Tek geçişte toplanır. Rapor notları 36 saatlik gecikmeyi ve devre dışı / geçici silinmiş hesapların listelenmediğini belirtir. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
