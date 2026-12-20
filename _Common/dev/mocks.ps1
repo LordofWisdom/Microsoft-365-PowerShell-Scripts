@@ -531,7 +531,9 @@ function Search-UnifiedAuditLog {
         $validRecordTypes = @('ExchangeAdmin', 'ExchangeItem', 'ExchangeItemGroup', 'SharePoint', 'SharePointFileOperation',
             'OneDrive', 'AzureActiveDirectory', 'AzureActiveDirectoryAccountLogon', 'SharePointSharingOperation',
             'MicrosoftTeams', 'MicrosoftTeamsAdmin', 'ThreatIntelligence', 'ThreatIntelligenceUrl',
-            'ThreatIntelligenceAtpContent', 'SecurityComplianceCenterEOPCmdlet', 'ExchangeAggregatedOperation', 'Yammer')
+            'ThreatIntelligenceAtpContent', 'SecurityComplianceCenterEOPCmdlet', 'ExchangeAggregatedOperation',
+            'SkypeForBusinessCmdlets', 'SkypeForBusinessPSTNUsage', 'SkypeForBusinessUsersBlocked')
+        # Faz 5.2d: 22 numarali tur Learn'de "Viva Engage" diye yaziliyor; cmdlet adi dogrulanamadigi icin listede yok.
         if ($validRecordTypes -notcontains [string]$RecordType) {
             throw "Cannot bind parameter 'RecordType'. Cannot convert value `"$RecordType`" to an audit record type (mock: AuditLogRecordType listesinde yok)."
         }
