@@ -9,7 +9,7 @@ SCRIPT HIGHLIGHTS:
 • Shows MFA registration status for all users
 • Identifies users without MFA enabled
 • Lists MFA methods configured per user
-• Highlights privileged accounts without MFA
+• -PrivilegedUsersOnly: only users with an active Entra role assignment (direct or via group)
 • Supports filtering by MFA status or method
 • Generates security compliance reports
 • Exports detailed MFA inventory
@@ -23,7 +23,7 @@ param(
     [Parameter(Mandatory=$false)]
     [switch]$UnregisteredOnly,
     
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca etkin Entra dizin rolü ataması olan kullanıcılar (doğrudan veya rol atanabilir grup üzerinden; PIM uygun atamalar hariç)")]
     [switch]$PrivilegedUsersOnly,
     
     [Parameter(Mandatory=$false)]
@@ -74,6 +74,43 @@ catch {
     Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
+# -PrivilegedUsersOnly (Faz 4.5, IP-09): etkin dizin rolu atamalari (v1.0 unifiedRoleAssignment,
+# $expand=principal). Gruba atanan rollerde grubun gecisli kullanici uyeleri eklenir. Izin: mevcut
+# Directory.Read.All (Learn: List unifiedRoleAssignments, List group transitive members).
+# PIM 'uygun' (eligible) atamalar etkin olmadigi icin dahil degildir.
+$privilegedIds = $null
+if ($PrivilegedUsersOnly) {
+    Write-Host "Retrieving active directory role assignments (-PrivilegedUsersOnly)..." -ForegroundColor Cyan
+    try {
+        $roleAssignments = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments?$expand=principal')
+    }
+    catch {
+        # Filtre uygulanamiyorsa tum kullanicilari "ayricalikli" diye raporlamak yaniltici olur.
+        Stop-M365Script -Message "-PrivilegedUsersOnly: role assignments could not be read; the filter cannot be applied: $($_.Exception.Message)" -ErrorRecord $_
+    }
+    $privilegedIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    $roleGroupIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ra in $roleAssignments) {
+        $principalId = [string](Get-M365PropValue $ra 'principalId')
+        $principalType = [string](Get-M365PropValue (Get-M365PropValue $ra 'principal') '@odata.type')
+        if ($principalType -eq '#microsoft.graph.user') { $null = $privilegedIds.Add($principalId) }
+        elseif ($principalType -eq '#microsoft.graph.group') { $null = $roleGroupIds.Add($principalId) }
+    }
+    foreach ($gid in $roleGroupIds) {
+        try {
+            foreach ($m in @(Get-M365GraphAll -Uri "https://graph.microsoft.com/v1.0/groups/$gid/transitiveMembers")) {
+                if ([string](Get-M365PropValue $m '@odata.type') -eq '#microsoft.graph.user') {
+                    $null = $privilegedIds.Add([string](Get-M365PropValue $m 'id'))
+                }
+            }
+        }
+        catch {
+            Add-M365ReadError -Source 'Rol atanmış grubun üyeleri (transitiveMembers)' -Message $_.Exception.Message
+        }
+    }
+    Write-Host "  Users with an active role assignment: $($privilegedIds.Count) (role-assigned groups: $($roleGroupIds.Count))" -ForegroundColor White
+}
+
 
 # Retrieve users
 Write-Host "Retrieving user accounts and MFA status..." -ForegroundColor Cyan
@@ -91,7 +128,10 @@ try {
     else {
         $users = @(Get-MgUser -All -Property Id, DisplayName, UserPrincipalName, AccountEnabled, UserType -Filter "userType eq 'Member'")
     }
-    
+    if ($null -ne $privilegedIds) {
+        $users = @($users | Where-Object { $privilegedIds.Contains([string]$_.Id) })
+    }
+
     Write-Host "Found $($users.Count) user(s). Checking MFA registration status...`n" -ForegroundColor Green
     
     $progressCounter = 0
@@ -251,6 +291,7 @@ if ($results.Count -gt 0) {
         @{ Label = 'Yüksek risk (aktif + MFA yok)'; Value = $highRisk; Tone = $(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
     )
     $mfaNotes = @()
+    if ($PrivilegedUsersOnly) { $mfaNotes += "-PrivilegedUsersOnly: yalnızca etkin Entra dizin rolü ataması olan (doğrudan veya rol atanmış grup üzerinden) üye kullanıcılar incelendi ($analyzedCount). PIM uygun (eligible) atamalar etkin olmadığı için dahil değildir; konuk hesaplar bu raporun kapsamı dışındadır." }
     if ($UnregisteredOnly) { $mfaNotes += "-UnregisteredOnly: tabloda yalnızca MFA kaydı olmayan veya durumu okunamayan $($results.Count) kullanıcı var. Özet kartları incelenen tüm kullanıcıları ($analyzedCount) kapsar." }
     if ($unregisteredCount -gt 0) { $mfaNotes += 'MFA kaydı olmayan hesaplar için MFA zorunluluğu (Conditional Access / güvenlik varsayılanları) etkinleştirilmelidir.' }
 

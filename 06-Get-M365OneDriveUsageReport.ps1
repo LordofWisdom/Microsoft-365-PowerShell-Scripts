@@ -93,7 +93,6 @@ catch {
 # Retrieve OneDrive sites
 Write-Host "Retrieving OneDrive for Business sites..." -ForegroundColor Cyan
 $results = @()
-$thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 $totalStorageGB = 0
 $totalUsedGB = 0
 $inactiveCount = 0

@@ -5,6 +5,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- 09: `-Location` (şehir veya bina) ve `-MinimumCapacity` filtreleri uygulandı (Faz 4.5, IP-09).
+- 11: `-PrivilegedUsersOnly` uygulandı (v1.0 `roleManagement/directory/roleAssignments` + rol atanmış grupların geçişli üyeleri; ek izin gerekmez).
+- Ortak katmana `Register-M365IgnoredParameter`: etkisiz bir parametre verilirse uyarı yazar ve rapora "Etkisiz parametre" notu ekler.
 - Ortak katmana `Invoke-M365AuditLogSearch` (ReturnLargeSet oturumu, eksik sonuç bildirimi).
 - 38: `-MaxResults` parametresi (varsayılan 50.000).
 - 14: `-IncludePIMEligible` uygulandı (v1.0 `roleEligibilityScheduleInstances`; ek izin gerekmez).
@@ -22,6 +25,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Değişenler
+- 09 `-ReportDays`, 18 `-InactiveDays`, 55 `-Status` / `-DetailedOutput`, 56 `-DetailedAnalytics` / `-TopUsers`, 57 `-DetailedBreakdown`: hiçbir zaman etkileri yoktu; artık verilirse uyarı ve rapor notu çıkar. Parametreler kaldırılmadı.
 - 47, 49, 59, 63, 67, 68, 71: Graph beta → v1.0 (Faz 4.4, IP-10). Yalnızca devre dışı 55 beta kullanır.
 - 47, 71: izin yalnızca `SecurityAlert.Read.All` (`SecurityEvents.Read.All` istenmiyor).
 - 59: izin `BackupRestore-Configuration.Read.All` (Learn v1.0 belgesindeki izin; önceki `BackupRestore.Read.All` orada geçmiyor); tek `protectionPolicies` koleksiyonu.

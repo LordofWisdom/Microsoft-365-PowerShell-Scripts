@@ -73,7 +73,6 @@ catch {
 }
 
 $script:Results = @()
-$thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 $orphanedCount = 0
 
 try {

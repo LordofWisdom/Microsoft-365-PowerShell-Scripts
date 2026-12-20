@@ -10,9 +10,9 @@ SCRIPT HIGHLIGHTS:
 • Retrieves all room and equipment mailboxes
 • Shows booking policies and calendar processing settings
 • Displays room capacity and location information
-• Analyzes booking patterns and usage statistics
-• Identifies underutilized or misconfigured rooms
-• Supports filtering by location and capacity
+• Identifies misconfigured rooms (booking/processing settings)
+• Supports filtering by location (Get-Place City/Building) and minimum capacity
+• Does NOT read booking history; -ReportDays is accepted but has no effect
 • Exports detailed CSV reports
 • MFA-compatible Exchange Online authentication with -UseRPSSession
 • Comprehensive error handling with try/catch/finally
@@ -39,13 +39,13 @@ param(
     [ValidateSet("RoomMailbox","EquipmentMailbox","All")]
     [string]$MailboxType = "RoomMailbox",
     
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca şehri veya binası bu değerle eşleşen odalar (Get-Place City/Building; joker * kullanılabilir)")]
     [string]$Location,
-    
-    [Parameter(Mandatory=$false)]
+
+    [Parameter(Mandatory=$false, HelpMessage="Yalnızca kapasitesi bu değer veya üzerindeki odalar (Get-Place Capacity)")]
     [int]$MinimumCapacity,
-    
-    [Parameter(Mandatory=$false)]
+
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: rezervasyon geçmişi okunmaz (geriye uyumluluk için kabul edilir)")]
     [int]$ReportDays = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -68,6 +68,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    ReportDays = 'Bu rapor oda yapılandırmasını okur; rezervasyon geçmişi veya kullanım istatistiği okumaz.'
+})
 
 # Initialize script variables
 $script:Results = @()
@@ -103,6 +107,7 @@ catch {
 # Retrieve room mailboxes
 Write-Host "Retrieving room mailboxes..." -ForegroundColor Cyan
 $results = @()
+$filteredOut = 0
 
 try {
     $filter = if ($MailboxType -eq "All") {
@@ -123,6 +128,21 @@ try {
         
         try {
             $place = Invoke-M365Read -Source 'Oda konum bilgisi (Get-Place)' -ScriptBlock { Get-Place -Identity $mailbox.PrimarySmtpAddress }
+
+            # Konum / kapasite filtreleri Get-Place verisine uygulanir. Konum bilgisi okunamayan
+            # oda filtrede degerlendirilemez ve elenir; okuma hatasi raporda ayrica gorunur.
+            if ($Location) {
+                if (-not $place) { $filteredOut++; continue }
+                $city = [string](Get-M365PropValue $place 'City')
+                $building = [string](Get-M365PropValue $place 'Building')
+                if (-not (($city -like $Location) -or ($building -like $Location))) { $filteredOut++; continue }
+            }
+            if ($PSBoundParameters.ContainsKey('MinimumCapacity')) {
+                if (-not $place) { $filteredOut++; continue }
+                $cap = Get-M365PropValue $place 'Capacity'
+                if ($null -eq $cap -or [int]$cap -lt $MinimumCapacity) { $filteredOut++; continue }
+            }
+
             $calendarProcessing = Get-CalendarProcessing -Identity $mailbox.PrimarySmtpAddress -ErrorAction Stop
             
             $obj = [PSCustomObject]@{
@@ -184,6 +204,12 @@ if ($results.Count -gt 0) {
         @{ Label='Otomatik kabul'; Value=@($results | Where-Object { $_.AutomateProcessing -eq 'AutoAccept' }).Count; Tone='ok' }
     )
     $roomNotes = @('Otomatik kabul (AutoAccept) olmayan odalar için işlem ayarlarını gözden geçirin.')
+    if ($Location -or $PSBoundParameters.ContainsKey('MinimumCapacity')) {
+        $flt = @()
+        if ($Location) { $flt += "konum (şehir veya bina) '$Location'" }
+        if ($PSBoundParameters.ContainsKey('MinimumCapacity')) { $flt += "en az $MinimumCapacity kişilik kapasite" }
+        $roomNotes += "Filtre: $($flt -join ', '). Filtreye uymayan veya konum bilgisi okunamayan $filteredOut posta kutusu listelenmedi."
+    }
 
     $null = Export-M365Report -Data $results `
         -Title 'Microsoft 365 Toplantı Odası Kullanım Raporu' `
@@ -194,7 +220,12 @@ if ($results.Count -gt 0) {
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Host "No room mailboxes found." -ForegroundColor Yellow
+    if ($filteredOut -gt 0) {
+        Write-Host "No room mailboxes match the filter (-Location / -MinimumCapacity); $filteredOut excluded." -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "No room mailboxes found." -ForegroundColor Yellow
+    }
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)

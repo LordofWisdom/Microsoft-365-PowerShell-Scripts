@@ -19,7 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 
 param(
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ekip etkinlik verisi okunmaz (geriye uyumluluk için kabul edilir)")]
     [int]$InactiveDays = 90,
 
     [Parameter(Mandatory=$false)]
@@ -51,6 +51,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    InactiveDays = 'Bu rapor ekip etkinlik verisi (son etkinlik tarihi) okumaz; hareketsiz ekipler belirlenmez. Durum yalnızca arşiv ve sahip bilgisinden gelir.'
+})
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -88,7 +92,6 @@ try {
     Write-Host "Found $teamTotal team(s). Analyzing lifecycle data...`n" -ForegroundColor Green
 
     $progressCounter = 0
-    $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 
     foreach ($team in $teams) {
         $progressCounter++

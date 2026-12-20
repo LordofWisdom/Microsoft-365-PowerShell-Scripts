@@ -65,6 +65,20 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'graph\.microsoft\.com/beta/' })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> her parametreyi kullanir ya da Register-M365IgnoredParameter ile etkisiz bildirir (Faz 4.5, IP-09)' -ForEach $script:ReportScripts {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+        $pb = $ast.ParamBlock
+        $declared = @(if ($pb) { $pb.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath } })
+        # Param blogu disindaki degisken kullanimlari
+        $used = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) |
+                Where-Object { -not $pb -or $_.Extent.StartOffset -lt $pb.Extent.StartOffset -or $_.Extent.StartOffset -gt $pb.Extent.EndOffset } |
+                ForEach-Object { $_.VariablePath.UserPath })
+        # Etkisiz olarak bildirilen adlar: Register-M365IgnoredParameter cagrisindaki 'Ad = ...' anahtarlari
+        $registered = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Register-M365IgnoredParameter' }, $true) |
+                ForEach-Object { [regex]::Matches($_.Extent.Text, '(?m)^\s*(\w+)\s*=') | ForEach-Object { $_.Groups[1].Value } })
+        @($declared | Where-Object { $_ -notin $used -and $_ -notin $registered }) | Should -BeNullOrEmpty
+    }
     It '<Name> Search-UnifiedAuditLog u yalnizca ortak sayfalama yardimcisiyla cagirir (Faz 4.3)' -ForEach $script:ReportScripts {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bSearch-UnifiedAuditLog\b' })
         $bad | Should -BeNullOrEmpty

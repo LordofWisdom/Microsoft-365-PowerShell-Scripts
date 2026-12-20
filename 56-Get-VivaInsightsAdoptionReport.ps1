@@ -24,10 +24,10 @@ param(
     [Parameter(Mandatory=$false, HelpMessage="KALDIRILDI: kişi bazlı iyilik/tükenmişlik tahmini artık üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$IncludeWellbeingMetrics,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ek analiz üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedAnalytics,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: kişi sıralaması üretilmez (gizlilik, D-006; geriye uyumluluk için kabul edilir)")]
     [ValidateRange(1,100)]
     [int]$TopUsers = 10,
 
@@ -51,6 +51,11 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    DetailedAnalytics = 'Ek analiz üretilmez; rapor her zaman aynı kullanım sütunlarını içerir.'
+    TopUsers          = 'En etkin kişi sıralaması üretilmez (kişi bazlı değerlendirme, gizlilik kararı D-006).'
+})
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Viva Insights Adoption Report" -ForegroundColor Green

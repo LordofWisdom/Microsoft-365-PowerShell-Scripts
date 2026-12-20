@@ -1019,6 +1019,36 @@ function Get-M365ReadError {
     return @($script:M365ReadErrors)
 }
 
+# Etkisiz (desteklenmeyen) parametreler (Faz 4.5, IP-09). Parametre kaldirilmaz (otomasyonlari
+# kirmamak icin); verildiyse konsolda uyari yazilir ve Export-M365Report rapora not ekler.
+$script:M365IgnoredParameters = New-Object System.Collections.ArrayList
+
+function Register-M365IgnoredParameter {
+    <#
+    .SYNOPSIS
+        Verilen ama etkisi olmayan parametreleri uyari + rapor notu ile gorunur kilar.
+    .PARAMETER BoundParameters
+        Cagiran scriptin $PSBoundParameters degeri.
+    .PARAMETER Parameters
+        Parametre adi -> neden (Turkce). Yalnizca kullanicinin acikca verdigi adlar islenir.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$BoundParameters,
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$Parameters
+    )
+    foreach ($name in $Parameters.Keys) {
+        if (-not $BoundParameters.ContainsKey($name)) { continue }
+        $reason = [string]$Parameters[$name]
+        Write-Warning ("-{0} parametresi etkisizdir ve yok sayılır: {1}" -f $name, $reason)
+        $null = $script:M365IgnoredParameters.Add([pscustomobject]@{ Name = $name; Reason = $reason })
+    }
+}
+
+function Get-M365IgnoredParameter {
+    return @($script:M365IgnoredParameters)
+}
+
 function Invoke-M365Read {
     <#
     .SYNOPSIS
@@ -1171,6 +1201,11 @@ function Export-M365Report {
             $errNotes += ("Okunamadı: {0}{1}{2}" -f $e.Source, $times, $(if ($e.Message) { " - $($e.Message)" } else { '' }))
         }
         $Notes = @($errNotes) + @(@($Notes) | Where-Object { $_ })
+    }
+
+    # Verilen ama etkisiz parametreler raporda da gorunur (Register-M365IgnoredParameter).
+    foreach ($ip in @(Get-M365IgnoredParameter)) {
+        $Notes = @(@($Notes) | Where-Object { $_ }) + @("Etkisiz parametre: -$($ip.Name) verildi ancak yok sayıldı. $($ip.Reason)")
     }
 
     $cols = ConvertTo-M365ColumnList -Columns $Columns -Data $Data

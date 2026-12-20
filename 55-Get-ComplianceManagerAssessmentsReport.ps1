@@ -18,14 +18,14 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: rapor değerlendirme listesi değil, tek bir uyumluluk puanı okur (geriye uyumluluk için kabul edilir)")]
     [ValidateSet("Active","Completed","All")]
     [string]$Status = "All",
 
     [Parameter(Mandatory=$false)]
     [switch]$IncludeImprovementActions,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ayrıntılı değerlendirme verisi okunmaz (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedOutput,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -51,6 +51,11 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    Status         = 'Rapor değerlendirme (assessment) listesi okumaz; yalnızca genel uyumluluk puanını okur, filtrelenecek değerlendirme durumu yoktur.'
+    DetailedOutput = 'Ayrıntılı değerlendirme / kontrol verisi okunmaz; Microsoft Purview portalını kullanın.'
+})
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Purview Compliance Manager Score Report" -ForegroundColor Green

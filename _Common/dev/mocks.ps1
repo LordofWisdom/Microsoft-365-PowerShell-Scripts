@@ -500,7 +500,12 @@ function Get-TransportRule {
 }
 function Get-Place {
     param($Identity, $ErrorAction)
-    [pscustomobject]@{ City = 'İstanbul'; Building = 'Merkez'; Capacity = 12 }
+    # Kimlige gore farkli konum/kapasite (09 -Location / -MinimumCapacity filtrelerini sinamak icin).
+    switch -Wildcard ([string]$Identity) {
+        'satis@*' { return [pscustomobject]@{ City = 'Ankara'; Building = 'Şube'; Capacity = 4 } }
+        'ic@*'    { return [pscustomobject]@{ City = 'İzmir'; Building = 'Merkez'; Capacity = 20 } }
+        default   { return [pscustomobject]@{ City = 'İstanbul'; Building = 'Merkez'; Capacity = 12 } }
+    }
 }
 function Get-CalendarProcessing {
     param($Identity, $ErrorAction)
@@ -1173,6 +1178,34 @@ function Invoke-MgGraphRequest {
     # Graph evolvable enum davranisi: sentinel (unknownFutureValue) sonrasi uyeler yalnizca
     # 'Prefer: include-unknown-enum-members' basligiyla adiyla doner (Learn: best-practices-concept).
     $preferUnknownEnums = ($null -ne $Headers) -and ([string]$Headers['Prefer'] -match 'include-unknown-enum-members')
+
+    # v1.0 unifiedRoleAssignment (Learn: List unifiedRoleAssignments). 'principal' yalnizca
+    # $expand=principal ile gelir. Buyuk/kucuk harf duyarli eslesme: roleAssignmentScheduleInstances'i yakalamasin.
+    #   M365_MOCK_ROLEASSIGN_FAIL=1 : atamalar okunamaz (403)
+    if ($Uri -cmatch 'roleManagement/directory/roleAssignments(\?|$)') {
+        if ($env:M365_MOCK_ROLEASSIGN_FAIL -eq '1') { throw 'Forbidden: Insufficient privileges to complete the operation.' }
+        $expandPrincipal = $Uri -like '*$expand=principal*'
+        $ra = @(
+            @{ id = 'ra-u1'; principalId = '1'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; id = '1'; displayName = 'Ayşe Yılmaz' } },
+            @{ id = 'ra-g1'; principalId = 'g1'; roleDefinitionId = 'f2ef992c-3afb-46b9-b7cf-a126ee74c451'; principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; id = 'g1'; displayName = 'Partner Kullanıcı' } },
+            @{ id = 'ra-grp'; principalId = 'grp-roleadmins'; roleDefinitionId = 'fe930be7-5e62-47db-91af-98c3a49a38b1'; principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.group'; id = 'grp-roleadmins'; displayName = 'Rol Yöneticileri' } },
+            @{ id = 'ra-sp'; principalId = 'sp-1'; roleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'; principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.servicePrincipal'; id = 'sp-1'; displayName = 'Otomasyon Uygulaması' } }
+        )
+        return Wrap(@($ra | ForEach-Object {
+            $o = [ordered]@{ id = $_.id; principalId = $_.principalId; roleDefinitionId = $_.roleDefinitionId; directoryScopeId = '/' }
+            if ($expandPrincipal) { $o['principal'] = $_.principal }
+            [pscustomobject]$o
+        }))
+    }
+    # v1.0 group transitiveMembers (Learn): directoryObject koleksiyonu, '@odata.type' ile.
+    # Rol atanabilir gruplar baska grup iceremez (Learn); burada yalnizca kullanici uye var.
+    #   M365_MOCK_ROLEGROUP_FAIL=1 : grup uyeleri okunamaz
+    if ($Uri -like '*groups/grp-roleadmins/transitiveMembers*') {
+        if ($env:M365_MOCK_ROLEGROUP_FAIL -eq '1') { throw 'Forbidden: Insufficient privileges to read group members.' }
+        return Wrap(@(
+            [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; id = '3'; displayName = 'Zeynep Kaya'; userPrincipalName = 'zeynep@contoso.com' }
+        ))
+    }
 
     if ($Uri -like '*identityGovernance/accessReviews/definitions*') {
         # v1.0 accessReviewScheduleDefinition: List yaniti 'instances' iliskisini icermez;
