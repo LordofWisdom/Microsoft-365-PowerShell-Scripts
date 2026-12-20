@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- Graph izin matrisi (Faz 5.2, IP-12): `docs/permissions.md` her Graph scriptinin izinlerini, Learn kaynağını ve daha geniş izin gerekçesini listeler. Ortak katman `M365_GRAPH_CLIENT_ID` / `M365_GRAPH_TENANT_ID` ortam değişkenleriyle kurumun kendi uygulama kaydına bağlanır (geçersiz değerde bağlanmadan durur; farklı uygulama veya kiracıyla açık oturumu yeniden kullanmaz). Statik testler: izin adları Learn'de var olmalı, belge ile scriptler birebir eşleşmeli, `Directory.Read.All` yalnızca gerekçeli scriptlerde.
 - Rapor koruma (Faz 5, IP-15, SA-03): HTML ve XLSX başlığında veri sınıflandırması ("Gizli – İç Kullanım"; `M365_REPORT_CLASSIFICATION` ile değiştirilebilir, XLSX yazdırma üst bilgisinde de). Rapor OneDrive ile eşitlenen veya geniş erişimli (Everyone, Authenticated Users, Users, Domain Users) bir klasöre yazılırsa konsolda ve rapor notlarında uyarı. Kayıt menüsüne korumalı yerel klasör (`[9]`, `%LOCALAPPDATA%\M365Reports`). README'ye "Raporlar hassastır" bölümü.
 - 11: `-UseRegistrationReport` (isteğe bağlı, Faz 4.6, IP-11): MFA durumu tek toplu v1.0 `userRegistrationDetails` raporundan okunur (`AuditLog.Read.All`). Rapor 36 saate kadar gecikmeli; devre dışı / geçici silinmiş hesaplar `Unknown` görünür; yöntem başına sayılar boştur. Rapor okunamazsa 1 ile durur. Varsayılan davranış ve izinler değişmedi.
 - 09: `-Location` (şehir veya bina) ve `-MinimumCapacity` filtreleri uygulandı (Faz 4.5, IP-09).
@@ -27,6 +28,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Değişenler
+- Graph izinleri daraltıldı (Faz 5.2, IP-12, Learn'e göre): 01, 02, 22, 72 `Directory.Read.All` / `Organization.Read.All` yerine `LicenseAssignment.Read.All`; 15, 32, 40, 52, 63'ten `Directory.Read.All` kaldırıldı. 11, 13, 14, 49, 54, 60, 69 gerekçesiyle `Directory.Read.All` istemeye devam ediyor (bkz. `docs/permissions.md`). Yeni izinler için yönetici onayı yeniden istenebilir.
 - 75: sonuçlar döngüde `+=` yerine tek geçişte toplanır (büyük kiracıda O(n²) yavaşlık, TA-08). Rapor notları 36 saatlik gecikmeyi ve devre dışı / geçici silinmiş hesapların listelenmediğini belirtir.
 - 09 `-ReportDays`, 18 `-InactiveDays`, 55 `-Status` / `-DetailedOutput`, 56 `-DetailedAnalytics` / `-TopUsers`, 57 `-DetailedBreakdown`: hiçbir zaman etkileri yoktu; artık verilirse uyarı ve rapor notu çıkar. Parametreler kaldırılmadı.
 - 47, 49, 59, 63, 67, 68, 71: Graph beta → v1.0 (Faz 4.4, IP-10). Yalnızca devre dışı 55 beta kullanır.
@@ -37,6 +39,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- 33, 70 (Faz 5.2): var olmayan `DeviceAppManagement.Read.All` izni yerine `DeviceManagementApps.Read.All`; önceden oturum açma başarısız olurdu.
+- 34 (Faz 5.2): koşullu erişim sonucu SDK'daki `AppliedConditionalAccessPolicies` alanından okunuyor (önceden var olmayan `ConditionalAccessPolicies`); alanın dolması için `Policy.Read.All` isteniyor. Sahte veri de gerçek alan adına çevrildi.
 - Ortak katman (Faz 5, SA-03): menüdeki `C:\IT-Raporlar` artık yeni oluşturulurken devralmayı kapatıyor (yalnızca çalıştıran hesap, Administrators, SYSTEM). Önceden `C:\` izinlerini devralıyor, raporlar makinedeki her hesaba açık oluyordu. Var olan klasörün izinlerine dokunulmaz.
 - 10: düzenleyici `organizer_v2`, katılımcılar `participants_v2` ilişkisinden okunuyor; eski alanlar 30 Haziran 2026'dan beri boş dönüyordu. Katılımcıları okunamayan kayıt boş görünür ve raporda listelenir.
 - 47: insider risk uyarıları `detectionSource = microsoftInsiderRiskManagement` ile (Prefer başlığıyla) seçiliyor; v1.0'da başlıksız `unknownFutureValue` döner.

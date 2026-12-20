@@ -69,7 +69,7 @@ catch {
 # Connect
 Write-Host "Connecting to Microsoft Graph (Intune)..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All','Directory.Read.All')
+    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All')
     Write-Host ""
 }
 catch {

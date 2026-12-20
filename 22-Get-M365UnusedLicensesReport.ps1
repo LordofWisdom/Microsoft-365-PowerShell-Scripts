@@ -74,7 +74,7 @@ catch {
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("Organization.Read.All", "Directory.Read.All")
+    $context = Connect-M365GraphService -Scopes @("LicenseAssignment.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }

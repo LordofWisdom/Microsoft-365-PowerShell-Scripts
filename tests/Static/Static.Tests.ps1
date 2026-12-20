@@ -101,3 +101,89 @@ Describe 'PSScriptAnalyzer' -Tag 'Static' {
         @($found | ForEach-Object { "$($_.ScriptName):$($_.Line) $($_.RuleName)" }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Graph izinleri (IP-12)' -Tag 'Static' {
+    BeforeAll {
+        $script:Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        # Microsoft Learn permissions reference'ta var olan delegated izinler (Faz 5.2'de denetlendi).
+        # Yeni izin eklerken once Learn'de dogrulayin, sonra buraya ve docs\permissions.md'ye ekleyin.
+        $script:KnownScopes = @(
+            'AccessReview.Read.All', 'Analytics.Read', 'Application.Read.All', 'AttackSimulation.Read.All',
+            'AuditLog.Read.All', 'BackupRestore-Configuration.Read.All', 'ComplianceManager.Read.All',
+            'DelegatedPermissionGrant.Read.All', 'DeviceManagementApps.Read.All',
+            'DeviceManagementConfiguration.Read.All', 'DeviceManagementManagedDevices.Read.All',
+            'Directory.Read.All', 'EntitlementManagement.Read.All', 'Group.Read.All', 'GroupMember.Read.All',
+            'IdentityRiskEvent.Read.All', 'IdentityRiskyUser.Read.All', 'LicenseAssignment.Read.All',
+            'Organization.Read.All', 'Policy.Read.All', 'Reports.Read.All', 'RoleManagement.Read.Directory',
+            'SecurityAlert.Read.All', 'SecurityEvents.Read.All', 'ServiceHealth.Read.All',
+            'User.Read.All', 'UserAuthenticationMethod.Read.All'
+        )
+        # Script basina istenen izinler: Connect-M365GraphService -Scopes argumanindaki dizeler;
+        # arguman degiskense o degiskene yapilan atamalardaki dizeler (11: $mfaScopes).
+        function Get-TestScriptScope([string]$Path) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+            $out = @()
+            $cmds = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Connect-M365GraphService' }, $true)
+            foreach ($c in $cmds) {
+                $els = @($c.CommandElements)
+                for ($i = 1; $i -lt $els.Count; $i++) {
+                    if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -eq 'Scopes') {
+                        $arg = $els[$i + 1]
+                        $nodes = @($arg)
+                        if ($arg -is [System.Management.Automation.Language.VariableExpressionAst]) {
+                            $vn = $arg.VariablePath.UserPath
+                            $nodes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$vn" }, $true))
+                        }
+                        foreach ($nd in $nodes) {
+                            $out += @($nd.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+                        }
+                    }
+                }
+            }
+            @($out | Sort-Object -Unique)
+        }
+        # docs\permissions.md matrisinden script numarasi -> izinler (yalnizca "Izinler" sutunu).
+        $script:DocScopes = @{}
+        foreach ($line in [IO.File]::ReadAllLines((Join-Path $script:Root 'docs\permissions.md'))) {
+            if ($line -notmatch '^\|\s*(\d\d(?:,\s*\d\d)*)\s*\|([^|]*)\|') { continue }
+            $ids = $Matches[1] -split ',\s*'
+            $scopes = @([regex]::Matches($Matches[2], '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value })
+            foreach ($id in $ids) { $script:DocScopes[$id] = $scopes }
+        }
+    }
+
+    It 'her rapor scripti yalnizca Learn''de var olan izinleri ister (ornek: DeviceAppManagement.Read.All yoktur)' {
+        $bad = foreach ($f in Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' }) {
+            foreach ($s in Get-TestScriptScope $f.FullName) {
+                if ($script:KnownScopes -notcontains $s) { "$($f.Name): $s" }
+            }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'docs\permissions.md her Graph scriptinin izinlerini birebir listeler' {
+        $diff = foreach ($f in Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' }) {
+            $have = @(Get-TestScriptScope $f.FullName)
+            if ($have.Count -eq 0) { continue }
+            $id = $f.Name.Substring(0, 2)
+            if (-not $script:DocScopes.ContainsKey($id)) { "$id belgede yok"; continue }
+            $doc = @($script:DocScopes[$id] | Sort-Object -Unique)
+            if (($have -join ',') -ne ($doc -join ',')) { "$id script=[$($have -join ',')] belge=[$($doc -join ',')]" }
+        }
+        @($diff) | Should -BeNullOrEmpty
+    }
+    It 'Directory.Read.All yalnizca gerekcesi belgelenen scriptlerde istenir' {
+        $allowed = @('11', '13', '14', '49', '54', '60', '69')
+        $extra = foreach ($f in Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' }) {
+            if ((Get-TestScriptScope $f.FullName) -contains 'Directory.Read.All' -and $allowed -notcontains $f.Name.Substring(0, 2)) { $f.Name }
+        }
+        @($extra) | Should -BeNullOrEmpty
+    }
+    It '34 oturum acma kaydinda SDK''daki AppliedConditionalAccessPolicies alanini okur' {
+        $p = Get-ChildItem -LiteralPath $script:Root -Filter '34-*.ps1' | Select-Object -First 1
+        $text = [IO.File]::ReadAllText($p.FullName)
+        $text | Should -Match "'AppliedConditionalAccessPolicies'"
+        $text | Should -Not -Match '\$signIn\.ConditionalAccessPolicies'
+        [IO.File]::ReadAllText((Join-Path $script:Root '_Common\dev\mocks.ps1')) | Should -Not -Match '(?m)^\s*ConditionalAccessPolicies\s*='
+    }
+}

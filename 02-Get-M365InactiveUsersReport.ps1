@@ -25,7 +25,7 @@ REQUIREMENTS:
 • Microsoft.Graph.Identity.DirectoryManagement module
 • User.Read.All permission
 • AuditLog.Read.All permission
-• Directory.Read.All permission
+• LicenseAssignment.Read.All permission
 
 ====================================================================================
 #>
@@ -93,7 +93,7 @@ Write-Host ""
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "LicenseAssignment.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }

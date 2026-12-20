@@ -1009,14 +1009,61 @@ function Assert-M365Modules {
 # --------------------------------------------------------------------------------
 # Baglanti: Microsoft Graph / Exchange Online
 #   Mevcut oturum varsa YENIDEN kullanilir (tekrar giris istenmez).
+#   Kurum kendi uygulama kaydini kullanacaksa (IP-12 / SA-04):
+#     $env:M365_GRAPH_CLIENT_ID = '<uygulama (istemci) kimligi, GUID>'
+#     $env:M365_GRAPH_TENANT_ID = '<kiraci GUID veya contoso.onmicrosoft.com>'
+#   Ayarlanmazsa Connect-MgGraph varsayilani (Microsoft Graph Command Line Tools) kullanilir.
 # --------------------------------------------------------------------------------
+function Get-M365GraphConnectionOption {
+    [CmdletBinding()]
+    param()
+    $opts = [ordered]@{}
+    $cid = [string]$env:M365_GRAPH_CLIENT_ID
+    if ($cid.Trim()) {
+        $g = [guid]::Empty
+        if (-not [guid]::TryParse($cid.Trim(), [ref]$g)) {
+            throw "M365_GRAPH_CLIENT_ID gecerli bir GUID degil: '$cid'. Uygulama kaydinin 'Application (client) ID' degerini yazin."
+        }
+        $opts['ClientId'] = $g.ToString()
+    }
+    $tid = [string]$env:M365_GRAPH_TENANT_ID
+    if ($tid.Trim()) {
+        $t = $tid.Trim()
+        $g = [guid]::Empty
+        if ([guid]::TryParse($t, [ref]$g)) { $t = $g.ToString() }
+        elseif ($t -notmatch '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$') {
+            throw "M365_GRAPH_TENANT_ID gecerli bir kiraci GUID'i veya alan adi degil: '$tid'."
+        }
+        $opts['TenantId'] = $t
+    }
+    return $opts
+}
+
 function Connect-M365GraphService {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string[]]$Scopes
     )
+    $connOpts = Get-M365GraphConnectionOption
     $ctx = $null
     try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { Write-Verbose "Connect-M365GraphService: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+
+    if ($ctx) {
+        # Istenen uygulama / kiraci mevcut oturumdan farkliysa oturum yeniden kullanilmaz.
+        $mismatch = @()
+        foreach ($k in @('ClientId', 'TenantId')) {
+            if (-not $connOpts.Contains($k)) { continue }
+            $want = [string]$connOpts[$k]
+            $g = [guid]::Empty
+            if (-not [guid]::TryParse($want, [ref]$g)) { continue }   # alan adi: oturumdaki GUID ile karsilastirilamaz
+            $cur = [string](Get-M365PropValue $ctx $k)
+            if ($cur -ne $want) { $mismatch += $k }
+        }
+        if ($mismatch.Count -gt 0) {
+            Write-Host "  Mevcut Microsoft Graph oturumu farkli $($mismatch -join '/') ile acilmis - yeniden yetkilendiriliyor." -ForegroundColor Yellow
+            $ctx = $null
+        }
+    }
 
     if ($ctx) {
         $have = @()
@@ -1039,7 +1086,8 @@ function Connect-M365GraphService {
     else {
         Write-Host "  Microsoft Graph oturumu aciliyor..." -ForegroundColor Cyan
     }
-    Connect-MgGraph -Scopes $Scopes -NoWelcome -ErrorAction Stop
+    if ($connOpts.Contains('ClientId')) { Write-Host "  Uygulama kaydi: $($connOpts['ClientId']) (M365_GRAPH_CLIENT_ID)" -ForegroundColor Cyan }
+    Connect-MgGraph -Scopes $Scopes @connOpts -NoWelcome -ErrorAction Stop
     return (Get-MgContext)
 }
 
