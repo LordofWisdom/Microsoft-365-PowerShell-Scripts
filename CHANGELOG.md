@@ -39,6 +39,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- 25 (Faz 5.2c): yönetici işlem listesi Learn'deki Entra adlarını kullanıyor ("Update user.", "Add user.", "Delete user.", "Reset user password.", "Remove member from role." vb.); önceki `Set-MsolUser` hiçbir denetim kaydıyla eşleşmezdi. `-Workload Exchange` / `Teams` artık geçerli kayıt türleriyle (`ExchangeAdmin`, `MicrosoftTeams`) arıyor; önceden geçersiz `RecordType` gönderildiği için arama hata verirdi. Yönetici kaydı `UserType = 2` ile tanınıyor; önceki `"Admin"` metin karşılaştırması hiçbir kayıtta tutmuyordu. Sahte veri gerçek biçime (sayısal `UserType`) çevrildi ve geçersiz `RecordType`'ı reddediyor.
 - 40 (Faz 5.2b): Graph SDK'da olmayan `Get-MgPolicyExternalIdentitiesPolicy` çağrısı kaldırıldı. `externalIdentitiesPolicy` (dış kullanıcıların kiracıdan ayrılması) yalnızca Graph beta'da olduğu için okunmuyor; raporda "Okunamadı (yalnızca Graph beta)" satırı ve not olarak görünüyor. Önceden canlıda okuma hatası verirdi; sahte veri ise var olmayan cmdlet'i taklit ediyordu.
 - 33, 70 (Faz 5.2): var olmayan `DeviceAppManagement.Read.All` izni yerine `DeviceManagementApps.Read.All`; önceden oturum açma başarısız olurdu.
 - 34 (Faz 5.2): koşullu erişim sonucu SDK'daki `AppliedConditionalAccessPolicies` alanından okunuyor (önceden var olmayan `ConditionalAccessPolicies`); alanın dolması için `Policy.Read.All` isteniyor. Sahte veri de gerçek alan adına çevrildi.
