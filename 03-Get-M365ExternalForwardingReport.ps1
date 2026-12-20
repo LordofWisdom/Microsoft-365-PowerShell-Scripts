@@ -85,8 +85,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host ""
@@ -100,7 +99,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # --- Ic / harici siniflandirma yardimcilari ------------------------------------
@@ -334,7 +333,7 @@ catch {
     Write-Host "Error retrieving mailboxes or rules: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Checking Mailbox Forwarding" -Completed
     try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } catch {}
-    exit 1
+    Stop-M365Script -Message "Error retrieving mailboxes or rules: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

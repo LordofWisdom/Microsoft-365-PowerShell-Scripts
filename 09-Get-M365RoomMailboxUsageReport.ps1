@@ -84,8 +84,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
@@ -98,7 +97,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Retrieve room mailboxes
@@ -153,8 +152,7 @@ try {
     Write-Progress -Activity "Retrieving Room Statistics" -Completed
 }
 catch {
-    Write-Host "Error retrieving mailboxes: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving mailboxes: $_" -ErrorRecord $_
 }
 
 # Export results

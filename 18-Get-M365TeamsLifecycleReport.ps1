@@ -61,8 +61,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Teams
@@ -72,8 +71,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve Teams
@@ -163,7 +161,7 @@ try {
 catch {
     Write-Host "Error retrieving teams: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving teams: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

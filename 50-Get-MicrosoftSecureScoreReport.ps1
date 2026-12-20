@@ -47,8 +47,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -57,8 +56,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
@@ -128,7 +126,7 @@ catch {
     Write-Host "Error retrieving Secure Score: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Note: SecurityEvents.Read.All izni ve uygun lisans gerekir.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving Secure Score: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

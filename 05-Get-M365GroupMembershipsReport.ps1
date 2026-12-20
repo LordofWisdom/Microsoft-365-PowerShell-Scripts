@@ -1,7 +1,7 @@
 ﻿<#
 ====================================================================================
 Script Name: 5-Get-M365GroupMembershipsReport.ps1
-Description: Production-ready M365 reporting script
+Description: M365 reporting script (pre-release)
 Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
@@ -65,8 +65,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Groups", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
@@ -75,8 +74,7 @@ try {
     $context = Connect-M365GraphService -Scopes @("Group.Read.All", "GroupMember.Read.All", "User.Read.All")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Build filter

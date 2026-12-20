@@ -982,6 +982,38 @@ function Close-M365Session {
 }
 
 # --------------------------------------------------------------------------------
+# Scripti hatayla durdurma (IP-20, secenek C)
+#   Varsayilan: mesaji kirmizi yazar ve 'exit <kod>' ile cikar. Cikis kodu sozlesmesi
+#   degismez: '-File' ile calistiran zamanlayicilar ve '& .\script.ps1; $LASTEXITCODE'
+#   kullanan cagiranlar eskisi gibi calisir.
+#   $env:M365_THROW_ON_ERROR = '1' ise exit yerine terminating error firlatir; cagiran
+#   try/catch ile yakalayabilir. Ozgun hata -ErrorRecord ile ic istisna olarak korunur.
+# --------------------------------------------------------------------------------
+function Stop-M365Script {
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0)][AllowEmptyString()][string]$Message = '',
+        [ValidateRange(1, 255)][int]$ExitCode = 1,
+        # catch blogundaki $_ (ErrorRecord); throw modunda ic istisna olarak eklenir.
+        $ErrorRecord,
+        # Mesaj daha once ekrana yazildiysa (ipucu satirlarindan once) tekrar yazma.
+        [switch]$Quiet
+    )
+    if ($Message -and -not $Quiet) { Write-Host $Message -ForegroundColor Red }
+    if ($env:M365_THROW_ON_ERROR -eq '1') {
+        $text = $Message.Trim()
+        if (-not $text) { $text = "Script durduruldu (cikis kodu $ExitCode)." }
+        $inner = $null
+        if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $inner = $ErrorRecord.Exception }
+        elseif ($ErrorRecord -is [System.Exception]) { $inner = $ErrorRecord }
+        $ex = if ($inner) { New-Object System.Exception($text, $inner) } else { New-Object System.Exception($text) }
+        $ex.Data['M365ExitCode'] = $ExitCode
+        throw $ex
+    }
+    exit $ExitCode
+}
+
+# --------------------------------------------------------------------------------
 # ANA FONKSIYON
 # --------------------------------------------------------------------------------
 function Export-M365Report {

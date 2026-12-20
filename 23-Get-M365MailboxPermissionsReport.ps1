@@ -60,8 +60,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -71,8 +70,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve mailboxes
@@ -164,8 +162,7 @@ try {
     Write-Progress -Activity "Checking Permissions" -Completed
 }
 catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $_" -ErrorRecord $_
 }
 
 # Export

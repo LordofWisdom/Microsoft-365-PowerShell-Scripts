@@ -63,8 +63,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect
@@ -74,8 +73,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve devices
@@ -158,8 +156,7 @@ try {
     Write-Progress -Activity "Processing Devices" -Completed
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export

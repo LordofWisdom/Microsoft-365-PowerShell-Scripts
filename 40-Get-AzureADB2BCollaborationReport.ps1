@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -69,8 +68,7 @@ try {
     $context = Connect-M365GraphService -Scopes @("Policy.Read.All", "Directory.Read.All", "User.Read.All")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Initialize results

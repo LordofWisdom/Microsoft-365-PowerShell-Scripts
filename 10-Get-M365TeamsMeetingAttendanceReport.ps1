@@ -58,8 +58,7 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 
 # Validate date range
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -70,8 +69,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # GET /communications/callRecords YALNIZCA uygulama (application) izniyle calisir;
@@ -88,12 +86,11 @@ if (-not $ctx -or $authType -ne 'AppOnly') {
     Write-Host "  Connect first with an app registration that has the CallRecords.Read.All" -ForegroundColor Yellow
     Write-Host "  application permission (admin consent), then run this script again, e.g.:" -ForegroundColor Yellow
     Write-Host "    Connect-MgGraph -ClientId <appId> -TenantId <tenantId> -CertificateThumbprint <thumbprint>" -ForegroundColor White
-    exit 1
+    Stop-M365Script -Message "ERROR: This report needs an app-only Microsoft Graph session." -Quiet
 }
 $appRoles = @(Get-M365PropValue $ctx 'Scopes')
 if ($appRoles.Count -gt 0 -and -not ($appRoles -icontains 'CallRecords.Read.All')) {
-    Write-Host "ERROR: The app-only session does not have the CallRecords.Read.All application permission." -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: The app-only session does not have the CallRecords.Read.All application permission."
 }
 Write-Host "  Using app-only session (AppId: $(Get-M365PropValue $ctx 'ClientId')).`n" -ForegroundColor Green
 
@@ -103,8 +100,7 @@ if ($StartDate -lt $retentionStart) {
     Write-Host "WARNING: Call records are kept for 30 days. StartDate moved to $($retentionStart.ToString('yyyy-MM-dd HH:mm'))." -ForegroundColor Yellow
     $StartDate = $retentionStart
     if ($StartDate -ge $EndDate) {
-        Write-Host "ERROR: The whole date range is older than 30 days; no call records can exist." -ForegroundColor Red
-        exit 1
+        Stop-M365Script -Message "ERROR: The whole date range is older than 30 days; no call records can exist."
     }
 }
 
@@ -187,7 +183,7 @@ try {
 catch {
     Write-Host "Error retrieving call records: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving call records: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

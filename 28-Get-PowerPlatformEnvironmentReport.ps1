@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.PowerApps.Administration.PowerShell")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Power Platform (mevcut oturum varsa yeniden kullanilir)
@@ -70,8 +69,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Power Platform: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Power Platform: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve environments
@@ -169,8 +167,7 @@ try {
     Write-Progress -Activity "Processing Environments" -Completed
 }
 catch {
-    Write-Host "Error retrieving environments: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving environments: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export and display results

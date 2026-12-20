@@ -12,6 +12,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - `tests/Invoke-Tests.ps1`: yerel ve CI için test çalıştırıcı (NUnit XML çıktısı).
 - `PSScriptAnalyzerSettings.psd1`: proje analiz ayarları.
 - `.github/workflows/ci.yml`: Windows üzerinde PS 5.1 (tüm testler) ve PS 7 (Unit + Static) iş akışı.
+- Ortak katmana `Stop-M365Script` (IP-20). `M365_THROW_ON_ERROR=1` ile scriptler `exit` yerine istisna fırlatır; özgün hata ve çıkış kodu korunur.
+- README'ye "Çıkış kodları ve hata yönetimi" bölümü.
+
+### Değişenler
+- 74 scriptte ortak katman yüklendikten sonraki 222 `Write-Host ... ; exit 1` bloğu `Stop-M365Script` çağrısına çevrildi. Çıkış kodları ve ekran çıktısı değişmedi (74 scriptin taraması önceki sürümle aynı).
+- 11, 12, 75'e ön sürüm etiketi eklendi; 05, 08, 14, 15, 16, 17 ve 38'deki kalan "Production-ready" ifadeleri kaldırıldı.
 
 ## [0.2.0] — Faz 1 (yerel dal, etiketlenmedi)
 
@@ -28,5 +34,3 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Script başlıklarındaki "Version 2.0 - Production Ready" ifadesi ön sürüm etiketiyle değiştirildi.
 - README'ye "Bilinen Sorunlar" bölümü eklendi.
 
-### Bilinen eksikler
-- 11, 12 ve 75 numaralı scriptlerin başlıklarında ön sürüm etiketi yok (farklı başlık biçimi).

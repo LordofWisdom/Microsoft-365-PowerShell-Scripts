@@ -165,3 +165,43 @@ Describe 'Export-M365Report' -Tag 'Unit' {
         Test-Path -LiteralPath $r.Html | Should -BeTrue
     }
 }
+
+Describe 'Stop-M365Script (IP-20)' -Tag 'Unit' {
+    BeforeAll {
+        $script:SavedThrow = $env:M365_THROW_ON_ERROR
+        $script:CommonPath = (Resolve-Path -LiteralPath $script:Common).Path
+        $script:Engine = (Get-Process -Id $PID).Path
+    }
+    AfterAll { $env:M365_THROW_ON_ERROR = $script:SavedThrow }
+    BeforeEach { Mock Write-Host { } }
+
+    It 'varsayilan modda sureci verilen cikis koduyla sonlandirir' {
+        $env:M365_THROW_ON_ERROR = $null
+        $cmd = ". '$($script:CommonPath.Replace("'", "''"))'; Stop-M365Script -Message 'hata' -ExitCode 3; 'buraya-gelmemeli'"
+        $out = & $script:Engine -NoProfile -NonInteractive -Command $cmd 2>&1
+        $LASTEXITCODE | Should -Be 3
+        ($out -join "`n") | Should -Not -Match 'buraya-gelmemeli'
+    }
+    It 'M365_THROW_ON_ERROR=1 ile mesajli istisna firlatir' {
+        $env:M365_THROW_ON_ERROR = '1'
+        { Stop-M365Script -Message "`n  Baglanti kurulamadi" } | Should -Throw -ExpectedMessage 'Baglanti kurulamadi'
+    }
+    It 'throw modunda cikis kodunu ve ozgun hatayi korur' {
+        $env:M365_THROW_ON_ERROR = '1'
+        $orig = try { throw 'ozgun' } catch { $_ }
+        $caught = try { Stop-M365Script -Message 'sarmalayan' -ExitCode 2 -ErrorRecord $orig } catch { $_ }
+        $caught.Exception.Message | Should -Be 'sarmalayan'
+        $caught.Exception.InnerException.Message | Should -Be 'ozgun'
+        $caught.Exception.Data['M365ExitCode'] | Should -Be 2
+    }
+    It 'mesaj yoksa genel bir mesaj kullanir' {
+        $env:M365_THROW_ON_ERROR = '1'
+        { Stop-M365Script } | Should -Throw -ExpectedMessage '*cikis kodu 1*'
+    }
+    It '-Quiet mesaji ekrana yeniden yazmaz' {
+        $env:M365_THROW_ON_ERROR = '1'
+        $caught = try { Stop-M365Script -Message 'x' -Quiet } catch { $_ }
+        $caught.Exception.Message | Should -Be 'x'
+        Should -Invoke Write-Host -Times 0 -Exactly
+    }
+}

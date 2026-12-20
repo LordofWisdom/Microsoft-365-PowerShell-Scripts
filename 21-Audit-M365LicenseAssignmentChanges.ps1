@@ -74,8 +74,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate dates
@@ -99,8 +98,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Search audit log
@@ -148,8 +146,7 @@ try {
     }
 }
 catch {
-    Write-Host "Search error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
 
 # Export

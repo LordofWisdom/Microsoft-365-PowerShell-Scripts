@@ -253,6 +253,23 @@ Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPubli
 | `Contract` | Faz 1 davranışları (12, 10, 55, 56, 11, 03) ve tüm scriptlerin mock taraması (`Sweep`) |
 | `Static` | Sözdizimi, UTF-8 BOM, `CmdletBinding` + `StrictMode`, PSScriptAnalyzer `Error` düzeyi |
 
+### Çıkış kodları ve hata yönetimi
+
+| Kod | Anlamı |
+|---|---|
+| `0` | Rapor üretildi |
+| `1` | Hata (bağlantı, izin, modül, geçersiz parametre) veya bilerek durma (ör. 10 delegated oturumda, 55 `-Experimental` olmadan) |
+
+Scriptler hata durumunda varsayılan olarak `exit 1` ile çıkar. Görev Zamanlayıcı veya `powershell -File` ile çalıştıran otomasyonlar çıkış kodunu kontrol edebilir; başka bir scriptten `& .\NN-....ps1` ile çağıranlar `$LASTEXITCODE` değerine bakabilir.
+
+Hatayı `try/catch` ile yakalamak isteyen çağıranlar `M365_THROW_ON_ERROR` ortam değişkenini kullanabilir. Bu durumda script `exit` yerine istisna fırlatır; özgün hata `InnerException` içinde, çıkış kodu `Exception.Data['M365ExitCode']` içinde bulunur:
+
+```powershell
+$env:M365_THROW_ON_ERROR = '1'
+try { & .\12-Get-M365RiskySignInsReport.ps1 -NoPrompt }
+catch { Write-Warning "Rapor alınamadı: $($_.Exception.Message)" }
+```
+
 ## Bilinen Sınırlamalar
 
 - **Canlı kiracı doğrulaması:** Scriptler yalnızca sahte veriyle test edilmiştir. Gerçek kiracıda izin, lisans ve beta API davranışları doğrulanmalıdır.

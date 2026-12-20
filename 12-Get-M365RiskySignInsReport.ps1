@@ -56,6 +56,7 @@
 
 .NOTES
     Script Name : 12-Get-M365RiskySignInsReport.ps1
+    Status      : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
     Requires    : PowerShell 5.1+, Microsoft.Graph.Reports module
     Permissions : AuditLog.Read.All (delegated). Signed-in user needs e.g.
                   Global Reader, Reports Reader or Security Reader.
@@ -114,13 +115,11 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Reports")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 if ($StartDate -ge $EndDate) {
-    Write-Host "ERROR: StartDate must be earlier than EndDate." -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: StartDate must be earlier than EndDate."
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
@@ -130,8 +129,7 @@ try {
     $null = Connect-M365GraphService -Scopes @("AuditLog.Read.All")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving risky sign-ins from the Entra ID sign-in log..." -ForegroundColor Cyan
@@ -208,7 +206,7 @@ catch {
     Write-Host "Error retrieving risky sign-ins: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Note: Sign-in logs require Entra ID P1/P2; risk details require Entra ID P2.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving risky sign-ins: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results

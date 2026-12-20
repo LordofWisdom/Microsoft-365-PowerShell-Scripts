@@ -2,6 +2,7 @@
 ====================================================================================
 Script Name: 75-Get-AzureADAuthenticationMethodsReport.ps1
 Description: Per-user authentication method registration report (Entra ID)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Version: 3.0
 Last Updated: 2026-07-15
 ====================================================================================
@@ -47,8 +48,7 @@ try {
     Assert-M365Modules -Modules @('Microsoft.Graph.Reports','Microsoft.Graph.Authentication')
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -57,8 +57,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving authentication method registration details..." -ForegroundColor Cyan
@@ -97,7 +96,7 @@ catch {
     Write-Host "Error retrieving registration details: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Ensure the account has AuditLog.Read.All consent and a supported Entra role.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving registration details: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {

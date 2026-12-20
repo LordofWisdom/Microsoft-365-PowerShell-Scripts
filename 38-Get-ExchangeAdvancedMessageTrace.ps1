@@ -1,5 +1,5 @@
 ﻿# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
+# M365 POWERSHELL REPORTING SCRIPT - PRE-RELEASE (v0.x)
 # This script provides comprehensive reporting capabilities for Microsoft 365
 # Designed for enterprise environments with proper error handling
 # ====================================================================================
@@ -98,8 +98,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
@@ -107,7 +106,7 @@ try {
     Connect-M365ExchangeOnline
     Write-Host ""
 } catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -159,8 +158,7 @@ try {
         }
     }
 } catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $_" -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
