@@ -9,6 +9,7 @@ BeforeAll {
         @{ Id = '34'; Script = '34' }
         @{ Id = '01-app'; Script = '01'; MockEnv = @{ M365_GRAPH_CLIENT_ID = 'aaaaaaaa-1111-2222-3333-444444444444'; M365_GRAPH_TENANT_ID = 'contoso.onmicrosoft.com' } }
         @{ Id = '01-badapp'; Script = '01'; MockEnv = @{ M365_GRAPH_CLIENT_ID = 'benim-uygulamam' } }
+        @{ Id = '40'; Script = '40' }
     )
     function script:Get-Text([string]$Id) { [System.Net.WebUtility]::HtmlDecode($script:R[$Id].Html) }
 }
@@ -25,5 +26,16 @@ Describe 'Graph izinleri (IP-12): rapor scripti' -Tag 'Contract' {
     It 'gecersiz M365_GRAPH_CLIENT_ID ile script 1 ile durur ve rapor uretmez' {
         $script:R['01-badapp'].Exit | Should -Be 1
         $script:R['01-badapp'].Files | Should -Be 0
+    }
+}
+
+Describe '40 dis kimlikler ilkesi (Faz 5.2b): yalnizca beta, okunmaz' -Tag 'Contract' {
+    It '40 calisir; ayrilma ayari uydurulmaz, okunamadi olarak raporlanir' {
+        $script:R['40'].Exit | Should -Be 0 -Because $script:R['40'].StdErr
+        $html = Get-Text '40'
+        $html | Should -Match 'Dış kullanıcıların kiracıdan ayrılması'
+        $html | Should -Match 'Okunamadı \(yalnızca Graph beta\)'
+        $html | Should -Match 'externalIdentitiesPolicy\) yalnızca Graph beta'
+        $html | Should -Not -Match 'Allow External Identities'
     }
 }

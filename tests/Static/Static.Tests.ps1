@@ -12,6 +12,7 @@ BeforeDiscovery {
         @{ Path = $f.FullName; Name = $f.Name }
     }
     $script:HasPssa = [bool](Get-Module -ListAvailable -Name PSScriptAnalyzer)
+    $script:HasGraphSdk = [bool](Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)
 }
 
 Describe 'Sozdizimi ve kodlama' -Tag 'Static' {
@@ -185,5 +186,38 @@ Describe 'Graph izinleri (IP-12)' -Tag 'Static' {
         $text | Should -Match "'AppliedConditionalAccessPolicies'"
         $text | Should -Not -Match '\$signIn\.ConditionalAccessPolicies'
         [IO.File]::ReadAllText((Join-Path $script:Root '_Common\dev\mocks.ps1')) | Should -Not -Match '(?m)^\s*ConditionalAccessPolicies\s*='
+    }
+}
+
+Describe 'Graph SDK cmdlet varligi (Faz 5.2b)' -Tag 'Static' {
+    BeforeAll {
+        $script:Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        # Rapor scriptlerinde cagrilan ve mocks.ps1'de tanimlanan *-Mg* komutlari (yorumlar haric, AST).
+        function Get-TestMgName([string]$Path, [switch]$Definitions) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
+            if ($Definitions) {
+                $names = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name }
+            }
+            else {
+                $names = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }
+            }
+            @($names | Where-Object { $_ -match '^[A-Za-z]+-Mg[A-Za-z]+$' } | Sort-Object -Unique)
+        }
+    }
+    It '40 SDK''da olmayan Get-MgPolicyExternalIdentitiesPolicy''yi cagirmaz, mock da tanimlamaz' {
+        Get-TestMgName (Join-Path $script:Root '40-Get-AzureADB2BCollaborationReport.ps1') | Should -Not -Contain 'Get-MgPolicyExternalIdentitiesPolicy'
+        Get-TestMgName (Join-Path $script:Root '_Common\dev\mocks.ps1') -Definitions | Should -Not -Contain 'Get-MgPolicyExternalIdentitiesPolicy'
+    }
+    It 'rapor scriptlerindeki ve mock''lardaki her *-Mg* komutu Graph SDK''da vardir (Find-MgGraphCommand)' -Skip:(-not $script:HasGraphSdk) {
+        Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+        $auth = @(Get-Command -Module Microsoft.Graph.Authentication | ForEach-Object { $_.Name })
+        $names = @(Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' } | ForEach-Object { Get-TestMgName $_.FullName })
+        $names += Get-TestMgName (Join-Path $script:Root '_Common\dev\mocks.ps1') -Definitions
+        $missing = foreach ($n in ($names | Sort-Object -Unique)) {
+            if ($auth -contains $n) { continue }
+            try { $null = Find-MgGraphCommand -Command $n -ErrorAction Stop } catch { $n }
+        }
+        @($missing) | Should -BeNullOrEmpty
     }
 }

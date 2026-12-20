@@ -39,7 +39,7 @@ Scriptler `Connect-MgGraph -Scopes ...` ile etkileşimli oturum açar. İlk çal
 | 32 | `DeviceManagementManagedDevices.Read.All` | intune-devices-manageddevice-list | — (Faz 5.2'de `Directory.Read.All` kaldırıldı) |
 | 33 | `DeviceManagementApps.Read.All` | intune-mam-iosmanagedappprotection-list | Faz 5.2 öncesi istenen `DeviceAppManagement.Read.All` diye bir izin yoktur; oturum açma bu nedenle başarısız olurdu. |
 | 34 | `AuditLog.Read.All`, `Policy.Read.All` | signin-list | `appliedConditionalAccessPolicies` yalnızca `Policy.Read.All` (veya `Policy.Read.ConditionalAccess`) ile ve kullanıcı Global Reader, Security Reader, Security Administrator veya Conditional Access Administrator rolündeyse dolar. |
-| 40 | `Policy.Read.All`, `User.Read.All` | authorizationpolicy-get, crosstenantaccesspolicyconfigurationdefault-get, user-list | — (Faz 5.2'de `Directory.Read.All` kaldırıldı) |
+| 40 | `Policy.Read.All`, `User.Read.All` | authorizationpolicy-get, crosstenantaccesspolicyconfigurationdefault-get, user-list | — (Faz 5.2'de `Directory.Read.All` kaldırıldı). `externalIdentitiesPolicy` yalnızca beta'da olduğu için okunmaz. |
 | 41 | `IdentityRiskEvent.Read.All`, `IdentityRiskyUser.Read.All`, `Policy.Read.All` | — | Bu adımda yeniden doğrulanmadı. Entra ID P2 gerekir. |
 | 44 | `DeviceManagementConfiguration.Read.All` | — | Bu adımda yeniden doğrulanmadı. |
 | 45 | `DeviceManagementManagedDevices.Read.All` | — | Bu adımda yeniden doğrulanmadı. |

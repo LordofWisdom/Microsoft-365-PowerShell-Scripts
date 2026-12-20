@@ -405,6 +405,7 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 34 | Koşullu erişim sonucu SDK'da olmayan `ConditionalAccessPolicies` alanından okunuyordu (gerçek SDK nesnesinde StrictMode hatası beklenir; canlıda doğrulanmadı). Alanın dolması için gereken `Policy.Read.All` da istenmiyordu. | `AppliedConditionalAccessPolicies` okunur; `Directory.Read.All` yerine `Policy.Read.All`. |
 | 01, 02, 15, 22, 32, 40, 52, 63, 72 | Learn'e göre gerekmeyen `Directory.Read.All` (22 ve 72'de ayrıca `Organization.Read.All`) isteniyordu. | Kaldırıldı; lisans SKU'ları için `LicenseAssignment.Read.All`. Matris: [docs/permissions.md](docs/permissions.md). |
 | Ortak katman | Kurum kendi uygulama kaydını kullanamıyordu. | `M365_GRAPH_CLIENT_ID` / `M365_GRAPH_TENANT_ID` ortam değişkenleri. |
+| 40 | SDK'da olmayan `Get-MgPolicyExternalIdentitiesPolicy` çağrılıyordu; "dış kimlikler" satırı canlıda okuma hatası verirdi. | Ayar (dış kullanıcıların kiracıdan ayrılması) yalnızca Graph beta'da; okunmuyor, raporda "Okunamadı" olarak görünüyor. Entra yönetim merkezinden denetleyin. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 
