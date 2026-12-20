@@ -130,7 +130,7 @@ try {
     }
     
     $auditErrorsBefore = @(Get-M365ReadError).Count
-    $auditRecords = @(Invoke-M365Read -Source 'Birleşik denetim günlüğü (ATP algılamaları)' -ScriptBlock { Search-UnifiedAuditLog @searchParams } -Default @())
+    $auditRecords = @(Invoke-M365Read -Source 'Birleşik denetim günlüğü (ATP algılamaları)' -ScriptBlock { (Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (ATP algılamaları)').Records } -Default @())
     $auditUnreadable = (@(Get-M365ReadError).Count -gt $auditErrorsBefore)
     
     if ($auditRecords) {

@@ -121,7 +121,7 @@ try {
         $searchParams.Add("SiteIds", $SiteUrl)
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams
+    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (dosya silme)').Records)
     
     Write-Host "Found $(@($auditRecords).Count) deletion record(s).`n" -ForegroundColor Green
     

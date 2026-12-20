@@ -57,6 +57,14 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match "\.ToString\(['""]yyyy-MM-ddTHH:mm:ssZ['""]\)" -and $_ -notmatch 'ToUniversalTime\(\)\.ToString' })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> kullanimdan kalkan Get-MessageTrace ve is olusturan Start-HistoricalSearch kullanmaz (Faz 4.3)' -ForEach $script:ReportScripts {
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '\bGet-MessageTrace\b(?!V2|Detail)' -or $_ -match '\bStart-HistoricalSearch\b') })
+        $bad | Should -BeNullOrEmpty
+    }
+    It '<Name> Search-UnifiedAuditLog u yalnizca ortak sayfalama yardimcisiyla cagirir (Faz 4.3)' -ForEach $script:ReportScripts {
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bSearch-UnifiedAuditLog\b' })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }
