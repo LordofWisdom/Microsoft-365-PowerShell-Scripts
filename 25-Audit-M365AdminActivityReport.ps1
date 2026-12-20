@@ -90,12 +90,22 @@ catch {
 }
 
 # Admin operations list
+# Faz 5.2c: Entra islemleri Learn "Audit log activities" (Role / User administration)
+# adlariyla, sondaki noktayla birlikte. Eski "Set-MsolUser" bir denetim islem adi degildi
+# (hicbir kayitla eslesmezdi); Entra kullanici degisiklikleri "Update user." olarak kaydedilir.
 $adminOps = @(
-    "Add member to role",
+    "Add member to role.",
+    "Remove member from role.",
+    "Add user.",
+    "Delete user.",
+    "Update user.",
+    "Reset user password.",
+    "Set force change user password.",
+    "Change user license.",
+    "Set license properties.",
     "Add-RoleGroupMember",
     "Set-Mailbox",
     "Set-User",
-    "Set-MsolUser",
     "New-TransportRule",
     "Set-TransportRule",
     "Remove-TransportRule",
@@ -123,7 +133,17 @@ try {
     }
     
     if ($Workload -ne "All") {
-        $searchParams.Add("RecordType", $Workload)
+        # Faz 5.2c: -Workload degerleri AuditLogRecordType adi degil (Learn, Management Activity
+        # API schema): "Exchange" ve "Teams" diye kayit turu yok; dogrudan gonderilince arama hata verir.
+        # Exchange yonetici cmdlet'leri ExchangeAdmin (1); Teams etkinlikleri MicrosoftTeams (25).
+        # Teams yonetim merkezi kayitlari (MicrosoftTeamsAdmin, 57) bu secime dahil degildir.
+        $recordTypeMap = @{
+            AzureActiveDirectory = 'AzureActiveDirectory'
+            Exchange             = 'ExchangeAdmin'
+            SharePoint           = 'SharePoint'
+            Teams                = 'MicrosoftTeams'
+        }
+        $searchParams.Add("RecordType", $recordTypeMap[$Workload])
     }
     
     $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (yönetici etkinlikleri)').Records)
@@ -143,7 +163,11 @@ try {
                 }
             }
             
-            if (-not $isAdminOp -and (Get-M365PropValue $auditData 'UserType') -ne "Admin") {
+            # Faz 5.2c: UserType bir sayi (Self.UserType, Edm.Int32; 2 = Admin). Onceki "Admin" metniyle
+            # karsilastirma hicbir kayitta tutmuyordu. Entra yonetici islemleri UserType 0 ile
+            # kaydedilir (Learn); onlar yukaridaki islem listesiyle yakalanir.
+            $isAdminUser = ([string](Get-M365PropValue $auditData 'UserType')) -eq '2'
+            if (-not $isAdminOp -and -not $isAdminUser) {
                 continue
             }
 

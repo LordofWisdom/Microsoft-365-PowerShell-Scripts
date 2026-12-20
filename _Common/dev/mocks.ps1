@@ -525,6 +525,17 @@ function Search-UnifiedAuditLog {
     param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $UserIds, $Operations, $RecordType, $ObjectIds, $SiteIds, $ErrorAction)
     if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The operation could not be performed because the user does not have the required role (View-Only Audit Logs).' }
     if ($ResultSize -and [int]$ResultSize -gt 5000) { throw 'ResultSize must be between 1 and 5000.' }
+    # Faz 5.2c: RecordType gercek cmdlet'te AuditRecordType enum'udur; gecersiz ad (or. "Exchange",
+    # "Teams") parametre baglamada hata verir. Liste: Management Activity API AuditLogRecordType (bir kismi).
+    if ($RecordType) {
+        $validRecordTypes = @('ExchangeAdmin', 'ExchangeItem', 'ExchangeItemGroup', 'SharePoint', 'SharePointFileOperation',
+            'OneDrive', 'AzureActiveDirectory', 'AzureActiveDirectoryAccountLogon', 'SharePointSharingOperation',
+            'MicrosoftTeams', 'MicrosoftTeamsAdmin', 'ThreatIntelligence', 'ThreatIntelligenceUrl',
+            'ThreatIntelligenceAtpContent', 'SecurityComplianceCenterEOPCmdlet', 'ExchangeAggregatedOperation', 'Yammer')
+        if ($validRecordTypes -notcontains [string]$RecordType) {
+            throw "Cannot bind parameter 'RecordType'. Cannot convert value `"$RecordType`" to an audit record type (mock: AuditLogRecordType listesinde yok)."
+        }
+    }
     $n = 0
     if ($env:M365_MOCK_AUDIT_COUNT) { $n = [int]$env:M365_MOCK_AUDIT_COUNT }
     if ($n -gt 0) {
@@ -537,11 +548,16 @@ function Search-UnifiedAuditLog {
     else {
         $data = @(
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-1); UserIds = 'ayse@contoso.com'; Operations = 'FileAccessed'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","UserId":"ayse@contoso.com","ClientIP":"203.0.113.5","ObjectId":"doc1","SiteUrl":"https://contoso.sharepoint.com"}'; ResultIndex = 0; ResultCount = 0 },
-            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"Workload":"Exchange","UserId":"mehmet@contoso.com"}'; ResultIndex = 0; ResultCount = 0 },
-            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-3); UserIds = 'admin@contoso.com'; Operations = 'Set-Mailbox'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":"Admin","Workload":"Exchange","ObjectId":"ayse@contoso.com","ClientIP":"10.0.0.5","UserAgent":"PowerShell","ResultStatus":"Success","Parameters":[{"Name":"ForwardingSmtpAddress","Value":"x"}]}'; ResultIndex = 0; ResultCount = 0 },
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-2); UserIds = 'mehmet@contoso.com'; Operations = 'MailboxLogin'; RecordType = 'ExchangeItem'; AuditData = '{"UserType":0,"Workload":"Exchange","UserId":"mehmet@contoso.com"}'; ResultIndex = 0; ResultCount = 0 },
+            # Faz 5.2c: UserType gercekte sayidir (Self.UserType, Edm.Int32; 0 Regular, 2 Admin)
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-3); UserIds = 'admin@contoso.com'; Operations = 'Set-Mailbox'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":2,"Workload":"Exchange","ObjectId":"ayse@contoso.com","ClientIP":"10.0.0.5","UserAgent":"PowerShell","ResultStatus":"Success","Parameters":[{"Name":"ForwardingSmtpAddress","Value":"x"}]}'; ResultIndex = 0; ResultCount = 0 },
             # Faz 4.3b: Learn "Audit log activities" islem adlari ve Defender kayit turleri (28/41/47)
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-4); UserIds = 'admin@contoso.com'; Operations = 'Change user license.'; RecordType = 'AzureActiveDirectory'; AuditData = '{"Workload":"AzureActiveDirectory","ObjectId":"mehmet@contoso.com","ClientIP":"10.0.0.5","ResultStatus":"Success"}'; ResultIndex = 0; ResultCount = 0 },
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-5); UserIds = 'admin@contoso.com'; Operations = 'Add member to role.'; RecordType = 'AzureActiveDirectory'; AuditData = '{"Workload":"AzureActiveDirectory","ObjectId":"zeynep@contoso.com","ResultStatus":"Success"}'; ResultIndex = 0; ResultCount = 0 },
+            # Faz 5.2c: Entra yonetici islemi UserType 0 ile kaydedilir (Learn); listede olmayan Exchange
+            # yonetici cmdlet'i ise UserType 2 ile yakalanir
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-5.5); UserIds = 'admin@contoso.com'; Operations = 'Update user.'; RecordType = 'AzureActiveDirectory'; AuditData = '{"UserType":0,"Workload":"AzureActiveDirectory","ObjectId":"ayse@contoso.com","ResultStatus":"Success"}'; ResultIndex = 0; ResultCount = 0 },
+            [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-5.7); UserIds = 'admin@contoso.com'; Operations = 'Set-AdminAuditLogConfig'; RecordType = 'ExchangeAdmin'; AuditData = '{"UserType":2,"Workload":"Exchange","ObjectId":"Admin Audit Log Settings","ResultStatus":"True"}'; ResultIndex = 0; ResultCount = 0 },
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-6); UserIds = 'ayse@contoso.com'; Operations = 'FileDeleted'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","ObjectId":"https://contoso.sharepoint.com/sites/satis/Shared Documents/teklif.docx","SiteUrl":"https://contoso.sharepoint.com/sites/satis/","SourceFileName":"teklif.docx","SourceFileExtension":"docx"}'; ResultIndex = 0; ResultCount = 0 },
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-7); UserIds = 'mehmet@contoso.com'; Operations = 'FileDeletedFirstStageRecycleBin'; RecordType = 'SharePointFileOperation'; AuditData = '{"Workload":"SharePoint","ObjectId":"https://contoso.sharepoint.com/sites/ik/Shared Documents/bordro.xlsx","SiteUrl":"https://contoso.sharepoint.com/sites/ik/","SourceFileName":"bordro.xlsx","SourceFileExtension":"xlsx"}'; ResultIndex = 0; ResultCount = 0 },
             [pscustomobject]@{ CreationDate = (Get-Date).AddHours(-8); UserIds = ''; Operations = 'ThreatIntelligence'; RecordType = 'ThreatIntelligence'; AuditData = '{"Workload":"ThreatIntelligence","P1Sender":"bounce@kotu.example","P2Sender":"fatura@kotu.example","Recipients":["ayse@contoso.com"],"Subject":"Ödenmemiş fatura","Verdict":"Phish","DetectionMethod":"URL detonation","ThreatsAndDetectionTech":"[\"Phish: [URL detonation reputation]\"]","Delivery Action":"Blocked","SenderIp":"198.51.100.20","MessageTime":"2026-12-19T08:00:00Z"}'; ResultIndex = 0; ResultCount = 0 },

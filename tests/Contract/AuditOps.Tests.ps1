@@ -12,6 +12,9 @@ BeforeAll {
         @{ Id = '26'; Script = '26' }
         @{ Id = '26-links'; Script = '26'; ArgText = '-ProtectionType SafeLinks' }
         @{ Id = '26-rcpt'; Script = '26'; ArgText = '-RecipientAddress ayse@contoso.com' }
+        @{ Id = '25'; Script = '25' }
+        @{ Id = '25-exch'; Script = '25'; ArgText = '-Workload Exchange' }
+        @{ Id = '25-teams'; Script = '25'; ArgText = '-Workload Teams' }
     )
     function script:Get-Row([string]$Id, [string]$Pattern) { @($script:R[$Id].Rows | Select-Object -Skip 1 | Where-Object { ($_ -join '|') -match $Pattern }) }
     function script:Get-DataRowCount([string]$Id) { @($script:R[$Id].Rows | Select-Object -Skip 1).Count }
@@ -21,6 +24,24 @@ Describe '21 lisans/rol degisiklikleri: Entra islem adlari' -Tag 'Contract' {
     It 'rapor uretir' { $script:R['21'].Exit | Should -Be 0 -Because $script:R['21'].StdErr }
     It "'Change user license.' kaydi raporda" { @(Get-Row '21' 'Change user license\.').Count | Should -Be 1 }
     It "'Add member to role.' kaydi raporda" { @(Get-Row '21' 'Add member to role\.').Count | Should -Be 1 }
+}
+
+Describe '25 yonetici etkinlikleri: islem adlari, kayit turu, UserType (Faz 5.2c)' -Tag 'Contract' {
+    It 'rapor uretir' { $script:R['25'].Exit | Should -Be 0 -Because $script:R['25'].StdErr }
+    It "Entra 'Update user.' kaydi (UserType 0) islem adiyla raporda" { @(Get-Row '25' 'Update user\.').Count | Should -Be 1 }
+    It "listede olmayan Exchange yonetici cmdlet'i UserType 2 ile raporda" { @(Get-Row '25' 'Set-AdminAuditLogConfig').Count | Should -Be 1 }
+    It 'yonetici olmayan kayitlar (UserType 0, listede yok) raporda degil' {
+        @(Get-Row '25' 'MailboxLogin|FileAccessed|FileDeleted').Count | Should -Be 0
+        Get-DataRowCount '25' | Should -Be 5
+    }
+    It '-Workload Exchange gecerli kayit turuyle (ExchangeAdmin) arar' {
+        $script:R['25-exch'].Exit | Should -Be 0 -Because $script:R['25-exch'].StdErr
+        Get-DataRowCount '25-exch' | Should -Be 2
+        @(Get-Row '25-exch' 'Set-Mailbox').Count | Should -Be 1
+    }
+    It '-Workload Teams gecerli kayit turuyle (MicrosoftTeams) arar, hata vermez' {
+        $script:R['25-teams'].Exit | Should -Be 0 -Because $script:R['25-teams'].StdErr
+    }
 }
 
 Describe '24 silinen dosyalar: SharePoint islem adlari ve site filtresi' -Tag 'Contract' {
