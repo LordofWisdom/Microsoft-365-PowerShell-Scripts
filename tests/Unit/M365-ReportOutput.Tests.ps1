@@ -251,3 +251,175 @@ Describe 'Okunamayan veri gorunurlugu (Faz 3.5)' -Tag 'Unit' {
         [IO.File]::ReadAllText($r.Html) | Should -Not -Match 'Okunamayan kaynak'
     }
 }
+
+Describe 'Rapor koruma (IP-15 / SA-03)' -Tag 'Unit' {
+    BeforeAll {
+        $script:SavedOneDrive = $env:OneDrive
+        $script:SavedOneDriveCommercial = $env:OneDriveCommercial
+        $script:SavedOneDriveConsumer = $env:OneDriveConsumer
+        $script:SavedClassif = $env:M365_REPORT_CLASSIFICATION
+        $script:SavedShared = $script:M365SharedReportDir
+        $script:SelfSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        Mock Get-M365TenantInfo { 'test.onmicrosoft.com' }
+        Mock Save-M365ReportSettings { }
+        Mock Write-Host { }
+
+        function script:Add-TestRule([string]$Path, [string]$Sid, [string]$Inherit, [string]$Type = 'Allow', [string]$Rights = 'ReadAndExecute') {
+            # Sifirdan DACL; Set-M365DirectoryAcl ile yazilir (Set-Acl korumali klasorde SeSecurityPrivilege ister).
+            $acl = New-Object System.Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($existing in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])) { $acl.AddAccessRule($existing) }
+            $id = New-Object System.Security.Principal.SecurityIdentifier $Sid
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($id, $Rights, $Inherit, 'None', $Type)))
+            Set-M365DirectoryAcl -Path $Path -Acl $acl
+        }
+    }
+    BeforeEach {
+        $env:OneDrive = $null; $env:OneDriveCommercial = $null; $env:OneDriveConsumer = $null
+        $env:M365_REPORT_CLASSIFICATION = $null
+    }
+    AfterAll {
+        $env:OneDrive = $script:SavedOneDrive
+        $env:OneDriveCommercial = $script:SavedOneDriveCommercial
+        $env:OneDriveConsumer = $script:SavedOneDriveConsumer
+        $env:M365_REPORT_CLASSIFICATION = $script:SavedClassif
+        $script:M365SharedReportDir = $script:SavedShared
+    }
+
+    Context 'Siniflandirma' {
+        It 'varsayilan etiket "Gizli – İç Kullanım"' {
+            Get-M365ReportClassification | Should -Be 'Gizli – İç Kullanım'
+        }
+        It 'M365_REPORT_CLASSIFICATION ile kurum etiketi verilebilir' {
+            $env:M365_REPORT_CLASSIFICATION = '  Kurum Gizli  '
+            Get-M365ReportClassification | Should -Be 'Kurum Gizli'
+        }
+    }
+
+    Context 'New-M365ProtectedDirectory' {
+        It 'devralmasi kapali, yalnizca calistiran hesap + Administrators + SYSTEM erisimli klasor olusturur' {
+            $p = Join-Path $TestDrive 'korumali'
+            New-M365ProtectedDirectory -Path $p | Should -BeTrue
+            $acl = Get-Acl -LiteralPath $p
+            $acl.AreAccessRulesProtected | Should -BeTrue
+            $sids = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+            $sids | Should -Be (@($script:SelfSid, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object -Unique)
+            @(Get-M365BroadAccessPrincipal -Path $p).Count | Should -Be 0
+        }
+        It 'var olan klasorun izinlerine dokunmaz' {
+            $p = Join-Path $TestDrive 'mevcut'
+            $null = New-Item -ItemType Directory -Path $p
+            $before = (Get-Acl -LiteralPath $p).Sddl
+            New-M365ProtectedDirectory -Path $p | Should -BeFalse
+            (Get-Acl -LiteralPath $p).Sddl | Should -Be $before
+        }
+    }
+
+    Context 'Get-M365BroadAccessPrincipal' {
+        BeforeEach {
+            $script:Dir = Join-Path $TestDrive ('acl-' + [guid]::NewGuid().ToString('N'))
+            $null = New-M365ProtectedDirectory -Path $script:Dir
+        }
+        It 'dosyalara gecen Authenticated Users okuma iznini bulur' {
+            Add-TestRule $script:Dir 'S-1-5-11' 'ContainerInherit, ObjectInherit'
+            Get-M365BroadAccessPrincipal -Path $script:Dir | Should -Contain 'Authenticated Users'
+        }
+        It 'Everyone ve Users gruplarini bulur' {
+            Add-TestRule $script:Dir 'S-1-1-0' 'ObjectInherit'
+            Add-TestRule $script:Dir 'S-1-5-32-545' 'ContainerInherit, ObjectInherit'
+            $r = @(Get-M365BroadAccessPrincipal -Path $script:Dir)
+            $r | Should -Contain 'Everyone'
+            $r | Should -Contain 'Users'
+        }
+        It 'yalnizca klasore uygulanan (dosyaya gecmeyen) izni saymaz' {
+            Add-TestRule $script:Dir 'S-1-5-11' 'None'
+            @(Get-M365BroadAccessPrincipal -Path $script:Dir).Count | Should -Be 0
+        }
+        It 'Deny kuralini ve okuma icermeyen izni saymaz' {
+            # Anonymous: genis grup ama calistiran hesabi kapsamaz (Everyone reddi TestDrive temizligini kilitler).
+            Add-TestRule $script:Dir 'S-1-5-7' 'ContainerInherit, ObjectInherit' 'Deny'
+            Add-TestRule $script:Dir 'S-1-5-11' 'ContainerInherit, ObjectInherit' 'Allow' 'CreateFiles'
+            @(Get-M365BroadAccessPrincipal -Path $script:Dir).Count | Should -Be 0
+        }
+    }
+
+    Context 'Get-M365SyncRoot' {
+        It 'OneDrive kokunun altindaki yolu bulur' {
+            $root = Join-Path $TestDrive 'OneDrive - Contoso'
+            $env:OneDriveCommercial = $root
+            Get-M365SyncRoot -Path (Join-Path $root 'Desktop\Raporlar') -Sid $script:SelfSid | Should -Be $root
+        }
+        It 'ayni onekle baslayan kardes klasoru esitlenmis saymaz' {
+            $env:OneDrive = Join-Path $TestDrive 'OneDrive'
+            Get-M365SyncRoot -Path (Join-Path $TestDrive 'OneDriveYedek\Rapor') -Sid $script:SelfSid | Should -BeNullOrEmpty
+        }
+        It 'baska bir hesabin raporunda surecin OneDrive ortam degiskenini kullanmaz' {
+            $root = Join-Path $TestDrive 'OneDrive - Yonetici'
+            $env:OneDrive = $root
+            Get-M365SyncRoot -Path (Join-Path $root 'Desktop') -Sid 'S-1-5-21-0-0-0-9999' | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Initialize-M365ReportDirectory' {
+        It 'paylasilan rapor klasorunu (C:\IT-Raporlar) korumali olusturur' {
+            $script:M365SharedReportDir = Join-Path $TestDrive 'IT-Raporlar'
+            Initialize-M365ReportDirectory -Path $script:M365SharedReportDir
+            (Get-Acl -LiteralPath $script:M365SharedReportDir).AreAccessRulesProtected | Should -BeTrue
+        }
+        It 'baska yollarda klasor olusturmaz' {
+            $script:M365SharedReportDir = Join-Path $TestDrive 'IT-Raporlar2'
+            $p = Join-Path $TestDrive 'ozel-klasor'
+            Initialize-M365ReportDirectory -Path $p
+            Test-Path -LiteralPath $p | Should -BeFalse
+        }
+    }
+
+    Context 'Export-M365Report' {
+        It 'HTML ve XLSX siniflandirma etiketini icerir (XLSX: sayfa ust bilgisi)' {
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Sinif' `
+                -OutputDirectory (Join-Path $TestDrive 'sinif') -NoPrompt -NoOpen
+            $html = [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html))
+            $html | Should -Match '<p class="classif" role="note">Gizli – İç Kullanım</p>'
+            $html | Should -Match 'Sınıflandırma'
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($r.Xlsx)
+            try {
+                foreach ($e in @('xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml')) {
+                    $sr = New-Object IO.StreamReader($zip.GetEntry($e).Open())
+                    try { $sr.ReadToEnd() | Should -Match '<oddHeader>&amp;CGizli – İç Kullanım</oddHeader>' } finally { $sr.Dispose() }
+                }
+            } finally { $zip.Dispose() }
+        }
+        It 'ust bilgi koduna denk gelen "&" karakterini kacirir' {
+            $env:M365_REPORT_CLASSIFICATION = 'A&B'
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Amp' `
+                -OutputDirectory (Join-Path $TestDrive 'amp') -NoPrompt -NoOpen -Formats Xlsx
+            $zip = [IO.Compression.ZipFile]::OpenRead($r.Xlsx)
+            try {
+                $sr = New-Object IO.StreamReader($zip.GetEntry('xl/worksheets/sheet2.xml').Open())
+                try { $sr.ReadToEnd() | Should -Match '<oddHeader>&amp;CA&amp;&amp;B</oddHeader>' } finally { $sr.Dispose() }
+            } finally { $zip.Dispose() }
+        }
+        It 'korumali klasorde koruma uyarisi yazmaz' {
+            $p = Join-Path $TestDrive 'temiz'
+            $null = New-M365ProtectedDirectory -Path $p
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Temiz' -OutputDirectory $p -NoPrompt -NoOpen -Formats Html
+            [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html)) | Should -Not -Match 'DİKKAT: Rapor'
+        }
+        It 'OneDrive ile esitlenen klasorde rapora ve konsola uyari yazar' {
+            $root = Join-Path $TestDrive 'OneDrive - Contoso'
+            $env:OneDriveCommercial = $root
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Sync' `
+                -OutputDirectory (Join-Path $root 'Desktop') -NoPrompt -NoOpen -Formats Html
+            [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html)) | Should -Match 'OneDrive ile eşitlenen bir klasöre kaydedildi'
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'OneDrive ile eşitlenen' }
+        }
+        It 'genis erisimli klasorde rapora uyari yazar' {
+            $p = Join-Path $TestDrive 'genis'
+            $null = New-M365ProtectedDirectory -Path $p
+            Add-TestRule $p 'S-1-5-11' 'ContainerInherit, ObjectInherit' 'Allow' 'Modify'
+            $r = Export-M365Report -Data @([pscustomobject]@{ A = 1 }) -Title 'T' -BaseName 'Genis' -OutputDirectory $p -NoPrompt -NoOpen -Formats Html
+            [System.Net.WebUtility]::HtmlDecode([IO.File]::ReadAllText($r.Html)) | Should -Match 'geniş bir grup okuyabilir \(Authenticated Users\)'
+        }
+    }
+}

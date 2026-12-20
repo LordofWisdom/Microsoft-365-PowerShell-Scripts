@@ -18,6 +18,9 @@ OZELLIKLER:
     NAS/ag paylaşımi (UNC), ozel yol, son kullanılan yer.
   * Harici modul GEREKTIRMEZ (ImportExcel / Excel kurulumu gerekmez). PowerShell 5.1 ve 7+ uyumlu.
   * Parametreler: -OutputDirectory (sormadan), -NoPrompt (sormadan Masaüstü), env: M365_REPORT_DIR
+  * Rapor koruma (IP-15): HTML/XLSX basliginda siniflandirma (env: M365_REPORT_CLASSIFICATION);
+    C:\IT-Raporlar yeni olusturulursa yalnizca calistiran hesap + Administrators + SYSTEM erisir;
+    rapor OneDrive ile esitlenen veya genis erisimli bir klasore yazilirsa konsolda ve raporda uyari.
 ====================================================================================
 #>
 
@@ -188,6 +191,165 @@ function Test-M365WritableDirectory {
 }
 
 # --------------------------------------------------------------------------------
+# Rapor koruma (Faz 5, IP-15 / SA-03)
+#   Raporlar kisisel ve guvenlik acisindan hassas veri icerir (MFA eksikleri, yonetici
+#   listeleri, harici yonlendirmeler). Bu bolum: siniflandirma etiketi, korumali klasor
+#   olusturma, OneDrive esitlemesi ve genis erisimli klasor uyarisi.
+# --------------------------------------------------------------------------------
+$script:M365SharedReportDir       = 'C:\IT-Raporlar'
+$script:M365DefaultClassification = 'Gizli – İç Kullanım'
+
+function Get-M365ReportClassification {
+    # Rapor basliginda gorunen siniflandirma. Kurum etiketi icin: env M365_REPORT_CLASSIFICATION.
+    $c = $env:M365_REPORT_CLASSIFICATION
+    if ([string]::IsNullOrWhiteSpace($c)) { return $script:M365DefaultClassification }
+    return $c.Trim()
+}
+
+function Set-M365DirectoryAcl {
+    # Klasore yalnizca DACL yazar. Set-Acl, devralmasi kapali bir klasore yeniden yazarken
+    # SACL'e dokunup SeSecurityPrivilege istiyor (yukseltilmemis oturumda hata); .NET API'si istemiyor.
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][System.Security.AccessControl.DirectorySecurity]$Acl)
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        [System.IO.FileSystemAclExtensions]::SetAccessControl((New-Object System.IO.DirectoryInfo $Path), $Acl)
+    }
+    else {
+        [System.IO.Directory]::SetAccessControl($Path, $Acl)
+    }
+}
+
+function New-M365ProtectedDirectory {
+    # Klasoru devralma KAPALI olarak olusturur: yalnizca calistiran hesap, Administrators ve
+    # SYSTEM tam erisim. Var olan klasorun izinlerine DOKUNMAZ ($false doner).
+    # C:\ altinda varsayilan izinle olusturulan klasor "Authenticated Users: Modify" ve
+    # "Users: Read" devralir; rapor makinedeki her hesaba acik olur.
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (Test-Path -LiteralPath $Path) { return $false }
+    $null = New-Item -ItemType Directory -Path $Path -Force -ErrorAction Stop
+    try {
+        $sids = @(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().User,
+            (New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'),
+            (New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-18')
+        )
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in $sids) {
+            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+            $acl.AddAccessRule($rule)
+        }
+        Set-M365DirectoryAcl -Path $Path -Acl $acl
+    }
+    catch {
+        # Genis izinli bos klasor birakma: az once olusturulan bos klasoru geri al.
+        if (-not (Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop)) { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop }
+        throw
+    }
+    return $true
+}
+
+function Get-M365BroadAccessPrincipal {
+    # Klasore YAZILACAK dosyalari okuyabilen genis gruplari dondurur (yalnizca ObjectInherit
+    # izinler dosyaya gecer). Everyone, Authenticated Users, Users, Domain Users, Anonymous.
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $wellKnown = @{
+        'S-1-1-0'      = 'Everyone'
+        'S-1-5-7'      = 'Anonymous'
+        'S-1-5-11'     = 'Authenticated Users'
+        'S-1-5-32-545' = 'Users'
+    }
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($r in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        if (-not ($r.InheritanceFlags -band [System.Security.AccessControl.InheritanceFlags]::ObjectInherit)) { continue }
+        # ReadData (0x1), GENERIC_ALL (0x10000000), GENERIC_READ (0x80000000 = isaret biti, Int32'de negatif)
+        $raw = [int]$r.FileSystemRights
+        $canRead = (($raw -band 0x1) -ne 0) -or (($raw -band 0x10000000) -ne 0) -or ($raw -lt 0)
+        if (-not $canRead) { continue }
+        $sid = $r.IdentityReference.Value
+        $name = if ($wellKnown.ContainsKey($sid)) { $wellKnown[$sid] } elseif ($sid -match '^S-1-5-21-.+-513$') { 'Domain Users' } else { $null }
+        if ($name -and -not $found.Contains($name)) { $found.Add($name) }
+    }
+    return @($found)
+}
+
+function Get-M365SyncRoot {
+    # Yol OneDrive ile esitlenen bir klasorun altindaysa esitleme kokunu, degilse $null dondurur.
+    # Kaynaklar: OneDrive* ortam degiskenleri ve HKU\<SID>\Software\Microsoft\OneDrive\Accounts\*\UserFolder.
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path, [string]$Sid)
+    $names = @('OneDrive', 'OneDriveCommercial', 'OneDriveConsumer')
+    $roots = New-Object System.Collections.Generic.List[string]
+    $selfSid = ''
+    try { $selfSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { Write-Verbose "Get-M365SyncRoot: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    if (-not $Sid -or $Sid -eq $selfSid) {
+        foreach ($n in $names) { $v = [Environment]::GetEnvironmentVariable($n); if ($v) { $roots.Add($v) } }
+    }
+    if ($Sid) {
+        try {
+            $envKey = [Microsoft.Win32.Registry]::Users.OpenSubKey("$Sid\Environment")
+            if ($envKey) { try { foreach ($n in $names) { $v = $envKey.GetValue($n); if ($v) { $roots.Add([string]$v) } } } finally { $envKey.Close() } }
+            $acc = [Microsoft.Win32.Registry]::Users.OpenSubKey("$Sid\Software\Microsoft\OneDrive\Accounts")
+            if ($acc) {
+                try {
+                    foreach ($sub in $acc.GetSubKeyNames()) {
+                        $k = $acc.OpenSubKey($sub)
+                        if ($k) { try { $v = $k.GetValue('UserFolder'); if ($v) { $roots.Add([string]$v) } } finally { $k.Close() } }
+                    }
+                } finally { $acc.Close() }
+            }
+        } catch { Write-Verbose "Get-M365SyncRoot: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    }
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\') + '\'
+    foreach ($root in $roots) {
+        $rf = [System.IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+        if ($full.StartsWith($rf, [System.StringComparison]::OrdinalIgnoreCase)) { return $root.TrimEnd('\') }
+    }
+    return $null
+}
+
+function Get-M365DestinationWarning {
+    # Rapor klasoru icin kullaniciya ve rapora yazilacak koruma uyarilari.
+    param([string]$Path, $User)
+    $out = @()
+    $sid = if ($User) { [string](Get-M365PropValue $User 'Sid') } else { '' }
+    $root = $null
+    try { $root = Get-M365SyncRoot -Path $Path -Sid $sid } catch { Write-Verbose "Get-M365DestinationWarning: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+    if ($root) {
+        $out += "DİKKAT: Rapor OneDrive ile eşitlenen bir klasöre kaydedildi ($root). Dosya buluta ve hesabın diğer cihazlarına kopyalanır. Eşitlenmeyen bir klasör seçin (-OutputDirectory veya menüdeki korumalı yerel klasör)."
+    }
+    try {
+        $broad = @(Get-M365BroadAccessPrincipal -Path $Path)
+        if ($broad.Count -gt 0) {
+            $out += "DİKKAT: Rapor klasöründeki dosyaları geniş bir grup okuyabilir ($($broad -join ', ')): $Path. Yalnızca yetkili hesapların erişebildiği bir klasör seçin."
+        }
+    }
+    catch {
+        $out += "Rapor klasörünün izinleri denetlenemedi ($Path): $($_.Exception.Message)"
+    }
+    return $out
+}
+
+function Initialize-M365ReportDirectory {
+    # C:\IT-Raporlar yoksa korumali olusturur; diger yollar Test-M365WritableDirectory ile olusur.
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return }
+    $isShared = [string]::Equals($Path.Trim().TrimEnd('\'), $script:M365SharedReportDir, [System.StringComparison]::OrdinalIgnoreCase)
+    if (-not $isShared -or (Test-Path -LiteralPath $Path)) { return }
+    try {
+        if (New-M365ProtectedDirectory -Path $Path) {
+            Write-Host "  $Path oluşturuldu: yalnızca bu hesap, Administrators ve SYSTEM erişebilir." -ForegroundColor White
+        }
+    }
+    catch {
+        Write-Host "  Uyarı: $Path korumalı olarak oluşturulamadı: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+# --------------------------------------------------------------------------------
 # Kaydetme konumu: parametre > env > (NoPrompt) > menu
 # --------------------------------------------------------------------------------
 function Resolve-M365OutputDirectory {
@@ -216,6 +378,7 @@ function Resolve-M365OutputDirectory {
     $explicit = if ($OutputDirectory) { $OutputDirectory } elseif ($env:M365_REPORT_DIR) { $env:M365_REPORT_DIR } else { '' }
     if ($explicit) {
         $explicit = [Environment]::ExpandEnvironmentVariables($explicit)
+        Initialize-M365ReportDirectory -Path $explicit
         if (Test-M365WritableDirectory $explicit) { return [pscustomobject]@{ Path = $explicit; User = $user } }
         Write-Host "  Uyarı: '$explicit' konumuna yazılamadı. Masaüstü kullanılacak." -ForegroundColor Yellow
         return [pscustomobject]@{ Path = $desktop; User = $user }
@@ -228,7 +391,7 @@ function Resolve-M365OutputDirectory {
     $null = $items.Add(@{ Key = '1'; Label = "Masaüstü  ($($user.Name))  [varsayılan]"; Path = $desktop })
     $null = $items.Add(@{ Key = '2'; Label = 'Belgeler'; Path = $user.Documents })
     $null = $items.Add(@{ Key = '3'; Label = 'İndirilenler'; Path = $user.Downloads })
-    $null = $items.Add(@{ Key = '4'; Label = 'C:\IT-Raporlar  (yerel ortak klasör)'; Path = 'C:\IT-Raporlar' })
+    $null = $items.Add(@{ Key = '4'; Label = "$($script:M365SharedReportDir)  (yerel klasör; yeni oluşturulursa yalnızca bu hesap ve Administrators erişir)"; Path = $script:M365SharedReportDir })
     $nasLabel = if ($settings.NasPath) { "NAS / ag paylaşımi  [$($settings.NasPath)]" } else { 'NAS / ag paylaşımi  (UNC yolu girilir: \\sunucu\paylaşım)' }
     $null = $items.Add(@{ Key = '5'; Label = $nasLabel; Path = 'NAS' })
     $null = $items.Add(@{ Key = '6'; Label = 'Özel klasör yolu gir'; Path = 'CUSTOM' })
@@ -238,6 +401,8 @@ function Resolve-M365OutputDirectory {
     if ($otherUser -and $user.Sid -ne $sessionUser.Sid -and $sessionUser.Desktop) {
         $null = $items.Add(@{ Key = '8'; Label = "Oturumdaki kullanıcının Masaüstü  ($($sessionUser.Name))  [dikkat: rapor bu kullanıcıya açık olur]"; Path = $sessionUser.Desktop; User = $sessionUser })
     }
+    # IP-15: profil altindaki AppData\Local yalnizca hesabin kendisine (ve yoneticilere) aciktir, OneDrive ile esitlenmez.
+    $null = $items.Add(@{ Key = '9'; Label = 'Korumalı yerel klasör  (%LOCALAPPDATA%\M365Reports; yalnızca bu hesap, eşitlenmez)'; Path = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'M365Reports'); User = $self })
 
     Write-Host ''
     Write-Host 'Rapor nereye kaydedilsin?' -ForegroundColor Cyan
@@ -264,6 +429,7 @@ function Resolve-M365OutputDirectory {
     }
 
     if ($target) { $target = [Environment]::ExpandEnvironmentVariables($target) }
+    Initialize-M365ReportDirectory -Path $target
     if (-not (Test-M365WritableDirectory $target)) {
         Write-Host "  Uyarı: '$target' konumuna yazılamadı (yol/izin kontrol edin). Masaüstü kullanılacak." -ForegroundColor Yellow
         $target = $desktop
@@ -406,6 +572,7 @@ function Get-M365GraphAll {
 function Get-M365ReportMeta {
     param($User, [string]$TenantInfo)
     $meta = New-Object System.Collections.ArrayList
+    $null = $meta.Add(@('Sınıflandırma', (Get-M365ReportClassification)))
     $null = $meta.Add(@('Rapor tarihi', (Get-Date).ToString('dd.MM.yyyy HH:mm')))
     $null = $meta.Add(@('Raporu çalıştıran', "$([Environment]::UserDomainName)\$([Environment]::UserName)"))
     if ($User -and $User.Name -and ($User.Name -ne "$([Environment]::UserDomainName)\$([Environment]::UserName)")) {
@@ -450,6 +617,7 @@ function Write-M365HtmlReport {
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
 .wrap{max-width:1400px;margin:0 auto;padding:28px 24px 48px}
 header.top{border-left:6px solid var(--brand2);padding:4px 0 4px 16px;margin-bottom:22px}
+.classif{display:inline-block;margin:0 0 14px;padding:3px 10px;border:1px solid var(--bad-fg);border-radius:6px;background:var(--bad-bg);color:var(--bad-fg);font-size:12.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
 h1{margin:0;font-size:26px;color:var(--brand);letter-spacing:.2px}
 header.top p{margin:4px 0 0;color:var(--muted)}
 h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:30px 0 10px}
@@ -508,6 +676,7 @@ return asc?r:-r});rows.forEach(function(r){tb.appendChild(r)})})});})();
     $null = $sb.AppendLine("<title>$(& $enc $Title)</title>")
     $null = $sb.AppendLine("<style>$css</style></head>")
     $null = $sb.AppendLine('<body><div class="wrap">')
+    $null = $sb.AppendLine("<p class=""classif"" role=""note"">$(& $enc (Get-M365ReportClassification))</p>")
     $null = $sb.AppendLine('<header class="top">')
     $null = $sb.AppendLine("<h1>$(& $enc $Title)</h1>")
     if ($Subtitle) { $null = $sb.AppendLine("<p>$(& $enc $Subtitle)</p>") }
@@ -665,9 +834,12 @@ function Write-M365XlsxReport {
     }
     $null = $cols.Append('</cols>')
 
+    # Yazdirilan her sayfanin ustunde siniflandirma (IP-15). Ust bilgi kodlarinda "&" kacis karakteridir.
+    $hf = '<headerFooter><oddHeader>' + (ConvertTo-M365XmlText ('&C' + (Get-M365ReportClassification).Replace('&', '&&'))) + '</oddHeader></headerFooter>'
+
     $sheetData = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:$lastCol$lastRow"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>$($cols.ToString())<sheetData>$($data.ToString())</sheetData><autoFilter ref="A1:$lastCol$lastRow"/><pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:$lastCol$lastRow"/><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>$($cols.ToString())<sheetData>$($data.ToString())</sheetData><autoFilter ref="A1:$lastCol$lastRow"/><pageMargins left="0.4" right="0.4" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>$hf</worksheet>
 "@
 
     # ---- Ozet sayfasi ----
@@ -684,6 +856,7 @@ function Write-M365XlsxReport {
         $x + '</row>'
     }
     $script:__rr = 0
+    $null = $o.Append((& $addRow (Get-M365ReportClassification) '' 7 0))
     $null = $o.Append((& $addRow $Title '' 8 0 28))
     if ($Subtitle) { $null = $o.Append((& $addRow $Subtitle '' 10 0)) }
     $null = $o.Append((& $addRow '' '' 0 0))
@@ -705,7 +878,7 @@ function Write-M365XlsxReport {
     $sumLast = $script:__rr
     $summaryXml = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B$sumLast"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" tabSelected="1"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/></cols><sheetData>$($o.ToString())</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/></worksheet>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B$sumLast"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" tabSelected="1"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="38" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/></cols><sheetData>$($o.ToString())</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>$hf</worksheet>
 "@
 
     $safeSheet = ($SheetName -replace '[\[\]\:\*\?\/\\]', '_')
@@ -1191,6 +1364,10 @@ function Export-M365Report {
         throw "Rapor klasörüne yazılamadı: $dir"
     }
 
+    # Rapor koruma (IP-15 / SA-03): esitlenen veya genis erisimli klasor konsolda ve raporda gorunur.
+    $destWarnings = @(Get-M365DestinationWarning -Path $dir -User $dest.User)
+    foreach ($w in $destWarnings) { Write-Host "  $w" -ForegroundColor Yellow }
+
     # Okunamayan kaynaklar raporda gorunur olmali (Invoke-M365Read / Add-M365ReadError).
     $readErrors = @(Get-M365ReadError)
     if ($readErrors.Count -gt 0) {
@@ -1206,6 +1383,9 @@ function Export-M365Report {
     # Verilen ama etkisiz parametreler raporda da gorunur (Register-M365IgnoredParameter).
     foreach ($ip in @(Get-M365IgnoredParameter)) {
         $Notes = @(@($Notes) | Where-Object { $_ }) + @("Etkisiz parametre: -$($ip.Name) verildi ancak yok sayıldı. $($ip.Reason)")
+    }
+    if ($destWarnings.Count -gt 0) {
+        $Notes = @(@($Notes) | Where-Object { $_ }) + $destWarnings
     }
 
     $cols = ConvertTo-M365ColumnList -Columns $Columns -Data $Data
