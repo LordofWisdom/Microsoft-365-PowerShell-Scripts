@@ -67,7 +67,7 @@ $expirationEnabled = $false
 $lifetimeDays = $null
 
 try {
-    $settings = @(Get-MgGroupSetting -All -ErrorAction SilentlyContinue)
+    $settings = @(Invoke-M365Read -Source 'Grup ayarları (süre sonu ilkesi)' -ScriptBlock { Get-MgGroupSetting -All })
     foreach ($setting in $settings) {
         $settingName = [string](Get-M365PropValue $setting 'DisplayName')
         if ($settingName -ne 'Group.Unified') { continue }

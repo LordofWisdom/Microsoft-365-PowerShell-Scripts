@@ -118,7 +118,7 @@ try {
         if ($IncludeDatasets) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $datasets = @(Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId -ErrorAction SilentlyContinue)
+                $datasets = @(Invoke-M365Read -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -ScriptBlock { Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId })
                 if ($datasets.Count -gt 0) {
                     $datasetCount = $datasets.Count
                     $datasetNames = ($datasets | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "
@@ -138,7 +138,7 @@ try {
         if ($IncludeReports) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $reports = @(Get-PowerBIReport -Scope Organization -WorkspaceId $wsId -ErrorAction SilentlyContinue)
+                $reports = @(Invoke-M365Read -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -ScriptBlock { Get-PowerBIReport -Scope Organization -WorkspaceId $wsId })
                 if ($reports.Count -gt 0) {
                     $reportCount = $reports.Count
                     $reportNames = ($reports | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "

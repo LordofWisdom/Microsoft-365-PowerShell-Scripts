@@ -157,7 +157,7 @@ try {
                 try {
                     $owner = Get-M365PropValue $site 'Owner'
                     if ($owner) {
-                        $mgUser = Get-MgUser -UserId $owner -Property DisplayName, AccountEnabled -ErrorAction SilentlyContinue
+                        $mgUser = Invoke-M365Read -Source 'OneDrive sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $owner -Property DisplayName, AccountEnabled }
                         if ($mgUser) {
                             $userDisplayName = Get-M365PropValue $mgUser 'DisplayName'
                             $userEnabled = Get-M365PropValue $mgUser 'AccountEnabled'

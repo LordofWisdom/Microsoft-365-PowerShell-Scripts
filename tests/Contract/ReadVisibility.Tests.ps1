@@ -10,6 +10,9 @@ BeforeAll {
         @{ Id = '11'; Script = '11'; MockEnv = $e }
         @{ Id = '07'; Script = '07'; MockEnv = $e }
         @{ Id = '26'; Script = '26'; MockEnv = $e }
+        @{ Id = '18'; Script = '18'; MockEnv = $e }
+        @{ Id = '41'; Script = '41'; MockEnv = $e }
+        @{ Id = '61'; Script = '61'; MockEnv = $e }
     )
     function script:Get-Text([string]$Id) { [System.Net.WebUtility]::HtmlDecode($script:R[$Id].Html) }
 }
@@ -51,5 +54,23 @@ Describe '26 Defender: okunamayan ilke ve denetim gunlugu' -Tag 'Contract' {
     }
     It 'okunabilen ilkeler raporda kalir' {
         Get-Text '26' | Should -Match 'Default AntiPhish'
+    }
+}
+
+Describe 'Invoke-M365Read ile tasinan okumalar (18, 41, 61)' -Tag 'Contract' {
+    It '<_> rapor uretmeye devam eder' -ForEach @('18', '41', '61') {
+        $script:R[$_].Exit | Should -Be 0 -Because $script:R[$_].StdErr
+        $script:R[$_].Files | Should -BeGreaterOrEqual 2
+    }
+    It '18: oge basina okuma hatalari tek kayitta toplanir (2 ekip)' {
+        Get-Text '18' | Should -Match 'Okunamadı: Ekip kanalları \(Get-TeamChannel\) \(2 kez; ilk hata\)'
+    }
+    It '41: P2 olmayan kiracida riskli kullanicilar okunamadi olarak gorunur' {
+        Get-Text '41' | Should -Match 'Okunamadı: Riskli kullanıcılar'
+    }
+    It '61: okunamayan ilke listesi raporda gorunur, digerleri korunur' {
+        $t = Get-Text '61'
+        $t | Should -Match 'Okunamadı: İstenmeyen posta \(gelen\) ilkeleri'
+        $t | Should -Match 'Okunamayan kaynak'
     }
 }

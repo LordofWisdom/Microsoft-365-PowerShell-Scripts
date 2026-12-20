@@ -137,7 +137,7 @@ catch {
 try {
     Write-Host "Retrieving external identities policy..." -ForegroundColor Cyan
     
-    $externalPolicy = Get-MgPolicyExternalIdentitiesPolicy -ErrorAction SilentlyContinue
+    $externalPolicy = Invoke-M365Read -Source 'Dış kimlikler ilkesi' -ScriptBlock { Get-MgPolicyExternalIdentitiesPolicy }
     
     if ($externalPolicy) {
         $obj = [PSCustomObject]@{
@@ -160,7 +160,7 @@ if ($ShowCrossTenantAccess) {
     Write-Host "Retrieving cross-tenant access settings..." -ForegroundColor Cyan
     
     try {
-        $crossTenantAccess = Get-MgPolicyCrossTenantAccessPolicyDefault -ErrorAction SilentlyContinue
+        $crossTenantAccess = Invoke-M365Read -Source 'Kiracılar arası erişim varsayılan ilkesi' -ScriptBlock { Get-MgPolicyCrossTenantAccessPolicyDefault }
         
         if ($crossTenantAccess) {
             # Inbound settings

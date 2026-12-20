@@ -72,7 +72,7 @@ $labelTotal = 0
 try {
     $labels = @(Get-Label -ErrorAction Stop)
     $labelTotal = $labels.Count
-    $labelPolicies = @(Get-LabelPolicy -ErrorAction SilentlyContinue)
+    $labelPolicies = @(Invoke-M365Read -Source 'Duyarlılık etiketi ilkeleri (Get-LabelPolicy)' -ScriptBlock { Get-LabelPolicy })
     Write-Host "Found $labelTotal label(s), $($labelPolicies.Count) label policy/policies.`n" -ForegroundColor Green
 
     foreach ($label in $labels) {

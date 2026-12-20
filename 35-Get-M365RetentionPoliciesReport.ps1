@@ -106,7 +106,7 @@ try {
         if ($Workload -ne "All" -and -not ($locations -contains $Workload)) { continue }
 
         $policyName = [string](Get-M365PropValue $policy 'Name')
-        $rules = @(Get-RetentionComplianceRule -Policy $policyName -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        $rules = @(Invoke-M365Read -Source 'Saklama ilkesi kuralları (Get-RetentionComplianceRule)' -ScriptBlock { Get-RetentionComplianceRule -Policy $policyName } | Where-Object { $null -ne $_ })
         $firstRule = if ($rules.Count -gt 0) { $rules[0] } else { $null }
 
         $retentionDuration = if ($firstRule) { Get-M365PropValue $firstRule 'RetentionDuration' } else { $null }
@@ -129,7 +129,7 @@ try {
     }
 
     if ($IncludeLabels) {
-        $labels = @(Get-ComplianceTag -ErrorAction SilentlyContinue | Where-Object { $null -ne $_ })
+        $labels = @(Invoke-M365Read -Source 'Saklama etiketleri (Get-ComplianceTag)' -ScriptBlock { Get-ComplianceTag } | Where-Object { $null -ne $_ })
         Write-Host "Found $($labels.Count) retention label(s).`n" -ForegroundColor Green
 
         foreach ($label in $labels) {

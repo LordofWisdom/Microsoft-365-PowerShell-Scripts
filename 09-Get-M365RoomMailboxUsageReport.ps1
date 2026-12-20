@@ -122,7 +122,7 @@ try {
         Write-Progress -Activity "Retrieving Room Statistics" -Status "Mailbox $progressCounter of $(@($mailboxes).Count): $($mailbox.DisplayName)" -PercentComplete (($progressCounter / @($mailboxes).Count) * 100)
         
         try {
-            $place = Get-Place -Identity $mailbox.PrimarySmtpAddress -ErrorAction SilentlyContinue
+            $place = Invoke-M365Read -Source 'Oda konum bilgisi (Get-Place)' -ScriptBlock { Get-Place -Identity $mailbox.PrimarySmtpAddress }
             $calendarProcessing = Get-CalendarProcessing -Identity $mailbox.PrimarySmtpAddress -ErrorAction Stop
             
             $obj = [PSCustomObject]@{

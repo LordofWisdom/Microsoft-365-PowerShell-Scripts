@@ -100,8 +100,8 @@ try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
 
             # Get team details
-            $teamChannels = @(Get-TeamChannel -GroupId $groupId -ErrorAction SilentlyContinue)
-            $teamUsers = @(Get-TeamUser -GroupId $groupId -ErrorAction SilentlyContinue)
+            $teamChannels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -ScriptBlock { Get-TeamUser -GroupId $groupId })
 
             $ownerCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Owner" }).Count
             $memberCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Member" }).Count

@@ -92,7 +92,7 @@ try {
         foreach ($environment in $environments) {
             $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
             Write-Host "Scanning environment: $($environment.DisplayName)" -ForegroundColor Cyan
-            $envApps = @(Get-AdminPowerApp -EnvironmentName $envId -ErrorAction SilentlyContinue)
+            $envApps = @(Invoke-M365Read -Source 'Ortam uygulamaları (Get-AdminPowerApp)' -ScriptBlock { Get-AdminPowerApp -EnvironmentName $envId })
             foreach ($a in $envApps) { $null = $collected.Add($a) }
         }
         $apps = @($collected)
@@ -140,7 +140,7 @@ try {
             try {
                 $appId = [string](Get-M365PropValue $app 'AppName')
                 $envId = [string](Get-M365PropValue $app 'EnvironmentName')
-                $permissions = @(Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId -ErrorAction SilentlyContinue)
+                $permissions = @(Invoke-M365Read -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -ScriptBlock { Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId })
                 if ($permissions.Count -gt 0) {
                     $sharedCount = $permissions.Count
                     $userList = @()

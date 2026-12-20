@@ -158,7 +158,7 @@ try {
 
         try {
             $storageUri = "https://graph.microsoft.com/v1.0/reports/getOneDriveUsageStorage(period='D$Period')"
-            $storageCsv = Invoke-MgGraphRequest -Method GET -Uri $storageUri -ErrorAction SilentlyContinue
+            $storageCsv = Invoke-M365Read -Source 'Depolama kullanım raporu (Graph reports)' -ScriptBlock { Invoke-MgGraphRequest -Method GET -Uri $storageUri }
             $storageData = @($storageCsv | ConvertFrom-Csv)
             if ($storageData.Count -gt 0) {
                 $usedBytes = ConvertTo-M365Int (Get-M365PropValue $storageData[0] 'Storage Used (Byte)')

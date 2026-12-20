@@ -85,19 +85,19 @@ $callingCount = 0
 Write-Host "Retrieving Teams policies..." -ForegroundColor Cyan
 
 try {
-    $meetingPolicies = @(Get-CsTeamsMeetingPolicy -ErrorAction SilentlyContinue)
+    $meetingPolicies = @(Invoke-M365Read -Source 'Teams toplantı ilkeleri' -ScriptBlock { Get-CsTeamsMeetingPolicy })
     $meetingCount = $meetingPolicies.Count
     foreach ($p in $meetingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Toplantı' -Policy $p -Properties @('AllowAnonymousUsersToJoinMeeting', 'AutoAdmittedUsers', 'AllowCloudRecording', 'AllowExternalParticipantGiveRequestControl', 'AllowTranscription')
     }
 
-    $messagingPolicies = @(Get-CsTeamsMessagingPolicy -ErrorAction SilentlyContinue)
+    $messagingPolicies = @(Invoke-M365Read -Source 'Teams mesajlaşma ilkeleri' -ScriptBlock { Get-CsTeamsMessagingPolicy })
     $messagingCount = $messagingPolicies.Count
     foreach ($p in $messagingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Mesajlaşma' -Policy $p -Properties @('AllowUserChat', 'AllowUserEditMessage', 'AllowUserDeleteMessage', 'AllowGiphy', 'AllowMemes')
     }
 
-    $callingPolicies = @(Get-CsTeamsCallingPolicy -ErrorAction SilentlyContinue)
+    $callingPolicies = @(Invoke-M365Read -Source 'Teams arama ilkeleri' -ScriptBlock { Get-CsTeamsCallingPolicy })
     $callingCount = $callingPolicies.Count
     foreach ($p in $callingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Arama' -Policy $p -Properties @('AllowPrivateCalling', 'AllowVoicemail', 'AllowCallGroups', 'AllowDelegation')

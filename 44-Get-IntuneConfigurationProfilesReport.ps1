@@ -84,7 +84,7 @@ try {
         if ($IncludeAssignments) {
             try {
                 $profileId = [string](Get-M365PropValue $profile 'Id')
-                $assign = @(Get-MgDeviceManagementDeviceConfigurationAssignment -DeviceConfigurationId $profileId -ErrorAction SilentlyContinue)
+                $assign = @(Invoke-M365Read -Source 'Yapılandırma profili atamaları' -ScriptBlock { Get-MgDeviceManagementDeviceConfigurationAssignment -DeviceConfigurationId $profileId })
                 $assignmentCount = $assign.Count
                 $targets = @()
                 foreach ($a in $assign) {

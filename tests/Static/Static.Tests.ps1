@@ -46,6 +46,12 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = for ($i = $dot + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '\bexit\s+1\b' -or $lines[$i] -match '^\s*exit\s*$') { "$($i + 1): $($lines[$i].Trim())" } }
         @($bad) | Should -BeNullOrEmpty
     }
+    It '<Name> veri okumalarinda -ErrorAction SilentlyContinue kullanmaz (Faz 3.5; Invoke-M365Read)' -ForEach $script:ReportScripts {
+        # Izin verilenler: oturum kapatma, komut varligi yoklamasi, baglam/modul yoklamasi (veri degil).
+        $allowed = 'Disconnect-|Get-Command|Get-MgContext|Get-Module'
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match 'SilentlyContinue' -and $_ -notmatch $allowed })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }

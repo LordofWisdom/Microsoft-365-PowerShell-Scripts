@@ -196,6 +196,7 @@ function Get-MgPolicyCrossTenantAccessPolicyDefault {
 }
 function Get-MgRiskyUser {
     param([switch]$All, $Filter, $Property, $ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'Your tenant is not licensed for this feature (Entra ID P2).' }
     @(
         [pscustomobject]@{ UserDisplayName = 'Ayşe Yılmaz'; UserPrincipalName = 'ayse@contoso.com'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'; RiskLastUpdatedDateTime = (Get-Date).AddDays(-1) },
         [pscustomobject]@{ UserDisplayName = 'Mehmet Demir'; UserPrincipalName = 'mehmet@contoso.com'; RiskLevel = 'medium'; RiskState = 'remediated'; RiskDetail = 'userPassedMfa'; RiskLastUpdatedDateTime = (Get-Date).AddDays(-3) }
@@ -368,6 +369,7 @@ function Get-Recipient {
 }
 function Get-HostedContentFilterPolicy {
     param($ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The operation could not be performed because the user does not have the required role.' }
     @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; QuarantineRetentionPeriod = 30; EnableEndUserSpamNotifications = $true; Identity = 'Default' })
 }
 function Get-HostedOutboundSpamFilterPolicy {
@@ -772,6 +774,7 @@ function Get-Team {
 }
 function Get-TeamChannel {
     param($GroupId, $ErrorAction)
+    if ($env:M365_MOCK_READ_ERRORS -eq '1' -and $GroupId -ne 'team-1') { throw "Team $GroupId : Forbidden (kanal listesi okunamadi)." }
     if ($GroupId -eq 'team-1') {
         return @(
             [pscustomobject]@{ Id = 'ch-1'; DisplayName = 'Genel'; Description = 'Genel kanal'; MembershipType = 'Standard' },

@@ -120,7 +120,7 @@ try {
         if ($IncludeGroupMemberships) {
             try {
                 $userId = [string](Get-M365PropValue $guest 'Id')
-                $memberships = @(Get-MgUserMemberOf -UserId $userId -All -ErrorAction SilentlyContinue)
+                $memberships = @(Invoke-M365Read -Source 'Konuk kullanıcı grup üyelikleri (Get-MgUserMemberOf)' -ScriptBlock { Get-MgUserMemberOf -UserId $userId -All })
                 $groupCount = $memberships.Count
                 $names = @()
                 foreach ($m in $memberships) {
