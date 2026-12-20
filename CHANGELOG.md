@@ -21,7 +21,19 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - `_Common/dev/mocks.ps1`: `M365_MOCK_READ_ERRORS=1` (okuma hatası kenar durumları: 07, 11, 18, 26, 41, 61).
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
+### Değişenler
+- 47, 49, 59, 63, 67, 68, 71: Graph beta → v1.0 (Faz 4.4, IP-10). Yalnızca devre dışı 55 beta kullanır.
+- 47, 71: izin yalnızca `SecurityAlert.Read.All` (`SecurityEvents.Read.All` istenmiyor).
+- 59: izin `BackupRestore-Configuration.Read.All` (Learn v1.0 belgesindeki izin; önceki `BackupRestore.Read.All` orada geçmiyor); tek `protectionPolicies` koleksiyonu.
+- 49: "Durum" sütunu yerine "Aktif atama türü" (`Assigned` / `Activated`). 63: "Örnek sayısı" sütunu kaldırıldı. 68: "Katalog" (ad) sütunu eklendi.
+- 08: başlangıç tarihi 90 güne kırpılmıyor; 180 günden eski aralıkta uyarı ve rapor notu.
+- Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
+
 ### Düzeltilenler
+- 10: düzenleyici `organizer_v2`, katılımcılar `participants_v2` ilişkisinden okunuyor; eski alanlar 30 Haziran 2026'dan beri boş dönüyordu. Katılımcıları okunamayan kayıt boş görünür ve raporda listelenir.
+- 47: insider risk uyarıları `detectionSource = microsoftInsiderRiskManagement` ile (Prefer başlığıyla) seçiliyor; v1.0'da başlıksız `unknownFutureValue` döner.
+- 49: principal adı / UPN / türü `$expand=principal` ile okunuyor (v1.0 bu ilişkiyi genişletmeden döndürmez).
+- 59: saklama süresi `retentionSettings`'ten; iş yükü `@odata.type`'tan. 63: açıklama `descriptionForAdmins`'ten. 67: oluşturan `createdBy.displayName` / `email`'den; `-Status cancelled` v1.0 `canceled` ile eşleşiyor. 68: katalog `$expand=catalog`'dan.
 - 21: denetim günlüğünde gerçek işlem adları (`Change user license.`, `Add member to role.` …) aranıyor; önceden Msol cmdlet adları aranıyordu.
 - 24: dosya silme işlemleri dizi olarak gönderiliyor, geri dönüşüm kutusu aşamaları dahil; `-SiteUrl` `ObjectIds` ile filtreliyor (önceden GUID bekleyen `SiteIds`).
 - 26: Defender algılamaları `RecordType` (`ThreatIntelligence`, `ThreatIntelligenceUrl`, `ThreatIntelligenceAtpContent`) ile okunuyor; `-RecipientAddress` alıcılara uygulanıyor.

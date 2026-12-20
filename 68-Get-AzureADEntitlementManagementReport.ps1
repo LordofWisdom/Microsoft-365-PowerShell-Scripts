@@ -66,7 +66,8 @@ Write-Host "Retrieving access packages..." -ForegroundColor Cyan
 $script:Results = @()
 
 try {
-    $packages = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/identityGovernance/entitlementManagement/accessPackages')
+    # v1.0 accessPackage'ta 'catalogId' yok; katalog bir iliskidir ve $expand ile gelir (Learn: accessPackage).
+    $packages = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/identityGovernance/entitlementManagement/accessPackages?$expand=catalog')
     Write-Host "Found $($packages.Count) access package(s).`n" -ForegroundColor Green
 
     $progressCounter = 0
@@ -83,7 +84,8 @@ try {
             DisplayName = Get-M365PropValue $p 'displayName'
             Description = Get-M365PropValue $p 'description'
             IsHidden = $hidden
-            CatalogId = Get-M365PropValue $p 'catalogId'
+            CatalogName = Get-M365PropPath $p 'catalog.displayName'
+            CatalogId = Get-M365PropPath $p 'catalog.id'
             CreatedDateTime = Get-M365PropValue $p 'createdDateTime'
             ModifiedDateTime = Get-M365PropValue $p 'modifiedDateTime'
             PackageId = Get-M365PropValue $p 'id'
@@ -114,6 +116,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='DisplayName'; Label='Paket adı' },
         @{ Name='Description'; Label='Açıklama' },
         @{ Name='IsHidden'; Label='Gizli' },
+        @{ Name='CatalogName'; Label='Katalog' },
         @{ Name='CatalogId'; Label='Katalog kimliği' },
         @{ Name='CreatedDateTime'; Label='Oluşturulma' },
         @{ Name='ModifiedDateTime'; Label='Son değişiklik' },

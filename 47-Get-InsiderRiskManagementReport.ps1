@@ -9,7 +9,7 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Microsoft.Graph.Authentication modülü
-• Graph izni: SecurityEvents.Read.All
+• Graph izni: SecurityAlert.Read.All (v1.0 security/alerts_v2, en az yetki)
 
 ====================================================================================
 #>
@@ -60,7 +60,7 @@ catch {
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('SecurityEvents.Read.All','SecurityAlert.Read.All')
+    $null = Connect-M365GraphService -Scopes @('SecurityAlert.Read.All')
     Write-Host ""
 }
 catch {
@@ -70,16 +70,22 @@ catch {
 Write-Host "Retrieving insider risk alerts..." -ForegroundColor Cyan
 $script:Results = @()
 
+# v1.0 alertStatus degerleri: unknown, new, inProgress, resolved (Learn: enums-security).
+# 'dismissed' hicbir uyariyla eslesmez; parametre geriye uyumluluk icin kabul ediliyor.
+if ($AlertStatus -eq 'dismissed') {
+    Write-Host "WARNING: Graph alerts_v2 has no 'dismissed' status (values: new, inProgress, resolved). The report will be empty." -ForegroundColor Yellow
+}
+
 try {
     $since = (Get-Date).AddDays(-$Days).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $uri = "https://graph.microsoft.com/beta/security/alerts_v2?`$filter=createdDateTime ge $since"
-    $alerts = @(Get-M365GraphAll -Uri $uri)
+    $uri = "https://graph.microsoft.com/v1.0/security/alerts_v2?`$filter=createdDateTime ge $since"
+    # detectionSource 'microsoftInsiderRiskManagement' evolvable enum'da sentinel'den sonra gelir;
+    # bu baslik olmadan servis 'unknownFutureValue' dondurur (Learn: security-detectionsource).
+    $alerts = @(Get-M365GraphAll -Uri $uri -Headers @{ Prefer = 'include-unknown-enum-members' })
 
-    # Insider risk uyarılarını ayıkla (kaynak/tespit alanı üzerinden)
+    # Insider risk uyarilari: v1.0'da serviceSource'ta Insider Risk uyesi yok; tespit kaynagi kullanilir.
     $insiderAlerts = @($alerts | Where-Object {
-        $src = [string](Get-M365PropValue $_ 'serviceSource')
-        $det = [string](Get-M365PropValue $_ 'detectionSource')
-        ($src -match 'Insider|Purview') -or ($det -match 'Insider|Purview')
+        [string](Get-M365PropValue $_ 'detectionSource') -eq 'microsoftInsiderRiskManagement'
     })
 
     Write-Host "Found $($insiderAlerts.Count) insider-risk alert(s) in last $Days day(s).`n" -ForegroundColor Green
@@ -99,7 +105,11 @@ try {
             Title = Get-M365PropValue $a 'title'
             Severity = Get-M365PropValue $a 'severity'
             Status = $status
-            Category = Get-M365PropValue $a 'category'
+            Category = $(
+                # 'category' v1.0'da kullanimdan kalkiyor; yerine 'categories' (Learn: security-alert)
+                $cats = @(Get-M365PropValue $a 'categories' | Where-Object { $_ })
+                if ($cats.Count -gt 0) { $cats -join ', ' } else { Get-M365PropValue $a 'category' }
+            )
             ServiceSource = Get-M365PropValue $a 'serviceSource'
             DetectionSource = Get-M365PropValue $a 'detectionSource'
             CreatedDateTime = Get-M365PropValue $a 'createdDateTime'
@@ -143,7 +153,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Yeni'; Value=$new; Tone=$(if ($new -gt 0) { 'warn' } else { 'ok' }) }
     )
     $irNotes = @(
-        'Insider risk uyarıları Graph security/alerts_v2 üzerinden okunur; politika ayrıntıları Purview portalındadır.',
+        'Insider risk uyarıları Graph v1.0 security/alerts_v2 üzerinden, tespit kaynağı microsoftInsiderRiskManagement olan kayıtlardan okunur; politika ayrıntıları Purview portalındadır.',
         'Yüksek/kritik uyarıları önceliklendirin; kullanıcı gizliliği ve yasal gereklilikleri gözetin.'
     )
 

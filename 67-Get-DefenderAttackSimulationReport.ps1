@@ -9,7 +9,7 @@ Last Updated: 2026-07-15
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Microsoft.Graph.Authentication modülü
-• Graph izni: AttackSimulation.Read.All (beta)
+• Graph izni: AttackSimulation.Read.All (v1.0 security/attackSimulation/simulations)
 
 ====================================================================================
 #>
@@ -19,7 +19,8 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false, HelpMessage="Simülasyon durumu filtresi")]
-    [ValidateSet("All","draft","running","scheduled","succeeded","failed","cancelled","excluded")]
+    # v1.0 simulationStatus 'canceled' yazar; 'cancelled' geriye uyumluluk icin kabul edilir ve esitlenir.
+    [ValidateSet("All","draft","running","scheduled","succeeded","failed","canceled","cancelled","excluded")]
     [string]$Status = "All",
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -66,8 +67,11 @@ catch {
 Write-Host "Retrieving attack simulation campaigns..." -ForegroundColor Cyan
 $script:Results = @()
 
+if ($Status -eq 'cancelled') { $Status = 'canceled' }
+
 try {
-    $sims = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/security/attackSimulation/simulations')
+    # Prefer basligi: attackTechnique 'oAuthConsentGrant' sentinel sonrasi uyedir (Learn: simulation).
+    $sims = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/security/attackSimulation/simulations' -Headers @{ Prefer = 'include-unknown-enum-members' })
     Write-Host "Found $($sims.Count) simulation(s).`n" -ForegroundColor Green
 
     $progressCounter = 0
@@ -89,7 +93,11 @@ try {
             CompletionDateTime = Get-M365PropValue $s 'completionDateTime'
             CreatedDateTime = Get-M365PropValue $s 'createdDateTime'
             LastModifiedDateTime = Get-M365PropValue $s 'lastModifiedDateTime'
-            CreatedBy = Get-M365PropPath $s 'createdBy.user.displayName'
+            # v1.0 createdBy bir emailIdentity'dir: displayName / email / id
+            CreatedBy = $(
+                $cb = [string](Get-M365PropPath $s 'createdBy.displayName')
+                if ($cb) { $cb } else { Get-M365PropPath $s 'createdBy.email' }
+            )
             IsAutomated = Get-M365PropValue $s 'isAutomated'
             SimulationId = Get-M365PropValue $s 'id'
         }
@@ -135,7 +143,8 @@ if ($script:Results.Count -gt 0) {
     )
     $simNotes = @(
         'Saldırı simülasyonları kullanıcı farkındalığını ölçer; sonuçları eğitim ve phishing raporlama süreçleriyle birlikte değerlendirin.',
-        'Kısa süre içinde tamamlanmayan (draft/scheduled) kampanyaları gözden geçirin.'
+        'Kısa süre içinde tamamlanmayan (draft/scheduled) kampanyaları gözden geçirin.',
+        'Veri Graph v1.0 security/attackSimulation/simulations kaynağındandır. Saldırı türü: social / cloud / endpoint; teknik: credentialHarvesting, linkToMalwareFile vb.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -144,8 +153,8 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'Defender_Saldiri_Simulasyonu' `
         -Columns $simCols -Summary $simSummary -Notes $simNotes `
         -BadgeRules @{
-            Status = @{ 'succeeded' = 'ok'; 'running' = 'info'; 'scheduled' = 'warn'; 'draft' = 'warn'; 'failed' = 'bad'; 'cancelled' = '' }
-            AttackType = @{ 'phishing' = 'warn'; 'credentialHarvesting' = 'bad'; 'attachmentMalware' = 'bad'; 'linkToMalware' = 'bad' }
+            Status = @{ 'succeeded' = 'ok'; 'running' = 'info'; 'scheduled' = 'warn'; 'draft' = 'warn'; 'failed' = 'bad'; 'canceled' = '' }
+            AttackTechnique = @{ 'credentialHarvesting' = 'bad'; 'attachmentMalware' = 'bad'; 'linkToMalwareFile' = 'bad'; 'linkInAttachment' = 'warn'; 'driveByUrl' = 'warn'; 'oAuthConsentGrant' = 'bad' }
         } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

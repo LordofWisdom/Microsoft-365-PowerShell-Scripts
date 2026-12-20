@@ -68,7 +68,7 @@ $script:Results = @()
 Write-Host "Retrieving access review definitions..." -ForegroundColor Cyan
 
 try {
-    $uri = 'https://graph.microsoft.com/beta/identityGovernance/accessReviews/definitions'
+    $uri = 'https://graph.microsoft.com/v1.0/identityGovernance/accessReviews/definitions'
     $definitions = @(Get-M365GraphAll -Uri $uri)
     $total = $definitions.Count
     Write-Host "Found $total access review definition(s).`n" -ForegroundColor Green
@@ -78,17 +78,17 @@ try {
         if ($Status -ne "All" -and $defStatus -ne $Status) { continue }
 
         $reviewers = @(Get-M365PropValue $def 'reviewers' | Where-Object { $null -ne $_ })
-        $instances = @(Get-M365PropValue $def 'instances' | Where-Object { $null -ne $_ })
 
+        # Liste yaniti 'instances' iliskisini icermez (Learn: accessReviewScheduleDefinition, List);
+        # bu yuzden ornek sayisi raporlanmaz. v1.0'da 'description' yok: descriptionForAdmins.
         $script:Results += [PSCustomObject]@{
             ReviewName = Get-M365PropValue $def 'displayName'
             Status = $defStatus
             ScopeQuery = Get-M365PropPath $def 'scope.query'
             ReviewerCount = $reviewers.Count
-            InstanceCount = $instances.Count
             CreatedDateTime = Get-M365PropValue $def 'createdDateTime'
             LastModifiedDateTime = Get-M365PropValue $def 'lastModifiedDateTime'
-            Description = Get-M365PropValue $def 'description'
+            Description = Get-M365PropValue $def 'descriptionForAdmins'
             ReviewId = Get-M365PropValue $def 'id'
         }
     }
@@ -116,7 +116,6 @@ if ($script:Results.Count -gt 0) {
         @{ Name='Status'; Label='Durum' },
         @{ Name='ScopeQuery'; Label='Kapsam sorgusu' },
         @{ Name='ReviewerCount'; Label='İnceleyici sayısı' },
-        @{ Name='InstanceCount'; Label='Örnek sayısı' },
         @{ Name='CreatedDateTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
         @{ Name='Description'; Label='Açıklama' },
@@ -129,7 +128,8 @@ if ($script:Results.Count -gt 0) {
     )
     $arNotes = @(
         'Erişim gözden geçirmeleri, misafir/ayrıcalıklı erişimlerin düzenli olarak onaylanmasını sağlar.',
-        'Süresi geçmiş veya tekrarlamayan incelemeleri yeniden planlayın; sonuçları uygulayın.'
+        'Süresi geçmiş veya tekrarlamayan incelemeleri yeniden planlayın; sonuçları uygulayın.',
+        'Veri Graph v1.0 accessReviews/definitions kaynağındandır. Liste yanıtı inceleme örneklerini (instances) içermediği için örnek sayısı raporlanmaz; "Açıklama" yöneticiler için açıklamadır (descriptionForAdmins).'
     )
 
     $null = Export-M365Report -Data $script:Results `

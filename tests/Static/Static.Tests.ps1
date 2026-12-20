@@ -61,6 +61,10 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '\bGet-MessageTrace\b(?!V2|Detail)' -or $_ -match '\bStart-HistoricalSearch\b') })
         $bad | Should -BeNullOrEmpty
     }
+    It '<Name> Graph beta ucu kullanmaz; yalnizca 55 (-Experimental, v1.0 karsiligi yok) haric (Faz 4.4, IP-10)' -ForEach @($script:ReportScripts | Where-Object { $_.Name -notlike '55-*' }) {
+        $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'graph\.microsoft\.com/beta/' })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> Search-UnifiedAuditLog u yalnizca ortak sayfalama yardimcisiyla cagirir (Faz 4.3)' -ForEach $script:ReportScripts {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bSearch-UnifiedAuditLog\b' })
         $bad | Should -BeNullOrEmpty

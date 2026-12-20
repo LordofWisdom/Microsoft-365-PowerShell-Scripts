@@ -1168,34 +1168,44 @@ function Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwar
     return @()
 }
 function Invoke-MgGraphRequest {
-    param($Method, $Uri, $OutputType, $ErrorAction)
+    param($Method, $Uri, $OutputType, $ErrorAction, $Headers)
     function Wrap($items) { [pscustomobject]@{ value = @($items) } }
+    # Graph evolvable enum davranisi: sentinel (unknownFutureValue) sonrasi uyeler yalnizca
+    # 'Prefer: include-unknown-enum-members' basligiyla adiyla doner (Learn: best-practices-concept).
+    $preferUnknownEnums = ($null -ne $Headers) -and ([string]$Headers['Prefer'] -match 'include-unknown-enum-members')
 
     if ($Uri -like '*identityGovernance/accessReviews/definitions*') {
+        # v1.0 accessReviewScheduleDefinition: List yaniti 'instances' iliskisini icermez;
+        # 'description' yok, descriptionForAdmins / descriptionForReviewers var (Learn).
         return Wrap(@(
             [pscustomobject]@{
                 id = 'ar-1'; displayName = 'Konuk erişim incelemesi'; status = 'InProgress'
-                scope = [pscustomobject]@{ query = '/groups/grp-guest/transitiveMembers'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
-                reviewers = @([pscustomobject]@{ query = '/users/ayse@contoso.com' })
-                instances = @([pscustomobject]@{ id = 'inst-1' })
+                scope = [pscustomobject]@{ query = '/groups/grp-guest/transitiveMembers'; queryType = 'MicrosoftGraph'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
+                reviewers = @([pscustomobject]@{ query = '/users/ayse@contoso.com'; queryType = 'MicrosoftGraph' })
                 createdDateTime = (Get-Date).AddDays(-30); lastModifiedDateTime = (Get-Date).AddDays(-2)
-                description = 'Aylık konuk erişim gözden geçirmesi'
+                descriptionForAdmins = 'Aylık konuk erişim gözden geçirmesi'; descriptionForReviewers = 'Konukların erişimini onaylayın'
             },
             [pscustomobject]@{
                 id = 'ar-2'; displayName = 'Yönetici rolü incelemesi'; status = 'Completed'
-                scope = [pscustomobject]@{ query = '/roleManagement/directory/roleAssignments'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
-                reviewers = @([pscustomobject]@{ query = '/users/admin@contoso.com' })
-                instances = @()
+                scope = [pscustomobject]@{ query = '/roleManagement/directory/roleAssignmentScheduleInstances'; queryType = 'MicrosoftGraph'; '@odata.type' = '#microsoft.graph.accessReviewQueryScope' }
+                reviewers = @([pscustomobject]@{ query = '/users/admin@contoso.com'; queryType = 'MicrosoftGraph' })
                 createdDateTime = (Get-Date).AddDays(-90); lastModifiedDateTime = (Get-Date).AddDays(-60)
-                description = 'Çeyreklik yönetici erişim incelemesi'
+                descriptionForAdmins = 'Çeyreklik yönetici erişim incelemesi'; descriptionForReviewers = $null
             }
         ))
     }
     if ($Uri -like '*identityGovernance/entitlementManagement/accessPackages*') {
-        return Wrap(@(
-            [pscustomobject]@{ id = 'ap-1'; displayName = 'Satış Ekibi Erişim Paketi'; description = 'CRM ve SharePoint erişimi'; catalogId = 'cat-1'; createdDateTime = (Get-Date).AddDays(-120); isHidden = $false },
-            [pscustomobject]@{ id = 'ap-2'; displayName = 'Danışman Erişimi'; description = 'Sınırlı proje erişimi'; catalogId = 'cat-2'; createdDateTime = (Get-Date).AddDays(-60); isHidden = $true }
-        ))
+        # v1.0 accessPackage: 'catalogId' yok; 'catalog' iliskisi yalnizca $expand=catalog ile gelir (Learn).
+        $expandCatalog = $Uri -like '*$expand=catalog*'
+        $pk = @(
+            [pscustomobject]@{ id = 'ap-1'; displayName = 'Satış Ekibi Erişim Paketi'; description = 'CRM ve SharePoint erişimi'; createdDateTime = (Get-Date).AddDays(-120); modifiedDateTime = (Get-Date).AddDays(-10); isHidden = $false },
+            [pscustomobject]@{ id = 'ap-2'; displayName = 'Danışman Erişimi'; description = 'Sınırlı proje erişimi'; createdDateTime = (Get-Date).AddDays(-60); modifiedDateTime = (Get-Date).AddDays(-5); isHidden = $true }
+        )
+        if ($expandCatalog) {
+            $pk[0] | Add-Member -NotePropertyName catalog -NotePropertyValue ([pscustomobject]@{ id = 'cat-1'; displayName = 'Satış Kataloğu' })
+            $pk[1] | Add-Member -NotePropertyName catalog -NotePropertyValue ([pscustomobject]@{ id = 'cat-2'; displayName = 'Dış Danışmanlar' })
+        }
+        return Wrap($pk)
     }
     if ($Uri -like '*servicePrincipals/*/appRoleAssignments*') {
         return Wrap(@([pscustomobject]@{ id = 'role-1'; appRoleId = 'a1'; resourceId = 'res-1'; principalId = 'sp-2' }))
@@ -1305,26 +1315,51 @@ function Invoke-MgGraphRequest {
         ))
     }
     if ($Uri -like '*security/alerts_v2*') {
-        return Wrap(@(
+        # v1.0 enum degerleri (Learn: enums-security serviceSource/alertStatus, security-detectionsource).
+        # serviceSource'ta Insider Risk uyesi yok; IRM uyarilarinin serviceSource degeri belgelenmemis,
+        # mock 'unknown' kullanir (dogrulanamadi). detectionSource 'microsoftInsiderRiskManagement'
+        # sentinel sonrasidir: Prefer basligi yoksa 'unknownFutureValue' doner.
+        $alerts = @(
             [pscustomobject]@{
                 id = 'alert-1'; title = 'Riskli insider davranışı'; severity = 'high'; status = 'new'
-                category = 'Exfiltration'; serviceSource = 'Microsoft Purview Insider Risk Management'
-                detectionSource = 'Microsoft Insider Risk Management'; createdDateTime = (Get-Date).AddDays(-2).ToString('o')
+                category = 'Exfiltration'; categories = @('Exfiltration'); serviceSource = 'unknown'
+                detectionSource = 'microsoftInsiderRiskManagement'; createdDateTime = (Get-Date).AddDays(-2).ToString('o')
                 lastUpdateDateTime = (Get-Date).AddHours(-5).ToString('o'); description = 'Kullanıcı hassas dosyaları dışa aktardı.'
             },
             [pscustomobject]@{
                 id = 'alert-2'; title = 'Riskli bulut uygulaması kullanımı'; severity = 'medium'; status = 'inProgress'
-                category = 'ShadowIT'; serviceSource = 'Microsoft Cloud App Security'
-                detectionSource = 'Microsoft Cloud App Security'; createdDateTime = (Get-Date).AddDays(-5).ToString('o')
+                category = 'InitialAccess'; categories = @('InitialAccess'); serviceSource = 'microsoftDefenderForCloudApps'
+                detectionSource = 'cloudAppSecurity'; createdDateTime = (Get-Date).AddDays(-5).ToString('o')
                 lastUpdateDateTime = (Get-Date).AddDays(-4).ToString('o'); description = 'Onaysız bir SaaS uygulamasına veri yüklendi.'
             },
             [pscustomobject]@{
                 id = 'alert-3'; title = 'Çözümlenmiş eski insider uyarısı'; severity = 'low'; status = 'resolved'
-                category = 'PolicyViolation'; serviceSource = 'Microsoft Purview Insider Risk Management'
-                detectionSource = 'Microsoft Insider Risk Management'; createdDateTime = (Get-Date).AddDays(-20).ToString('o')
+                category = 'Exfiltration'; categories = @('Exfiltration'); serviceSource = 'unknown'
+                detectionSource = 'microsoftInsiderRiskManagement'; createdDateTime = (Get-Date).AddDays(-20).ToString('o')
                 lastUpdateDateTime = (Get-Date).AddDays(-19).ToString('o'); description = 'Yanlış pozitif olarak kapatıldı.'
+            },
+            [pscustomobject]@{
+                id = 'alert-4'; title = 'DLP ilke eşleşmesi'; severity = 'medium'; status = 'new'
+                category = 'Exfiltration'; categories = @('Exfiltration'); serviceSource = 'dataLossPrevention'
+                detectionSource = 'microsoftDataLossPrevention'; createdDateTime = (Get-Date).AddDays(-1).ToString('o')
+                lastUpdateDateTime = (Get-Date).AddHours(-2).ToString('o'); description = 'Kredi kartı numarası içeren e-posta dışarı gönderildi.'
+            },
+            [pscustomobject]@{
+                id = 'alert-5'; title = 'Defender for Endpoint: şüpheli işlem'; severity = 'high'; status = 'new'
+                category = 'Execution'; categories = @('Execution'); serviceSource = 'microsoftDefenderForEndpoint'
+                detectionSource = 'antivirus'; createdDateTime = (Get-Date).AddDays(-3).ToString('o')
+                lastUpdateDateTime = (Get-Date).AddDays(-3).ToString('o'); description = 'Gizli dosya çalıştırıldı.'
             }
-        ))
+        )
+        if (-not $preferUnknownEnums) {
+            $afterSentinel = @('microsoftInsiderRiskManagement','microsoftSentinel','microsoftThreatIntelligence','microsoftDefenderForCloud')
+            foreach ($a in $alerts) { if ($afterSentinel -contains $a.detectionSource) { $a.detectionSource = 'unknownFutureValue' } }
+        }
+        if ($Uri -match "serviceSource eq '([^']+)'") {
+            $src = $Matches[1]
+            $alerts = @($alerts | Where-Object { $_.serviceSource -eq $src })
+        }
+        return Wrap($alerts)
     }
     if ($Uri -like '*roleManagement/directory/roleDefinitions*') {
         return Wrap(@(
@@ -1334,80 +1369,145 @@ function Invoke-MgGraphRequest {
         ))
     }
     if ($Uri -like '*roleManagement/directory/roleAssignmentScheduleInstances*') {
-        return Wrap(@(
+        # v1.0 unifiedRoleAssignmentScheduleInstance: 'status' yok; 'assignmentType' (Assigned/Activated) var;
+        # 'principal' yalnizca $expand=principal ile gelir (Learn).
+        $expandPrincipal = $Uri -like '*$expand=principal*'
+        $items = @(
             [pscustomobject]@{
-                id = 'ras-1'; roleDefinitionId = 'role-ga'; memberType = 'Direct'; status = 'Provisioned'
-                startDateTime = (Get-Date).AddDays(-30).ToString('o'); endDateTime = $null; directoryScopeId = '/'
-                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Admin'; userPrincipalName = 'admin@contoso.com' }
+                id = 'ras-1'; principalId = 'u-admin'; roleDefinitionId = 'role-ga'; memberType = 'Direct'; assignmentType = 'Assigned'
+                startDateTime = $null; endDateTime = $null; directoryScopeId = '/'; appScopeId = $null
+                roleAssignmentOriginId = 'ras-1'; roleAssignmentScheduleId = 'ras-1'
             },
             [pscustomobject]@{
-                id = 'ras-2'; roleDefinitionId = 'role-ex'; memberType = 'Direct'; status = 'Provisioned'
-                startDateTime = (Get-Date).AddDays(-10).ToString('o'); endDateTime = (Get-Date).AddDays(20).ToString('o'); directoryScopeId = '/'
-                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Ayşe Yılmaz'; userPrincipalName = 'ayse@contoso.com' }
+                id = 'ras-2'; principalId = 'u-ayse'; roleDefinitionId = 'role-ex'; memberType = 'Direct'; assignmentType = 'Activated'
+                startDateTime = (Get-Date).AddHours(-2).ToString('o'); endDateTime = (Get-Date).AddHours(6).ToString('o'); directoryScopeId = '/'; appScopeId = $null
+                roleAssignmentOriginId = 'res-2'; roleAssignmentScheduleId = 'ras-2'
             }
-        ))
+        )
+        if ($expandPrincipal) {
+            $items[0] | Add-Member -NotePropertyName principal -NotePropertyValue ([pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; id = 'u-admin'; displayName = 'Admin'; userPrincipalName = 'admin@contoso.com' })
+            $items[1] | Add-Member -NotePropertyName principal -NotePropertyValue ([pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; id = 'u-ayse'; displayName = 'Ayşe Yılmaz'; userPrincipalName = 'ayse@contoso.com' })
+        }
+        return Wrap($items)
     }
     if ($Uri -like '*roleManagement/directory/roleEligibilityScheduleInstances*') {
+        # v1.0 unifiedRoleEligibilityScheduleInstance: 'status' ve 'assignmentType' yok (Learn).
+        $expandPrincipal = $Uri -like '*$expand=principal*'
+        $items = @(
+            [pscustomobject]@{
+                id = 'res-1'; principalId = 'grp-helpdesk'; roleDefinitionId = 'role-ur'; memberType = 'Direct'
+                startDateTime = (Get-Date).AddDays(-60).ToString('o'); endDateTime = (Get-Date).AddDays(90).ToString('o'); directoryScopeId = '/'; appScopeId = $null
+                roleEligibilityScheduleId = 'res-1'
+            }
+        )
+        if ($expandPrincipal) {
+            $items[0] | Add-Member -NotePropertyName principal -NotePropertyValue ([pscustomobject]@{ '@odata.type' = '#microsoft.graph.group'; id = 'grp-helpdesk'; displayName = 'Yardım Masası' })
+        }
+        return Wrap($items)
+    }
+    if ($Uri -like '*solutions/backupRestore/protectionPolicies*') {
+        # v1.0 List protectionPolicyBase: tum is yukleri tek koleksiyonda, @odata.type ile ayrilir;
+        # saklama 'retentionSettings' (interval + period) koleksiyonudur (Learn).
         return Wrap(@(
             [pscustomobject]@{
-                id = 'res-1'; roleDefinitionId = 'role-ur'; memberType = 'Direct'; status = 'Provisioned'
-                startDateTime = (Get-Date).AddDays(-60).ToString('o'); endDateTime = (Get-Date).AddDays(90).ToString('o'); directoryScopeId = '/'
-                principal = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.user'; displayName = 'Mehmet Demir'; userPrincipalName = 'mehmet@contoso.com' }
+                '@odata.type' = '#microsoft.graph.exchangeProtectionPolicy'; id = 'bp-ex-1'; displayName = 'Exchange Kritik Posta Kutuları'; status = 'active'
+                retentionSettings = @([pscustomobject]@{ interval = 'R/PT10M'; period = 'P2W' }, [pscustomobject]@{ interval = 'R/P1W'; period = 'P1Y' })
+                createdDateTime = (Get-Date).AddDays(-120).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-20).ToString('o')
+                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' } }
+                lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' } }
+            },
+            [pscustomobject]@{
+                '@odata.type' = '#microsoft.graph.sharePointProtectionPolicy'; id = 'bp-sp-1'; displayName = 'SharePoint Kurumsal Siteler'; status = 'activeWithErrors'
+                retentionSettings = @([pscustomobject]@{ interval = 'R/PT10M'; period = 'P2W' }, [pscustomobject]@{ interval = 'R/P1W'; period = 'P1Y' })
+                createdDateTime = (Get-Date).AddDays(-90).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-10).ToString('o')
+                createdBy = [pscustomobject]@{ application = [pscustomobject]@{ id = 'app-mer'; displayName = 'Microsoft Enhanced Restore' }; user = $null }
+                lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' } }
+            },
+            [pscustomobject]@{
+                '@odata.type' = '#microsoft.graph.oneDriveForBusinessProtectionPolicy'; id = 'bp-od-1'; displayName = 'OneDrive Yöneticiler'; status = 'inactive'
+                retentionSettings = @([pscustomobject]@{ interval = 'R/P1W'; period = 'P90D' })
+                createdDateTime = (Get-Date).AddDays(-30).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-30).ToString('o')
+                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' } }
+                lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' } }
             }
         ))
     }
-    if ($Uri -like '*solutions/backupRestore/exchangeProtectionPolicies*') {
-        return Wrap(@(
-            [pscustomobject]@{ id = 'bp-ex-1'; displayName = 'Exchange Kritik Posta Kutuları'; status = 'active'; retentionPeriod = 'P365D'; createdDateTime = (Get-Date).AddDays(-120).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-20).ToString('o'); createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }; lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } } }
-        ))
-    }
-    if ($Uri -like '*solutions/backupRestore/sharePointProtectionPolicies*') {
-        return Wrap(@(
-            [pscustomobject]@{ id = 'bp-sp-1'; displayName = 'SharePoint Kurumsal Siteler'; status = 'active'; retentionPeriod = 'P365D'; createdDateTime = (Get-Date).AddDays(-90).ToString('o'); lastModifiedDateTime = (Get-Date).AddDays(-10).ToString('o'); createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }; lastModifiedBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } } }
-        ))
-    }
-    if ($Uri -like '*solutions/backupRestore/oneDriveForBusinessProtectionPolicies*') {
-        return Wrap(@())
-    }
     if ($Uri -like '*security/attackSimulation/simulations*') {
-        return Wrap(@(
+        # v1.0 simulation: attackType social/cloud/endpoint; createdBy bir emailIdentity (displayName/email/id);
+        # status 'canceled'; attackTechnique 'oAuthConsentGrant' sentinel sonrasi (Prefer basligi) (Learn).
+        $sims = @(
             [pscustomobject]@{
-                id = 'sim-1'; displayName = 'Kimlik Avı Farkındalığı - Q4'; status = 'succeeded'; attackType = 'phishing'
+                id = 'sim-1'; displayName = 'Kimlik Avı Farkındalığı - Q4'; status = 'succeeded'; attackType = 'social'
                 attackTechnique = 'credentialHarvesting'; launchDateTime = (Get-Date).AddDays(-30).ToString('o')
                 completionDateTime = (Get-Date).AddDays(-25).ToString('o'); createdDateTime = (Get-Date).AddDays(-35).ToString('o')
                 lastModifiedDateTime = (Get-Date).AddDays(-25).ToString('o'); isAutomated = $false
-                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Admin' } }
+                createdBy = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; email = 'admin@contoso.com' }
             },
             [pscustomobject]@{
-                id = 'sim-2'; displayName = 'Ekim Otomatik Simülasyonu'; status = 'running'; attackType = 'phishing'
-                attackTechnique = 'linkToMalware'; launchDateTime = (Get-Date).AddDays(-1).ToString('o')
+                id = 'sim-2'; displayName = 'Ekim Otomatik Simülasyonu'; status = 'running'; attackType = 'social'
+                attackTechnique = 'linkToMalwareFile'; launchDateTime = (Get-Date).AddDays(-1).ToString('o')
                 completionDateTime = $null; createdDateTime = (Get-Date).AddDays(-3).ToString('o')
                 lastModifiedDateTime = (Get-Date).AddHours(-6).ToString('o'); isAutomated = $true
-                createdBy = [pscustomobject]@{ user = [pscustomobject]@{ displayName = 'Microsoft Defender' } }
+                createdBy = [pscustomobject]@{ id = 'u-sec'; displayName = 'Güvenlik Ekibi'; email = 'guvenlik@contoso.com' }
+            },
+            [pscustomobject]@{
+                id = 'sim-3'; displayName = 'OAuth Onay Denemesi'; status = 'canceled'; attackType = 'social'
+                attackTechnique = 'oAuthConsentGrant'; launchDateTime = $null
+                completionDateTime = $null; createdDateTime = (Get-Date).AddDays(-8).ToString('o')
+                lastModifiedDateTime = (Get-Date).AddDays(-7).ToString('o'); isAutomated = $false
+                createdBy = [pscustomobject]@{ id = 'u-admin'; displayName = $null; email = 'admin@contoso.com' }
             }
-        ))
+        )
+        if (-not $preferUnknownEnums) {
+            foreach ($s in $sims) { if ($s.attackTechnique -eq 'oAuthConsentGrant') { $s.attackTechnique = 'unknownFutureValue' } }
+        }
+        return Wrap($sims)
+    }
+    if ($Uri -like '*communications/callRecords/*/participants_v2*') {
+        # v1.0 List participants_v2: kayit basina ayri cagri (Learn: callrecords-callrecord-list-participants_v2).
+        # M365_MOCK_CALL_PARTICIPANTS_FAIL=1: call-2 icin okuma hatasi (403 benzeri).
+        $callId = if ($Uri -match 'callRecords/([^/]+)/participants_v2') { $Matches[1] } else { '' }
+        if ($env:M365_MOCK_CALL_PARTICIPANTS_FAIL -eq '1' -and $callId -eq 'call-2') {
+            throw "Mock: participants_v2 okunamadi ($callId): Forbidden"
+        }
+        function NewParticipant($kind, $id, $name) {
+            $ident = [pscustomobject]@{ user = $null; guest = $null; phone = $null; acsUser = $null; spoolUser = $null; applicationInstance = $null; application = $null; device = $null; encrypted = $null; onPremises = $null; acsApplicationInstance = $null; spoolApplicationInstance = $null }
+            $ident.$kind = [pscustomobject]@{ id = $id; displayName = $name; tenantId = $(if ($kind -eq 'user') { 'tenant-contoso' } else { $null }) }
+            [pscustomobject]@{ id = $id; identity = $ident }
+        }
+        switch ($callId) {
+            'call-1' { return Wrap(@(
+                (NewParticipant 'user' 'u-ayse' 'Ayşe Yılmaz'),
+                (NewParticipant 'user' 'u-mehmet' 'Mehmet Demir'),
+                (NewParticipant 'guest' 'g-danisman' 'Partner Danışman')
+            )) }
+            'call-2' { return Wrap(@(
+                (NewParticipant 'user' 'u-admin' 'Admin'),
+                (NewParticipant 'user' 'u-mehmet' 'Mehmet Demir')
+            )) }
+            default { return Wrap(@()) }
+        }
     }
     if ($Uri -like '*communications/callRecords*') {
+        # v1.0 callRecord: 'organizer' ve 'participants' 30 Haziran 2026'dan beri veri dondurmuyor (Learn: deprecated);
+        # organizer_v2 varsayilan olarak genisletilir; participants_v2 listede yer almaz.
         return Wrap(@(
             [pscustomobject]@{
-                id = 'call-1'; type = 'groupCall'
+                id = 'call-1'; version = 2; type = 'groupCall'; modalities = @('audio','video')
                 startDateTime = (Get-Date).AddHours(-6).ToString('o'); endDateTime = (Get-Date).AddHours(-5).ToString('o')
-                organizer = [pscustomobject]@{ user = [pscustomobject]@{ id = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } }
-                participants = @(
-                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } } },
-                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'mehmet@contoso.com'; displayName = 'Mehmet Demir' } } },
-                    [pscustomobject]@{ identity = [pscustomobject]@{ guest = [pscustomobject]@{ id = 'danisman@partner.com'; displayName = 'Partner Danışman' } } }
-                )
+                lastModifiedDateTime = (Get-Date).AddHours(-5).ToString('o')
+                organizer = $null
+                participants = @()
+                organizer_v2 = [pscustomobject]@{ id = 'u-ayse'; identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-ayse'; displayName = 'Ayşe Yılmaz'; tenantId = 'tenant-contoso' } } }
                 joinWebUrl = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_ornek'
             },
             [pscustomobject]@{
-                id = 'call-2'; type = 'peerToPeer'
+                id = 'call-2'; version = 2; type = 'peerToPeer'; modalities = @('audio')
                 startDateTime = (Get-Date).AddDays(-1).ToString('o'); endDateTime = (Get-Date).AddDays(-1).AddMinutes(20).ToString('o')
-                organizer = [pscustomobject]@{ user = [pscustomobject]@{ id = 'admin@contoso.com'; displayName = 'Admin' } }
-                participants = @(
-                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'admin@contoso.com'; displayName = 'Admin' } } },
-                    [pscustomobject]@{ identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'mehmet@contoso.com'; displayName = 'Mehmet Demir' } } }
-                )
+                lastModifiedDateTime = (Get-Date).AddDays(-1).AddMinutes(20).ToString('o')
+                organizer = $null
+                participants = @()
+                organizer_v2 = [pscustomobject]@{ id = 'u-admin'; identity = [pscustomobject]@{ user = [pscustomobject]@{ id = 'u-admin'; displayName = 'Admin'; tenantId = 'tenant-contoso' } } }
                 joinWebUrl = $null
             }
         ))
