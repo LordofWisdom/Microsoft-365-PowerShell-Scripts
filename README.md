@@ -113,6 +113,18 @@ Kayıt konumu şu sırayla belirlenir: `-OutputDirectory` parametresi, `M365_REP
 
 Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür. Son kullanılan klasör `%ProgramData%\M365Reports\ayarlar.json` dosyasında saklanır.
 
+### Raporlar hassastır
+
+Raporlar kişisel veri ve saldırganın işine yarayacak bilgiler içerir: kullanıcı adları ve e-postaları, MFA kaydı olmayan hesaplar (11, 75), yönetici rolü sahipleri (14, 49), dış adreslere yönlendirmeler (03), uygulama sırlarının bitiş tarihleri (52), denetim kayıtları (08). Dosyalar **şifrelenmeden** yazılır. Bu nedenle:
+
+- **Sınıflandırma:** Her HTML ve XLSX raporunun başında ve rapor bilgisinde "Gizli – İç Kullanım" etiketi bulunur; XLSX'te yazdırılan her sayfanın üst bilgisinde de görünür. Kurumunuzun etiketini `M365_REPORT_CLASSIFICATION` ortam değişkeniyle verebilirsiniz (ör. `Kurum İçi – Gizli`). Bu yalnızca görünür bir etikettir; Microsoft Purview hassasiyet etiketi uygulanmaz.
+- **OneDrive uyarısı:** Masaüstü veya seçilen klasör OneDrive ile eşitleniyorsa (Bilinen Klasör Taşıma) rapor buluta ve hesabın diğer cihazlarına kopyalanır. Bu durumda konsolda ve raporun notlarında uyarı çıkar; rapor yine üretilir.
+- **Geniş erişim uyarısı:** Seçilen klasördeki dosyaları Everyone, Authenticated Users, Users veya Domain Users okuyabiliyorsa konsolda ve raporun notlarında uyarı çıkar.
+- **`C:\IT-Raporlar`:** Menüdeki bu seçenek klasörü ilk kez oluştururken devralmayı kapatır; yalnızca scripti çalıştıran hesap, Administrators ve SYSTEM erişebilir. (`C:\` altında varsayılan izinlerle oluşturulan bir klasördeki dosyaları makinedeki her hesap okuyabilir.) Klasör zaten varsa izinlerine dokunulmaz; geniş erişim varsa yukarıdaki uyarı çıkar.
+- **Korumalı yerel klasör:** Menüdeki `[9]` seçeneği raporu `%LOCALAPPDATA%\M365Reports` altına yazar. Bu klasör yalnızca hesabın kendisine (ve yöneticilere) açıktır ve OneDrive ile eşitlenmez. Zamanlanmış görevlerde aynı yeri `-OutputDirectory "$env:LOCALAPPDATA\M365Reports"` ile verebilirsiniz.
+
+Varsayılan kayıt yeri bilerek değiştirilmedi (Masaüstü): mevcut otomasyonlar ve alışkanlıklar kırılmasın diye. Raporları paylaşmadan önce gerçekten gerekli olup olmadığını değerlendirin ve işiniz bitince silin.
+
 ## Script Dizini
 
 Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki durum bilgileri bu fork'un mevcut halini yansıtır; özgün projedeki eski sınıflandırma (Functional/Partial/Placeholder) kullanılmamıştır.
@@ -371,6 +383,14 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 |---|---|---|
 | 11 | Yeni `-UseRegistrationReport` anahtarı (isteğe bağlı) | Kullanıcı başına yöntem okumak yerine tek toplu `userRegistrationDetails` raporu okunur. İzin `UserAuthenticationMethod.Read.All` yerine `AuditLog.Read.All` (Reports Reader rolü yeter). Sınırlar: rapor 36 saate kadar gecikmeli; devre dışı ve geçici silinmiş hesaplar raporda yoktur (bu kullanıcılar `Unknown` görünür); yöntem başına sayılar boştur. Rapor okunamazsa script 1 ile durur, kullanıcı başına okumaya sessizce dönmez. Varsayılan davranış değişmedi. |
 | 75 | Sonuçlar döngüde `+=` ile biriktiriliyordu (büyük kiracıda yavaş). | Tek geçişte toplanır. Rapor notları 36 saatlik gecikmeyi ve devre dışı / geçici silinmiş hesapların listelenmediğini belirtir. |
+
+**Faz 5, rapor koruma (IP-15, SA-03):**
+
+| Konu | Sorun | Durum |
+|---|---|---|
+| Ortak katman | Raporlarda veri sınıflandırması yoktu. | HTML ve XLSX başlığında "Gizli – İç Kullanım" (`M365_REPORT_CLASSIFICATION` ile değiştirilebilir). Ayrıntı: [Raporlar hassastır](#raporlar-hassastır). |
+| Ortak katman | Menüdeki `C:\IT-Raporlar`, `C:\` izinlerini devralıyordu: makinedeki her hesap raporları okuyup değiştirebiliyordu. | Yeni oluşturulursa yalnızca çalıştıran hesap, Administrators ve SYSTEM erişir. Var olan klasöre dokunulmaz. |
+| Ortak katman | OneDrive ile eşitlenen veya geniş erişimli klasöre yazılan rapor için uyarı yoktu. | Konsolda ve raporun notlarında uyarı. Menüye korumalı yerel klasör (`[9]`, `%LOCALAPPDATA%\M365Reports`) eklendi. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

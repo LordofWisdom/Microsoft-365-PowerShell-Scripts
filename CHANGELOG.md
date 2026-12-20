@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- Rapor koruma (Faz 5, IP-15, SA-03): HTML ve XLSX başlığında veri sınıflandırması ("Gizli – İç Kullanım"; `M365_REPORT_CLASSIFICATION` ile değiştirilebilir, XLSX yazdırma üst bilgisinde de). Rapor OneDrive ile eşitlenen veya geniş erişimli (Everyone, Authenticated Users, Users, Domain Users) bir klasöre yazılırsa konsolda ve rapor notlarında uyarı. Kayıt menüsüne korumalı yerel klasör (`[9]`, `%LOCALAPPDATA%\M365Reports`). README'ye "Raporlar hassastır" bölümü.
 - 11: `-UseRegistrationReport` (isteğe bağlı, Faz 4.6, IP-11): MFA durumu tek toplu v1.0 `userRegistrationDetails` raporundan okunur (`AuditLog.Read.All`). Rapor 36 saate kadar gecikmeli; devre dışı / geçici silinmiş hesaplar `Unknown` görünür; yöntem başına sayılar boştur. Rapor okunamazsa 1 ile durur. Varsayılan davranış ve izinler değişmedi.
 - 09: `-Location` (şehir veya bina) ve `-MinimumCapacity` filtreleri uygulandı (Faz 4.5, IP-09).
 - 11: `-PrivilegedUsersOnly` uygulandı (v1.0 `roleManagement/directory/roleAssignments` + rol atanmış grupların geçişli üyeleri; ek izin gerekmez).
@@ -36,6 +37,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- Ortak katman (Faz 5, SA-03): menüdeki `C:\IT-Raporlar` artık yeni oluşturulurken devralmayı kapatıyor (yalnızca çalıştıran hesap, Administrators, SYSTEM). Önceden `C:\` izinlerini devralıyor, raporlar makinedeki her hesaba açık oluyordu. Var olan klasörün izinlerine dokunulmaz.
 - 10: düzenleyici `organizer_v2`, katılımcılar `participants_v2` ilişkisinden okunuyor; eski alanlar 30 Haziran 2026'dan beri boş dönüyordu. Katılımcıları okunamayan kayıt boş görünür ve raporda listelenir.
 - 47: insider risk uyarıları `detectionSource = microsoftInsiderRiskManagement` ile (Prefer başlığıyla) seçiliyor; v1.0'da başlıksız `unknownFutureValue` döner.
 - 49: principal adı / UPN / türü `$expand=principal` ile okunuyor (v1.0 bu ilişkiyi genişletmeden döndürmez).
