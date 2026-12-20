@@ -213,10 +213,6 @@ function Get-MgPolicyAuthorizationPolicy {
         AllowedToSignUpEmailBasedSubscriptions = $false
     }
 }
-function Get-MgPolicyExternalIdentitiesPolicy {
-    param($Property, $ErrorAction)
-    [pscustomobject]@{ AllowExternalIdentitiesToLeave = $true }
-}
 function Get-MgPolicyCrossTenantAccessPolicyDefault {
     param($Property, $ErrorAction)
     [pscustomobject]@{

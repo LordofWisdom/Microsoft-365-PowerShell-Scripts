@@ -133,26 +133,18 @@ catch {
     Write-Host "Error retrieving B2B authorization policy: $_" -ForegroundColor Red
 }
 
-# Retrieve external identities policy
-try {
-    Write-Host "Retrieving external identities policy..." -ForegroundColor Cyan
-    
-    $externalPolicy = Invoke-M365Read -Source 'Dış kimlikler ilkesi' -ScriptBlock { Get-MgPolicyExternalIdentitiesPolicy }
-    
-    if ($externalPolicy) {
-        $obj = [PSCustomObject]@{
-            Category = "External Identities Policy"
-            Setting = "Allow External Identities"
-            Value = $externalPolicy.AllowExternalIdentitiesToLeave
-            Description = "Whether external identities can leave the organization"
-            Enabled = $externalPolicy.AllowExternalIdentitiesToLeave
-            Details = "External identities configuration"
-        }
-        $script:Results += $obj
-    }
-}
-catch {
-    Write-Warning "Could not retrieve external identities policy (may not be configured)"
+# External identities policy (dis kullanicilarin kiracidan ayrilmasi)
+# Faz 5.2b: externalIdentitiesPolicy yalnizca Graph beta'da var (Learn; SDK'da yalnizca
+# Get-MgBetaPolicyExternalIdentityPolicy). Eski kod SDK'da olmayan bir cmdlet cagiriyordu.
+# Beta yalnizca 55'te serbest (D-018); ayar okunmaz, raporda "okunamadi" olarak gorunur.
+Write-Host "External identities policy (leave settings) is beta-only in Microsoft Graph; not read." -ForegroundColor Yellow
+$script:Results += [PSCustomObject]@{
+    Category = "External Identities Policy"
+    Setting = "Dış kullanıcıların kiracıdan ayrılması"
+    Value = "Okunamadı (yalnızca Graph beta)"
+    Description = "Dış kullanıcıların kiracıdan kendi kendine ayrılıp ayrılamayacağı"
+    Enabled = "Bilinmiyor"
+    Details = "Entra yönetim merkezi > Dış Kimlikler > Dış işbirliği ayarları bölümünden denetleyin"
 }
 
 # Retrieve cross-tenant access settings
@@ -283,7 +275,10 @@ if ($script:Results.Count -gt 0) {
     if ($IncludeGuestUsers) {
         $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$guestUserCount; Tone=$(if ($guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
     }
-    $b2bNotes = @('B2B işbirliği ayarlarını güvenlik uyumu için düzenli olarak gözden geçirin.')
+    $b2bNotes = @(
+        'B2B işbirliği ayarlarını güvenlik uyumu için düzenli olarak gözden geçirin.',
+        'Dış kullanıcıların kiracıdan ayrılma ayarı (externalIdentitiesPolicy) yalnızca Graph beta sürümünde sunulduğu için okunmadı; Entra yönetim merkezinden denetleyin.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Azure AD B2B İşbirliği Ayarları Raporu' `
