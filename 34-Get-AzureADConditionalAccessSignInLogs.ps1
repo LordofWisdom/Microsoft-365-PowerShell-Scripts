@@ -137,7 +137,9 @@ try {
         # kosullu erisim verisini okuyabilen bir role sahipse doldurulur (Learn: signIn kaynagi).
         $appliedPolicies = @(Get-M365PropValue $signIn 'AppliedConditionalAccessPolicies' | Where-Object { $null -ne $_ })
         if ($appliedPolicies.Count -gt 0) {
-            $caAppliedCount++
+            # Liste, kosulu tutmayan (notApplied), kapali (notEnabled) ve yalnizca rapor modundaki ilkeleri de
+            # icerir; "uygulandi" yalnizca success / failure demektir (Learn: appliedConditionalAccessPolicy).
+            if (@($appliedPolicies | Where-Object { [string](Get-M365PropValue $_ 'Result') -in @('success', 'failure') }).Count -gt 0) { $caAppliedCount++ }
             foreach ($policy in $appliedPolicies) {
                 $caPolicies += "$(Get-M365PropValue $policy 'DisplayName') ($(Get-M365PropValue $policy 'Result'))"
             }

@@ -78,7 +78,10 @@ catch {
 }
 
 # Build filter
-$filter = "mailEnabled eq true and securityEnabled eq false"
+# Learn (groups-overview): Microsoft 365 grubu groupTypes'ta 'Unified' tasir. Onceki filtre
+# (mailEnabled, securityEnabled degil) dagitim listelerini de aliyor, guvenlik ozellikli
+# Microsoft 365 gruplarini atliyordu (D-034). -IncludeSecurityGroups tum gruplari getirir.
+$filter = "groupTypes/any(c:c eq 'Unified')"
 if ($IncludeSecurityGroups) {
     $filter = $null
 }
@@ -176,9 +179,7 @@ try {
             $obj = [PSCustomObject]@{
                 GroupName = $group.DisplayName
                 GroupEmail = $group.Mail
-                GroupType = if ($group.MailEnabled -and -not $group.SecurityEnabled) { "Microsoft 365" } 
-                           elseif ($group.SecurityEnabled -and -not $group.MailEnabled) { "Security" }
-                           else { "Mail-Enabled Security" }
+                GroupType = Get-M365GroupKind $group
                 Description = $group.Description
                 MemberCount = $memberCount
                 OwnerCount = $ownerCount
@@ -249,7 +250,7 @@ if ($results.Count -gt 0) {
         -Subtitle 'Microsoft 365 grupları, üye/sahip dağılımı ve konuk erişimi' `
         -BaseName 'M365_Grup_Uyelikleri' `
         -Columns $groupCols -Summary $groupSummary -Notes $groupNotes `
-        -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn' } } `
+        -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn'; 'Distribution' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

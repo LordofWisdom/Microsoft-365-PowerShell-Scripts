@@ -9,6 +9,10 @@ BeforeAll {
     $script:R = Invoke-M365MockScript -Run @(
         @{ Id = '15'; Script = '15' }
         @{ Id = '40'; Script = '40'; ArgText = '-IncludeGuestUsers -DetailedOutput' }
+        @{ Id = '05'; Script = '05'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
+        @{ Id = '05-hepsi'; Script = '05'; ArgText = '-IncludeSecurityGroups'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
+        @{ Id = '69'; Script = '69'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
+        @{ Id = '34'; Script = '34' }
         @{ Id = '54'; Script = '54' }
         @{ Id = '54-hata'; Script = '54'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '54-yalniz'; Script = '54'; ArgText = '-ErrorsOnly'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
@@ -52,6 +56,30 @@ Describe '40: konuk ayrintilari' -Tag 'Contract' {
     It 'okunmayan son oturumu "Never" diye yazmaz' {
         Text '40' | Should -Not -Match 'Last Sign-In: Never'
         Text '40' | Should -Match '13 numaralı rapor'
+    }
+}
+
+Describe '05, 69: grup turu groupTypes ile belirlenir' -Tag 'Contract' {
+    It '05 varsayilanda yalnizca Microsoft 365 gruplarini, guvenlik ozellikli olani da listeler' {
+        $script:R['05'].Exit | Should -Be 0 -Because $script:R['05'].StdErr
+        Row '05' 'Proje Ekibi' | Should -Match '\|Microsoft 365\|'
+        Text '05' | Should -Not -Match 'Duyuru Listesi'
+    }
+    It '05 -IncludeSecurityGroups dagitim listesini dogru adlandirir' {
+        Row '05-hepsi' 'Duyuru Listesi' | Should -Match '\|Distribution\|'
+        Row '05-hepsi' 'BT Güvenlik' | Should -Match '\|Security\|'
+    }
+    It '69 dagitim listesini Microsoft 365 grubu saymaz' {
+        $script:R['69'].Exit | Should -Be 0 -Because $script:R['69'].StdErr
+        Row '69' 'Duyuru Listesi' | Should -Match '\|Dağıtım\|'
+        Row '69' 'Proje Ekibi' | Should -Match '\|Microsoft 365\|'
+    }
+}
+
+Describe '34: uygulanan kosullu erisim' -Tag 'Contract' {
+    It 'notApplied sonucunu "uygulanan" saymaz ama satirda gosterir' {
+        Text '34' | Should -Match '(?s)<dt>KA ilkesi uygulanan</dt>\s*<dd>1<'
+        Row '34' 'mehmet@contoso.com' | Should -Match 'Rapor modu ilkesi \(notApplied\)'
     }
 }
 

@@ -89,7 +89,7 @@ $expiringCount = 0
 $noExpiryCount = 0
 
 try {
-    $groups = @(Get-MgGroup -All -Property Id, DisplayName, Description, Mail, MailEnabled, SecurityEnabled, Visibility, CreatedDateTime, ExpirationDateTime -ErrorAction Stop)
+    $groups = @(Get-MgGroup -All -Property Id, DisplayName, Description, Mail, MailEnabled, SecurityEnabled, GroupTypes, Visibility, CreatedDateTime, ExpirationDateTime -ErrorAction Stop)
     $groupsTotal = $groups.Count
     Write-Host "Found $groupsTotal group(s). Processing...`n" -ForegroundColor Green
 
@@ -101,12 +101,13 @@ try {
             Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $groupsTotal" -PercentComplete (($progressCounter / $groupsTotal) * 100)
         }
 
-        $groupType = "Diğer"
-        $mailEnabled = [bool](Get-M365PropValue $group 'MailEnabled')
-        $securityEnabled = [bool](Get-M365PropValue $group 'SecurityEnabled')
-        if ($mailEnabled -and -not $securityEnabled) { $groupType = "Microsoft 365" }
-        elseif ($securityEnabled) { $groupType = "Güvenlik" }
-        elseif ($mailEnabled) { $groupType = "Dağıtım" }
+        $groupType = switch (Get-M365GroupKind $group) {
+            'Microsoft 365' { 'Microsoft 365' }
+            'Security' { 'Güvenlik' }
+            'Mail-Enabled Security' { 'Güvenlik' }
+            'Distribution' { 'Dağıtım' }
+            default { 'Diğer' }
+        }
 
         $createdRaw = Get-M365PropValue $group 'CreatedDateTime'
         $expiryRaw = Get-M365PropValue $group 'ExpirationDateTime'

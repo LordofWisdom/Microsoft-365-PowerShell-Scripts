@@ -52,6 +52,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- **54:** eşitleme hataları hiçbir zaman görünmüyordu. Kullanıcı okuması `$select` göndermediği için Graph eşitleme alanlarını döndürmüyor, hata metni de Graph'ta olmayan `ErrorDetail` alanından okunuyordu. Artık alanlar isteniyor, hata `category`, `propertyCausingError`, `value` ile yazılıyor. Hatalı kullanıcı ve gruplar `-DaysBack` ve `-IncludeSyncDetails`'ten bağımsız listelenir; okunamayan kaynakta "Hatalı" kartı 0 yerine "Okunamadı" der. `-DaysBack` süzmesi artık gerçekten çalıştığı için hatasız, eski eşitlenmiş kullanıcılar varsayılan 7 günde listelenmez.
+- **15:** ayarlanmamış oturum denetimleri (oturum sıklığı, kalıcı tarayıcı, Cloud App Security, uygulama kısıtlamaları) her ilkede "var" görünüyordu; artık `IsEnabled` okunuyor ve değer yazılıyor. Kimlik doğrulama gücü, kullanım koşulları, konuk kapsamı, kullanıcı eylemleri ve kimlik doğrulama bağlamı gösteriliyor. Yeni sütunlar: "Hariç platformlar", "Dahil konumlar", "Hariç konumlar".
+- **40:** `-DetailedOutput` konuk satırlarında hesap durumu, oluşturma tarihi ve davet durumu boş kalıyor, her konuk için "Last Sign-In: Never" yazıyordu. Alanlar artık isteniyor; son oturum için 13 raporuna yönlendiriliyor (ek izin istenmedi).
+- **05:** varsayılan süzgeç dağıtım listelerini Microsoft 365 grubu sayıyor, güvenlik özellikli Microsoft 365 gruplarını atlıyordu; artık `groupTypes` içindeki `Unified` esas alınıyor. **69:** dağıtım listeleri "Microsoft 365" görünüyordu.
+- **34:** "KA ilkesi uygulanan" kartı koşulu tutmayan, kapalı ve yalnızca rapor modundaki ilkeleri de sayıyordu; artık yalnızca `success` / `failure`.
+- 21, 22, 24, 38: konsol özetindeki "Errors" her zaman 0'dı; artık okunamayan kaynak sayısını yazıyor. Satır başındaki düz `\n` metni düzeltildi.
 - Okuma hatalarını yutan 24 scriptteki `catch` blokları artık raporda "Okunamayan kaynak" olarak görünüyor.
 - 14: ayrıntısı okunamayan yöneticiler ve gruplar rapordan düşüyordu; Global Administrator sayısı grup ve servis sorumlusu atamalarını saymıyordu; servis sorumlularının risk düzeyi kullanıcılardan farklı hesaplanıyordu.
 - 32: raporda iPadOS cihaz varsa script çöküyordu ve `-DeviceOS` hiç süzmüyordu.
