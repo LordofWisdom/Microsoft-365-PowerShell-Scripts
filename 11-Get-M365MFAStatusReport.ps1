@@ -85,226 +85,30 @@ catch {
     Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# -PrivilegedUsersOnly (Faz 4.5, IP-09): etkin dizin rolu atamalari (v1.0 unifiedRoleAssignment,
-# $expand=principal). Gruba atanan rollerde grubun gecisli kullanici uyeleri eklenir. Izin: mevcut
-# Directory.Read.All (Learn: List unifiedRoleAssignments, List group transitive members).
-# PIM 'uygun' (eligible) atamalar etkin olmadigi icin dahil degildir.
-$privilegedIds = $null
-if ($PrivilegedUsersOnly) {
-    Write-Host "Retrieving active directory role assignments (-PrivilegedUsersOnly)..." -ForegroundColor Cyan
-    try {
-        $roleAssignments = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments?$expand=principal')
-    }
-    catch {
-        # Filtre uygulanamiyorsa tum kullanicilari "ayricalikli" diye raporlamak yaniltici olur.
-        Stop-M365Script -Message "-PrivilegedUsersOnly: role assignments could not be read; the filter cannot be applied: $($_.Exception.Message)" -ErrorRecord $_
-    }
-    $privilegedIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    $roleGroupIds = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($ra in $roleAssignments) {
-        $principalId = [string](Get-M365PropValue $ra 'principalId')
-        $principalType = [string](Get-M365PropValue (Get-M365PropValue $ra 'principal') '@odata.type')
-        if ($principalType -eq '#microsoft.graph.user') { $null = $privilegedIds.Add($principalId) }
-        elseif ($principalType -eq '#microsoft.graph.group') { $null = $roleGroupIds.Add($principalId) }
-    }
-    foreach ($gid in $roleGroupIds) {
-        try {
-            foreach ($m in @(Get-M365GraphAll -Uri "https://graph.microsoft.com/v1.0/groups/$gid/transitiveMembers")) {
-                if ([string](Get-M365PropValue $m '@odata.type') -eq '#microsoft.graph.user') {
-                    $null = $privilegedIds.Add([string](Get-M365PropValue $m 'id'))
-                }
-            }
-        }
-        catch {
-            Add-M365ReadError -Source 'Rol atanmış grubun üyeleri (transitiveMembers)' -Message $_.Exception.Message
-        }
-    }
-    Write-Host "  Users with an active role assignment: $($privilegedIds.Count) (role-assigned groups: $($roleGroupIds.Count))" -ForegroundColor White
-}
-
-
-# -UseRegistrationReport (Faz 4.6, IP-18): kullanici basina Get-MgUserAuthenticationMethod yerine
-# tek sayfali koleksiyon (v1.0 reports/authenticationMethods/userRegistrationDetails). Learn:
-# devre disi / gecici silinmis kullanicilar listelenmez, veri 36 saate kadar gecikmeli olabilir.
-# Rapor okunamazsa sessizce kullanici basina okumaya donulmez; script durur.
-$regById = $null
-$notInReport = 0
-if ($UseRegistrationReport) {
-    Write-Host "Retrieving user registration details (single report query)..." -ForegroundColor Cyan
-    try {
-        $regDetails = @(Get-MgReportAuthenticationMethodUserRegistrationDetail -All -ErrorAction Stop)
-    }
-    catch {
-        Write-Host "Tip: run without -UseRegistrationReport to read methods per user (UserAuthenticationMethod.Read.All)." -ForegroundColor Yellow
-        Stop-M365Script -Message "-UseRegistrationReport: user registration details could not be read (AuditLog.Read.All, Reports Reader role and possibly Entra ID P1/P2 required): $($_.Exception.Message)" -ErrorRecord $_
-    }
-    $regById = @{}
-    foreach ($d in $regDetails) {
-        $rid = [string](Get-M365PropValue $d 'Id')
-        if ($rid) { $regById[$rid] = $d }
-    }
-    Write-Host "  Registration records: $($regById.Count)" -ForegroundColor White
-}
-
-# Retrieve users
-Write-Host "Retrieving user accounts and MFA status..." -ForegroundColor Cyan
-$results = @()
-$unregisteredCount = 0
-$registeredCount = 0
-$unknownCount = 0
-$firstReadError = ''
-
 try {
-    if ($UserPrincipalName) {
-        $users = Get-MgUser -UserId $UserPrincipalName -Property Id, DisplayName, UserPrincipalName, AccountEnabled, UserType
-        $users = @($users)
-    }
-    else {
-        $users = @(Get-MgUser -All -Property Id, DisplayName, UserPrincipalName, AccountEnabled, UserType -Filter "userType eq 'Member'")
-    }
-    if ($null -ne $privilegedIds) {
-        $users = @($users | Where-Object { $privilegedIds.Contains([string]$_.Id) })
-    }
-
-    Write-Host "Found $($users.Count) user(s). Checking MFA registration status...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($user in $users) {
-        $progressCounter++
-        Write-Progress -Activity "Checking MFA Status" -Status "User $progressCounter of $($users.Count): $($user.UserPrincipalName)" -PercentComplete (($progressCounter / $users.Count) * 100)
-        
-        try {
-            # Get authentication methods for user
-            # Okunamazsa kullanici "MFA yok" sayilmaz; durumu Unknown olur (Faz 3.5).
-            $readError = ''
-            $authMethods = @()
-            $mfaMethods = @()
-            $hasMFA = $false
-            $phoneCount = 0
-            $emailCount = 0
-            $appCount = 0
-            $fido2Count = 0
-
-            if ($null -ne $regById) {
-                # Toplu rapor: MFA durumu Microsoft'un isMfaRegistered tanimi; yontemler methodsRegistered.
-                # Yontem basina sayi bu kaynakta yok; turetilmez, hucre bos kalir (D-016).
-                $phoneCount = $null; $emailCount = $null; $appCount = $null; $fido2Count = $null
-                $detail = $regById[[string]$user.Id]
-                if ($null -eq $detail) {
-                    $readError = 'kayıt raporunda yok (devre dışı hesap veya rapor henüz güncellenmedi)'
-                    $notInReport++
-                }
-                else {
-                    $mfaMethods = @(Get-M365PropValue $detail 'MethodsRegistered' | Where-Object { $_ })
-                    $hasMFA = [bool](Get-M365PropValue $detail 'IsMfaRegistered')
-                }
-            }
-            else {
-                try { $authMethods = @(Get-MgUserAuthenticationMethod -UserId $user.Id -ErrorAction Stop) }
-                catch {
-                    $authMethods = @()
-                    $readError = $_.Exception.Message
-                    if (-not $firstReadError) { $firstReadError = $readError }
-                }
-            }
-
-            if ($authMethods) {
-                foreach ($method in $authMethods) {
-                    $methodType = $method.AdditionalProperties.'@odata.type'
-                    
-                    switch -Wildcard ($methodType) {
-                        "*phoneAuthentication*" {
-                            $phoneCount++
-                            $mfaMethods += "Phone"
-                            $hasMFA = $true
-                        }
-                        "*emailAuthentication*" {
-                            $emailCount++
-                            $mfaMethods += "Email"
-                        }
-                        "*microsoftAuthenticator*" {
-                            $appCount++
-                            $mfaMethods += "Authenticator App"
-                            $hasMFA = $true
-                        }
-                        "*softwareOath*" {
-                            $mfaMethods += "Software Token"
-                            $hasMFA = $true
-                        }
-                        "*fido2*" {
-                            $fido2Count++
-                            $mfaMethods += "FIDO2 Security Key"
-                            $hasMFA = $true
-                        }
-                        "*windowsHelloForBusiness*" {
-                            $mfaMethods += "Windows Hello"
-                            $hasMFA = $true
-                        }
-                    }
-                }
-            }
-            
-            $mfaStatus = if ($readError) { "Unknown" } elseif ($hasMFA) { "Registered" } else { "Not Registered" }
-            
-            if ($readError) {
-                $unknownCount++
-            } elseif ($hasMFA) {
-                $registeredCount++
-            } else {
-                $unregisteredCount++
-            }
-            
-            # Skip if filtering
-            if ($UnregisteredOnly -and $hasMFA) {
-                continue
-            }
-            
-            $obj = [PSCustomObject]@{
-                DisplayName = $user.DisplayName
-                UserPrincipalName = $user.UserPrincipalName
-                AccountEnabled = $user.AccountEnabled
-                MFAStatus = $mfaStatus
-                MFAMethods = if ($readError) { "Okunamadı: $readError" } else { ($mfaMethods | Select-Object -Unique) -join "; " }
-                MethodCount = @($mfaMethods | Select-Object -Unique).Count
-                PhoneAuth = $phoneCount
-                EmailAuth = $emailCount
-                AuthenticatorApp = $appCount
-                FIDO2Key = $fido2Count
-                UserType = $user.UserType
-                RiskLevel = if ($readError) { "Unknown" } elseif (-not $hasMFA -and $user.AccountEnabled) { "High" } elseif (-not $hasMFA) { "Medium" } else { "Low" }
-            }
-            
-            $results += $obj
-        }
-        catch {
-            Add-M365ReadError -Source 'Rapora eklenemeyen kullanıcı' -Message "$($user.UserPrincipalName): $($_.Exception.Message)"
-        }
-    }
-    
-    Write-Progress -Activity "Checking MFA Status" -Completed
-    if ($unknownCount -gt 0 -and $null -eq $regById) {
-        Add-M365ReadError -Source "MFA yöntemleri ($unknownCount kullanıcı; durumları Unknown)" -Message $firstReadError
-    }
+    $report = Get-M365MfaStatus -UnregisteredOnly:$UnregisteredOnly -PrivilegedUsersOnly:$PrivilegedUsersOnly -UserPrincipalName $UserPrincipalName -UseRegistrationReport:$UseRegistrationReport
 }
 catch {
     Write-Host "Error retrieving users or authentication methods: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
+    Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving users or authentication methods: $_" -Quiet -ErrorRecord $_
 }
 
-# Export and display results
-# Counters cover every analyzed user; $results may be filtered by -UnregisteredOnly
-$analyzedCount = $registeredCount + $unregisteredCount + $unknownCount
-if ($results.Count -gt 0) {
+$analyzedCount = $report.Summary.AnalyzedCount
+$registeredCount = $report.Summary.RegisteredCount
+$unregisteredCount = $report.Summary.UnregisteredCount
+$unknownCount = $report.Summary.UnknownCount
+$highRisk = $report.Summary.HighRisk
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "MFA Status Analysis Summary:" -ForegroundColor Green
     Write-Host "  Total Users Analyzed: $analyzedCount" -ForegroundColor White
-    if ($UnregisteredOnly) { Write-Host "  Rows in report (-UnregisteredOnly): $($results.Count)" -ForegroundColor White }
+    if ($UnregisteredOnly) { Write-Host "  Rows in report (-UnregisteredOnly): $($report.Rows.Count)" -ForegroundColor White }
     Write-Host "  Users with MFA Registered: $registeredCount" -ForegroundColor Green
     Write-Host "  Users without MFA: $unregisteredCount" -ForegroundColor Red
     Write-Host "  MFA Registration Rate: $([math]::Round(($registeredCount / $analyzedCount) * 100, 2))%" -ForegroundColor White
-    Write-Host "  High Risk Users (No MFA + Enabled): $(@($results | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
+    Write-Host "  High Risk Users (No MFA + Enabled): $(@($report.Rows | Where-Object { $_.RiskLevel -eq 'High' }).Count)" -ForegroundColor Red
     
     
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -316,7 +120,7 @@ if ($results.Count -gt 0) {
     
     # Display sample results
     Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table DisplayName, UserPrincipalName, MFAStatus, MFAMethods, RiskLevel -AutoSize
+    $report.Rows | Select-Object -First 10 | Format-Table DisplayName, UserPrincipalName, MFAStatus, MFAMethods, RiskLevel -AutoSize
     
     $mfaCols = @(
         @{ Name = 'DisplayName';       Label = 'Ad Soyad' },
@@ -331,7 +135,6 @@ if ($results.Count -gt 0) {
         @{ Name = 'FIDO2Key';          Label = 'FIDO2 anahtar' },
         @{ Name = 'RiskLevel';         Label = 'Risk' }
     )
-    $highRisk = @($results | Where-Object { $_.RiskLevel -eq 'High' }).Count
     $mfaRate  = [math]::Round(($registeredCount / $analyzedCount) * 100, 1)
     $mfaSummary = @(
         @{ Label = 'İncelenen kullanıcı'; Value = $analyzedCount },
@@ -341,20 +144,12 @@ if ($results.Count -gt 0) {
         @{ Label = 'MFA kayıt oranı (%)'; Value = $mfaRate; Tone = $(if ($mfaRate -ge 95) { 'ok' } elseif ($mfaRate -ge 80) { 'warn' } else { 'bad' }) },
         @{ Label = 'Yüksek risk (aktif + MFA yok)'; Value = $highRisk; Tone = $(if ($highRisk -gt 0) { 'bad' } else { 'ok' }) }
     )
-    $mfaNotes = @()
-    if ($null -ne $regById) {
-        $mfaNotes += "-UseRegistrationReport: MFA durumu Entra kimlik doğrulama yöntemleri raporundan (userRegistrationDetails, isMfaRegistered) okundu. Bu veri 36 saate kadar gecikmeli olabilir. Yöntem başına sayı (telefon, Authenticator, FIDO2) bu kaynakta olmadığı için o hücreler boştur."
-        if ($notInReport -gt 0) { $mfaNotes += "DİKKAT: $notInReport kullanıcı kayıt raporunda yok (devre dışı hesaplar bu rapora girmez veya rapor henüz güncellenmedi); durumları Unknown. Bu kullanıcılar için scripti -UseRegistrationReport olmadan çalıştırın." }
-    }
-    if ($PrivilegedUsersOnly) { $mfaNotes += "-PrivilegedUsersOnly: yalnızca etkin Entra dizin rolü ataması olan (doğrudan veya rol atanmış grup üzerinden) üye kullanıcılar incelendi ($analyzedCount). PIM uygun (eligible) atamalar etkin olmadığı için dahil değildir; konuk hesaplar bu raporun kapsamı dışındadır." }
-    if ($UnregisteredOnly) { $mfaNotes += "-UnregisteredOnly: tabloda yalnızca MFA kaydı olmayan veya durumu okunamayan $($results.Count) kullanıcı var. Özet kartları incelenen tüm kullanıcıları ($analyzedCount) kapsar." }
-    if ($unregisteredCount -gt 0) { $mfaNotes += 'MFA kaydı olmayan hesaplar için MFA zorunluluğu (Conditional Access / güvenlik varsayılanları) etkinleştirilmelidir.' }
 
-    $null = Export-M365Report -Data $results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 MFA Durum Raporu' `
         -Subtitle 'Kullanıcıların çok faktörlü kimlik doğrulama kayıt durumu' `
         -BaseName 'M365_MFA_Durumu' `
-        -Columns $mfaCols -Summary $mfaSummary -Notes $mfaNotes `
+        -Columns $mfaCols -Summary $mfaSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ MFAStatus = @{ 'Registered' = 'ok'; 'Not Registered' = 'bad'; 'Unknown' = 'warn' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok'; 'Unknown' = 'warn' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 

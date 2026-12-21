@@ -63,36 +63,9 @@ catch {
 }
 
 Write-Host "Retrieving access packages..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    # v1.0 accessPackage'ta 'catalogId' yok; katalog bir iliskidir ve $expand ile gelir (Learn: accessPackage).
-    $packages = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/identityGovernance/entitlementManagement/accessPackages?$expand=catalog')
-    Write-Host "Found $($packages.Count) access package(s).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($p in $packages) {
-        $progressCounter++
-        if ($packages.Count -gt 0) {
-            Write-Progress -Activity "Processing Access Packages" -Status "Package $progressCounter of $($packages.Count)" -PercentComplete (($progressCounter / $packages.Count) * 100)
-        }
-
-        $hidden = [bool](Get-M365PropValue $p 'isHidden')
-        if ($hidden -and -not $IncludeHidden) { continue }
-
-        $script:Results += [PSCustomObject]@{
-            DisplayName = Get-M365PropValue $p 'displayName'
-            Description = Get-M365PropValue $p 'description'
-            IsHidden = $hidden
-            CatalogName = Get-M365PropPath $p 'catalog.displayName'
-            CatalogId = Get-M365PropPath $p 'catalog.id'
-            CreatedDateTime = Get-M365PropValue $p 'createdDateTime'
-            ModifiedDateTime = Get-M365PropValue $p 'modifiedDateTime'
-            PackageId = Get-M365PropValue $p 'id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Access Packages" -Completed
+    $report = Get-M365AccessPackage -IncludeHidden:$IncludeHidden
 }
 catch {
     Write-Host "Error retrieving access packages: $($_.Exception.Message)" -ForegroundColor Red
@@ -100,14 +73,14 @@ catch {
     Stop-M365Script -Message "Error retrieving access packages: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $hiddenCount = @($script:Results | Where-Object { $_.IsHidden }).Count
-    $visibleCount = $script:Results.Count - $hiddenCount
-    $catalogCount = @($script:Results | Select-Object -ExpandProperty CatalogId -Unique).Count
+$hiddenCount = $report.Summary.HiddenCount
+$visibleCount = $report.Summary.VisibleCount
+$catalogCount = $report.Summary.CatalogCount
 
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Entitlement Management Summary:" -ForegroundColor Green
-    Write-Host "  Total access packages: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total access packages: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Visible: $visibleCount" -ForegroundColor White
     Write-Host "  Hidden: $hiddenCount" -ForegroundColor Yellow
     Write-Host "  Catalogs used: $catalogCount" -ForegroundColor White
@@ -123,21 +96,17 @@ if ($script:Results.Count -gt 0) {
         @{ Name='PackageId'; Label='Paket kimliği' }
     )
     $emSummary = @(
-        @{ Label='Paket'; Value=$script:Results.Count },
+        @{ Label='Paket'; Value=$report.Rows.Count },
         @{ Label='Görünür'; Value=$visibleCount; Tone='ok' },
         @{ Label='Gizli'; Value=$hiddenCount; Tone='warn' },
         @{ Label='Katalog'; Value=$catalogCount; Tone='info' }
     )
-    $emNotes = @(
-        'Erişim paketleri, onay akışları ve süre sınırlarıyla misafir/çalışan erişimini yönetir; paket sahiplerini güncel tutun.',
-        'Gizli paketler yalnızca doğrudan bağlantıyla erişilebilir; kullanım amaçlarını belgeleyin.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Entra ID Erişim Paketleri Raporu' `
         -Subtitle 'Yetkilendirme yönetimi paketleri, kataloglar ve görünürlük' `
         -BaseName 'Entra_Erisim_Paketleri' `
-        -Columns $emCols -Summary $emSummary -Notes $emNotes `
+        -Columns $emCols -Summary $emSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsHidden = @{ 'True' = 'warn'; 'False' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

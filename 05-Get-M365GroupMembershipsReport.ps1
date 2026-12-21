@@ -77,146 +77,25 @@ catch {
     Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Build filter
-# Learn (groups-overview): Microsoft 365 grubu groupTypes'ta 'Unified' tasir. Onceki filtre
-# (mailEnabled, securityEnabled degil) dagitim listelerini de aliyor, guvenlik ozellikli
-# Microsoft 365 gruplarini atliyordu (D-034). -IncludeSecurityGroups tum gruplari getirir.
-$filter = "groupTypes/any(c:c eq 'Unified')"
-if ($IncludeSecurityGroups) {
-    $filter = $null
-}
-
-# Retrieve groups
-Write-Host "Retrieving Microsoft 365 Groups..." -ForegroundColor Cyan
-$results = @()
-$orphanedCount = 0
-$guestMemberCount = 0
-
 try {
-    if ($GroupDisplayName) {
-        $groups = Get-MgGroup -Filter "displayName eq $(ConvertTo-M365ODataLiteral $GroupDisplayName)" -All
-    }
-    elseif ($filter) {
-        $groups = Get-MgGroup -Filter $filter -All
-    }
-    else {
-        $groups = Get-MgGroup -All
-    }
-    
-    Write-Host "Found $(@($groups).Count) group(s). Retrieving membership details...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($group in $groups) {
-        $progressCounter++
-        Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $(@($groups).Count): $($group.DisplayName)" -PercentComplete (($progressCounter / @($groups).Count) * 100)
-        
-        try {
-            # Get members
-            $members = Get-MgGroupMember -GroupId $group.Id -All
-            $memberCount = @($members).Count
-            
-            # Get owners
-            $owners = Get-MgGroupOwner -GroupId $group.Id -All
-            $ownerCount = @($owners).Count
-            
-            # Check for orphaned groups
-            $isOrphaned = ($ownerCount -eq 0)
-            if ($isOrphaned) {
-                $orphanedCount++
-            }
-            
-            # Skip if filters don't match
-            if ($OrphanedGroupsOnly -and -not $isOrphaned) {
-                continue
-            }
-            
-            if ($MinimumMemberCount -and $memberCount -lt $MinimumMemberCount) {
-                continue
-            }
-            
-            # Process members
-            $guestMembers = @()
-            $memberDetails = @()
-            $unreadMembers = 0
-            
-            foreach ($member in @($members | Where-Object { $_ })) {
-                # Ic ice grup, cihaz veya hizmet sorumlusu kullanici olarak okunmaz (404); adi uye kaydindan gelir.
-                $otherName = Get-M365NonUserMemberName $member
-                if ($otherName) { $memberDetails += $otherName; continue }
-                $readFailed = $false
-                $memberUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType }
-                if ($readFailed) { $unreadMembers++; $memberDetails += "$($member.Id) (Okunamadı)" }
-                
-                if ($memberUser) {
-                    $memberDetails += "$($memberUser.DisplayName) ($($memberUser.UserPrincipalName))"
-                    
-                    if ($memberUser.UserType -eq "Guest") {
-                        $guestMembers += $memberUser.UserPrincipalName
-                        $guestMemberCount++
-                    }
-                }
-            }
-            
-            # Skip if showing guest members only
-            if ($ShowGuestMembersOnly -and $guestMembers.Count -eq 0 -and $unreadMembers -eq 0) {
-                continue
-            }
-            
-            # Process owners
-            $ownerDetails = @()
-            foreach ($owner in @($owners | Where-Object { $_ })) {
-                $otherName = Get-M365NonUserMemberName $owner
-                if ($otherName) { $ownerDetails += $otherName; continue }
-                $readFailed = $false
-                $ownerUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName }
-                if ($readFailed) { $ownerDetails += "$($owner.Id) (Okunamadı)" }
-                if ($ownerUser) {
-                    $ownerDetails += "$($ownerUser.DisplayName) ($($ownerUser.UserPrincipalName))"
-                }
-            }
-            
-            $obj = [PSCustomObject]@{
-                GroupName = $group.DisplayName
-                GroupEmail = $group.Mail
-                GroupType = Get-M365GroupKind $group
-                Description = $group.Description
-                MemberCount = $memberCount
-                OwnerCount = $ownerCount
-                GuestMemberCount = if ($unreadMembers -gt 0) { $null } else { $guestMembers.Count }
-                IsOrphaned = $isOrphaned
-                Owners = ($ownerDetails -join "; ")
-                Members = ($memberDetails -join "; ")
-                GuestMembers = (@($guestMembers) + @(if ($unreadMembers -gt 0) { "Okunamadı: $unreadMembers üye" }) -join "; ")
-                CreatedDateTime = $group.CreatedDateTime
-                Visibility = $group.Visibility
-                GroupId = $group.Id
-            }
-            
-            $results += $obj
-        }
-        catch {
-            Add-M365ReadError -Source 'Rapora eklenemeyen grup' -Message "$($group.DisplayName): $($_.Exception.Message)"
-        }
-    }
-    
-    Write-Progress -Activity "Processing Groups" -Completed
+    $report = Get-M365GroupMembership -GroupDisplayName $GroupDisplayName -IncludeSecurityGroups:$IncludeSecurityGroups -ShowGuestMembersOnly:$ShowGuestMembersOnly -OrphanedGroupsOnly:$OrphanedGroupsOnly -MinimumMemberCount $MinimumMemberCount
 }
 catch {
     Write-Host "Error retrieving groups: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
+    Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving groups: $_" -Quiet -ErrorRecord $_
 }
 
-# Export and display results
-if ($results.Count -gt 0) {
+$orphanedCount = $report.Summary.OrphanedCount
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Group Membership Analysis Summary:" -ForegroundColor Green
-    Write-Host "  Total Groups Analyzed: $($results.Count)" -ForegroundColor White
-    Write-Host "  Total Members Across All Groups: $(($results | Measure-Object -Property MemberCount -Sum).Sum)" -ForegroundColor White
+    Write-Host "  Total Groups Analyzed: $($report.Rows.Count)" -ForegroundColor White
+    Write-Host "  Total Members Across All Groups: $(($report.Rows | Measure-Object -Property MemberCount -Sum).Sum)" -ForegroundColor White
     Write-Host "  Groups Without Owners (Orphaned): $orphanedCount" -ForegroundColor Yellow
-    Write-Host "  Total Guest Members: $(($results | Measure-Object -Property GuestMemberCount -Sum).Sum)" -ForegroundColor White
-    Write-Host "  Average Members Per Group: $([math]::Round((($results | Measure-Object -Property MemberCount -Average).Average), 2))" -ForegroundColor White
+    Write-Host "  Total Guest Members: $(($report.Rows | Measure-Object -Property GuestMemberCount -Sum).Sum)" -ForegroundColor White
+    Write-Host "  Average Members Per Group: $([math]::Round((($report.Rows | Measure-Object -Property MemberCount -Average).Average), 2))" -ForegroundColor White
     
     if ($orphanedCount -gt 0) {
         Write-Host "WARNING: $orphanedCount group(s) without owners!" -ForegroundColor Red
@@ -237,19 +116,17 @@ if ($results.Count -gt 0) {
         @{ Name='GuestMembers'; Label='Konuk üyeler' }
     )
     $groupSummary = @(
-        @{ Label='Grup'; Value=$results.Count },
-        @{ Label='Toplam üye'; Value=([int](($results | Measure-Object -Property MemberCount -Sum).Sum)) },
+        @{ Label='Grup'; Value=$report.Rows.Count },
+        @{ Label='Toplam üye'; Value=([int](($report.Rows | Measure-Object -Property MemberCount -Sum).Sum)) },
         @{ Label='Sahipsiz grup'; Value=$orphanedCount; Tone=$(if ($orphanedCount -gt 0) { 'bad' } else { 'ok' }) },
-        @{ Label='Konuk üye'; Value=([int](($results | Measure-Object -Property GuestMemberCount -Sum).Sum)) }
+        @{ Label='Konuk üye'; Value=([int](($report.Rows | Measure-Object -Property GuestMemberCount -Sum).Sum)) }
     )
-    $groupNotes = @()
-    if ($orphanedCount -gt 0) { $groupNotes += "Sahibi olmayan $orphanedCount grup var; en az bir sahip atanmalı." }
 
-    $null = Export-M365Report -Data $results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Grup Üyelikleri Raporu' `
         -Subtitle 'Microsoft 365 grupları, üye/sahip dağılımı ve konuk erişimi' `
         -BaseName 'M365_Grup_Uyelikleri' `
-        -Columns $groupCols -Summary $groupSummary -Notes $groupNotes `
+        -Columns $groupCols -Summary $groupSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn'; 'Distribution' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

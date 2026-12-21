@@ -74,172 +74,26 @@ catch {
 
 # Retrieve Conditional Access policies
 Write-Host "Retrieving Conditional Access policies..." -ForegroundColor Cyan
-$results = @()
-$enabledCount = 0
-$disabledCount = 0
-$reportOnlyCount = 0
-
-# Graph SDK ic ice nesneleri hic $null dondurmez; ayarlanmamis bir denetim de "var" gorunur.
-# Bu yuzden nesnenin varligina degil IsEnabled degerine bakilir (D-033).
-function Test-M365ControlEnabled {
-    param($Control)
-    return ($null -ne $Control -and (Get-M365PropValue $Control 'IsEnabled') -eq $true)
-}
 
 try {
-    $policies = Get-MgIdentityConditionalAccessPolicy -All
-    
-    if ($PolicyName) {
-        $policies = @($policies | Where-Object { $_.DisplayName -like "*$PolicyName*" })
-    }
-    
-    Write-Host "Found $(@($policies).Count) Conditional Access policy/policies. Analyzing configurations...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($policy in $policies) {
-        $progressCounter++
-        Write-Progress -Activity "Processing Conditional Access Policies" -Status "Policy $progressCounter of $(@($policies).Count): $($policy.DisplayName)" -PercentComplete (($progressCounter / @($policies).Count) * 100)
-        
-        # Filter by state if specified
-        if ($EnabledOnly -and $policy.State -ne "enabled") {
-            continue
-        }
-        
-        if ($State -ne "All" -and $policy.State -ne $State) {
-            continue
-        }
-        
-        # Count by state
-        switch ($policy.State) {
-            "enabled" { $enabledCount++ }
-            "disabled" { $disabledCount++ }
-            "enabledForReportingButNotEnforced" { $reportOnlyCount++ }
-        }
-        
-        # Parse conditions
-        # Konuk/dis kullanici turleri ayri bir alandadir; gosterilmezse ilke kimseye uygulanmiyor gibi gorunur.
-        $includedUserList = @($policy.Conditions.Users.IncludeUsers | Where-Object { $_ })
-        $guestTypes = Get-M365PropPath $policy 'Conditions.Users.IncludeGuestsOrExternalUsers.GuestOrExternalUserTypes'
-        if ($guestTypes) { $includedUserList += "Guests/external: $guestTypes" }
-        $excludedUserList = @($policy.Conditions.Users.ExcludeUsers | Where-Object { $_ })
-        $guestTypes = Get-M365PropPath $policy 'Conditions.Users.ExcludeGuestsOrExternalUsers.GuestOrExternalUserTypes'
-        if ($guestTypes) { $excludedUserList += "Guests/external: $guestTypes" }
-        $includedUsers = if ($includedUserList.Count -gt 0) { $includedUserList -join "; " } else { "None" }
-        $excludedUsers = if ($excludedUserList.Count -gt 0) { $excludedUserList -join "; " } else { "None" }
-        $includedGroups = if ($policy.Conditions.Users.IncludeGroups) { $policy.Conditions.Users.IncludeGroups -join "; " } else { "None" }
-        $excludedGroups = if ($policy.Conditions.Users.ExcludeGroups) { $policy.Conditions.Users.ExcludeGroups -join "; " } else { "None" }
-        $includedRoles = if ($policy.Conditions.Users.IncludeRoles) { $policy.Conditions.Users.IncludeRoles -join "; " } else { "None" }
-        $excludedRoles = if ($policy.Conditions.Users.ExcludeRoles) { $policy.Conditions.Users.ExcludeRoles -join "; " } else { "None" }
-        
-        # Applications
-        $includedAppList = @($policy.Conditions.Applications.IncludeApplications | Where-Object { $_ })
-        $includedAppList += @(Get-M365PropPath $policy 'Conditions.Applications.IncludeUserActions' | Where-Object { $_ } | ForEach-Object { "User action: $_" })
-        $includedAppList += @(Get-M365PropPath $policy 'Conditions.Applications.IncludeAuthenticationContextClassReferences' | Where-Object { $_ } | ForEach-Object { "Authentication context: $_" })
-        $includedApps = if ($includedAppList.Count -gt 0) { $includedAppList -join "; " } else { "None" }
-        $excludedApps = if ($policy.Conditions.Applications.ExcludeApplications) { $policy.Conditions.Applications.ExcludeApplications -join "; " } else { "None" }
-        
-        # Platforms
-        $includedPlatforms = if ($policy.Conditions.Platforms.IncludePlatforms) { $policy.Conditions.Platforms.IncludePlatforms -join "; " } else { "All" }
-        $excludedPlatforms = if ($policy.Conditions.Platforms.ExcludePlatforms) { $policy.Conditions.Platforms.ExcludePlatforms -join "; " } else { "None" }
-        
-        # Locations
-        $includedLocations = if ($policy.Conditions.Locations.IncludeLocations) { $policy.Conditions.Locations.IncludeLocations -join "; " } else { "All" }
-        $excludedLocations = if ($policy.Conditions.Locations.ExcludeLocations) { $policy.Conditions.Locations.ExcludeLocations -join "; " } else { "None" }
-        
-        # Client app types
-        $clientAppTypes = if ($policy.Conditions.ClientAppTypes) { $policy.Conditions.ClientAppTypes -join "; " } else { "All" }
-        
-        # Sign-in risk levels
-        $signInRiskLevels = if ($policy.Conditions.SignInRiskLevels) { $policy.Conditions.SignInRiskLevels -join "; " } else { "Not Configured" }
-        $userRiskLevels = if ($policy.Conditions.UserRiskLevels) { $policy.Conditions.UserRiskLevels -join "; " } else { "Not Configured" }
-        
-        # Grant controls
-        $grantControls = "None"
-        if ($policy.GrantControls) {
-            $controls = @()
-            if ($policy.GrantControls.BuiltInControls) {
-                $controls += $policy.GrantControls.BuiltInControls
-            }
-            if ($policy.GrantControls.CustomAuthenticationFactors) {
-                $controls += $policy.GrantControls.CustomAuthenticationFactors
-            }
-            $strength = Get-M365PropPath $policy 'GrantControls.AuthenticationStrength.DisplayName'
-            if ($strength) { $controls += "Authentication strength: $strength" }
-            $controls += @(Get-M365PropPath $policy 'GrantControls.TermsOfUse' | Where-Object { $_ } | ForEach-Object { "Terms of use: $_" })
-            if ($controls.Count -gt 0) { $grantControls = $controls -join "; " }
-        }
-        
-        # Session controls
-        $sessionControls = @()
-        if ($policy.SessionControls) {
-            $session = $policy.SessionControls
-            if (Test-M365ControlEnabled $session.ApplicationEnforcedRestrictions) {
-                $sessionControls += "App Enforced Restrictions"
-            }
-            if (Test-M365ControlEnabled $session.CloudAppSecurity) {
-                $mode = Get-M365PropValue $session.CloudAppSecurity 'CloudAppSecurityType'
-                $sessionControls += if ($mode) { "Cloud App Security ($mode)" } else { "Cloud App Security" }
-            }
-            if (Test-M365ControlEnabled $session.PersistentBrowser) {
-                $mode = Get-M365PropValue $session.PersistentBrowser 'Mode'
-                $sessionControls += if ($mode) { "Persistent Browser ($mode)" } else { "Persistent Browser" }
-            }
-            if (Test-M365ControlEnabled $session.SignInFrequency) {
-                $value = Get-M365PropValue $session.SignInFrequency 'Value'
-                if ((Get-M365PropValue $session.SignInFrequency 'FrequencyInterval') -eq 'everyTime') { $sessionControls += "Sign-in Frequency (every time)" }
-                elseif ($value) { $sessionControls += "Sign-in Frequency ($value $(Get-M365PropValue $session.SignInFrequency 'Type'))" }
-                else { $sessionControls += "Sign-in Frequency" }
-            }
-            if ((Get-M365PropValue $session 'DisableResilienceDefaults') -eq $true) {
-                $sessionControls += "Resilience Defaults Disabled"
-            }
-        }
-        $sessionControlsStr = if ($sessionControls.Count -gt 0) { $sessionControls -join "; " } else { "None" }
-        
-        $obj = [PSCustomObject]@{
-            PolicyName = $policy.DisplayName
-            State = $policy.State
-            CreatedDateTime = $policy.CreatedDateTime
-            ModifiedDateTime = $policy.ModifiedDateTime
-            IncludedUsers = $includedUsers
-            ExcludedUsers = $excludedUsers
-            IncludedGroups = $includedGroups
-            ExcludedGroups = $excludedGroups
-            IncludedRoles = $includedRoles
-            ExcludedRoles = $excludedRoles
-            IncludedApplications = $includedApps
-            ExcludedApplications = $excludedApps
-            IncludedPlatforms = $includedPlatforms
-            ExcludedPlatforms = $excludedPlatforms
-            IncludedLocations = $includedLocations
-            ExcludedLocations = $excludedLocations
-            ClientAppTypes = $clientAppTypes
-            SignInRiskLevels = $signInRiskLevels
-            UserRiskLevels = $userRiskLevels
-            GrantControls = $grantControls
-            GrantOperator = if ($grantControls -ne 'None' -and $policy.GrantControls.Operator) { $policy.GrantControls.Operator } else { "N/A" }
-            SessionControls = $sessionControlsStr
-            PolicyId = $policy.Id
-        }
-        
-        $results += $obj
-    }
-    
-    Write-Progress -Activity "Processing Conditional Access Policies" -Completed
+    $report = Get-M365ConditionalAccessPolicy -State $State -PolicyName $PolicyName -EnabledOnly:$EnabledOnly
 }
 catch {
     Write-Host "Error retrieving Conditional Access policies: $_" -ForegroundColor Red
     Write-Host "Note: This feature requires Azure AD Premium P1 or P2 licensing.`n" -ForegroundColor Yellow
-    Disconnect-MgGraph | Out-Null
+    Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving Conditional Access policies: $_" -Quiet -ErrorRecord $_
 }
 
+$enabledCount = $report.Summary.EnabledCount
+$disabledCount = $report.Summary.DisabledCount
+$reportOnlyCount = $report.Summary.ReportOnlyCount
+
 # Export and display results
-if ($results.Count -gt 0) {
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Conditional Access Policy Summary:" -ForegroundColor Green
-    Write-Host "  Total Policies: $($results.Count)" -ForegroundColor White
+    Write-Host "  Total Policies: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Enabled Policies: $enabledCount" -ForegroundColor Green
     Write-Host "  Report-Only Policies: $reportOnlyCount" -ForegroundColor Yellow
     Write-Host "  Disabled Policies: $disabledCount" -ForegroundColor Red
@@ -269,19 +123,17 @@ if ($results.Count -gt 0) {
         @{ Name='SessionControls'; Label='Oturum denetimleri' }
     )
     $caSummary = @(
-        @{ Label='Toplam ilke'; Value=$results.Count },
+        @{ Label='Toplam ilke'; Value=$report.Rows.Count },
         @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
         @{ Label='Yalnızca rapor'; Value=$reportOnlyCount; Tone=$(if ($reportOnlyCount -gt 0) { 'warn' } else { 'info' }) },
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'bad' } else { 'ok' }) }
     )
-    $caNotes = @('İlke atamalarını gözden geçirerek kapsamı ve çakışmaları kontrol edin.')
-    if ($disabledCount -gt 0) { $caNotes += "$disabledCount devre dışı ilke var; gerekiyorsa etkinleştirin ya da silin." }
 
-    $null = Export-M365Report -Data $results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Koşullu Erişim İlkeleri Raporu' `
         -Subtitle 'Entra ID Conditional Access ilkeleri ve yapılandırma özeti' `
         -BaseName 'M365_Kosullu_Erisim' `
-        -Columns $caCols -Summary $caSummary -Notes $caNotes `
+        -Columns $caCols -Summary $caSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ State = @{ 'enabled' = 'ok'; 'disabled' = 'bad'; 'enabledForReportingButNotEnforced' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

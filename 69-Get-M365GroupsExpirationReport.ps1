@@ -63,88 +63,8 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Read the Microsoft 365 group expiration policy (groupLifecyclePolicies, v1.0; one per tenant)
-# Learn: https://learn.microsoft.com/graph/api/resources/grouplifecyclepolicy
-$expirationEnabled = $false
-$lifetimeDays = $null
-$managedGroupTypes = $null
-
-$policyFailed = $false
-$policies = @(Invoke-M365Read -Source 'Grup süre sonu ilkesi (groupLifecyclePolicies)' -Failed ([ref]$policyFailed) -ScriptBlock { Get-MgGroupLifecyclePolicy -All })
-$policy = $policies | Select-Object -First 1
-if ($policy) {
-    $managedGroupTypes = [string](Get-M365PropValue $policy 'ManagedGroupTypes')
-    $parsed = 0
-    if ([int]::TryParse([string](Get-M365PropValue $policy 'GroupLifetimeInDays'), [ref]$parsed)) { $lifetimeDays = $parsed }
-    $expirationEnabled = ($managedGroupTypes -and $managedGroupTypes -ne 'None')
-}
-
-if ($policyFailed) { Write-Host "Group expiration policy could not be read." -ForegroundColor Red }
-else { Write-Host "Group expiration enabled: $expirationEnabled (applies to: $managedGroupTypes; lifetime: $lifetimeDays days)" -ForegroundColor Cyan }
-
-$script:Results = @()
-$groupsTotal = 0
-$expiredCount = 0
-$expiringCount = 0
-$noExpiryCount = 0
-
 try {
-    $groups = @(Get-MgGroup -All -Property Id, DisplayName, Description, Mail, MailEnabled, SecurityEnabled, GroupTypes, Visibility, CreatedDateTime, ExpirationDateTime -ErrorAction Stop)
-    $groupsTotal = $groups.Count
-    Write-Host "Found $groupsTotal group(s). Processing...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($group in $groups) {
-        $progressCounter++
-        if ($groupsTotal -gt 0) {
-            Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $groupsTotal" -PercentComplete (($progressCounter / $groupsTotal) * 100)
-        }
-
-        $groupType = switch (Get-M365GroupKind $group) {
-            'Microsoft 365' { 'Microsoft 365' }
-            'Security' { 'Güvenlik' }
-            'Mail-Enabled Security' { 'Güvenlik' }
-            'Distribution' { 'Dağıtım' }
-            default { 'Diğer' }
-        }
-
-        $createdRaw = Get-M365PropValue $group 'CreatedDateTime'
-        $expiryRaw = Get-M365PropValue $group 'ExpirationDateTime'
-
-        # expirationDateTime is set by the service and moves on renewal; it is not derived from
-        # createdDateTime (that would be wrong for renewed groups and for groups outside the policy)
-
-        $daysLeft = $null
-        $isExpired = $false
-        $isExpiring = $false
-        if ($expiryRaw) {
-            $daysLeft = (New-TimeSpan -Start (Get-Date) -End ([datetime]$expiryRaw)).Days
-            $isExpired = ($daysLeft -lt 0)
-            $isExpiring = (-not $isExpired -and $daysLeft -le $ExpiringInDays)
-            if ($isExpired) { $expiredCount++ } elseif ($isExpiring) { $expiringCount++ }
-        }
-        else {
-            $noExpiryCount++
-        }
-
-        $script:Results += [PSCustomObject]@{
-            GroupName = Get-M365PropValue $group 'DisplayName'
-            GroupType = $groupType
-            Mail = Get-M365PropValue $group 'Mail'
-            Visibility = Get-M365PropValue $group 'Visibility'
-            CreatedDateTime = $createdRaw
-            ExpirationDateTime = $expiryRaw
-            DaysLeft = if ($null -ne $daysLeft) { $daysLeft } else { "N/A" }
-            IsExpired = $isExpired
-            IsExpiring = $isExpiring
-            HasExpiry = ($null -ne $expiryRaw)
-            Description = Get-M365PropValue $group 'Description'
-            GroupId = Get-M365PropValue $group 'Id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Groups" -Completed
+    $report = Get-M365GroupExpiration -ExpiringInDays $ExpiringInDays
 }
 catch {
     Write-Host "Error retrieving groups: $($_.Exception.Message)" -ForegroundColor Red
@@ -152,7 +72,16 @@ catch {
     Stop-M365Script -Message "Error retrieving groups: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
+$groupsTotal = $report.Summary.GroupsTotal
+$expiredCount = $report.Summary.ExpiredCount
+$expiringCount = $report.Summary.ExpiringCount
+$noExpiryCount = $report.Summary.NoExpiryCount
+$expirationEnabled = $report.Summary.ExpirationEnabled
+$lifetimeDays = $report.Summary.LifetimeDays
+$managedGroupTypes = $report.Summary.ManagedGroupTypes
+$policyFailed = $report.Summary.PolicyFailed
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Groups Expiration Summary:" -ForegroundColor Green
     Write-Host "  Total Groups: $groupsTotal" -ForegroundColor White
@@ -180,17 +109,12 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Yakında dolacak'; Value=$expiringCount; Tone=$(if ($expiringCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='İlke'; Value=$(if ($policyFailed) { 'Okunamadı' } elseif ($expirationEnabled) { "$lifetimeDays gün ($managedGroupTypes)" } else { 'Kapalı' }); Tone=$(if ($policyFailed) { 'warn' } elseif ($expirationEnabled) { 'ok' } else { 'info' }) }
     )
-    $grpNotes = @(
-        'Süresi dolan grupların içeriğini yedekleyin; sahipleriyle iletişime geçerek süreyi uzatın veya grubu kapatın.',
-        'Süre sonu ilkesi groupLifecyclePolicies kaynağından okunur (Microsoft Graph v1.0). Süre sonu tarihi her grubun expirationDateTime değeridir; yenilemede hizmet tarafından ileri alınır.',
-        'İlke yalnızca Microsoft 365 gruplarına uygulanır. "Selected" kapsamında yalnızca ilkeye eklenen grupların süre sonu vardır; güvenlik ve dağıtım gruplarında süre sonu olmaz.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Grup Süre Sonu Raporu' `
         -Subtitle 'Grup süre sonu ilkesi ve grup bazında kalan süre' `
         -BaseName 'M365_Grup_Sure_Sonu' `
-        -Columns $grpCols -Summary $grpSummary -Notes $grpNotes `
+        -Columns $grpCols -Summary $grpSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsExpired = @{ 'True' = 'bad'; 'False' = 'ok' }; IsExpiring = @{ 'True' = 'warn'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Güvenlik' = 'info'; 'Dağıtım' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
