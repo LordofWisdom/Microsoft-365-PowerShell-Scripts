@@ -770,3 +770,147 @@ Describe 'Filtre kacisi ve UPN dogrulama (IP-21 / SA-11, Faz 5.3)' -Tag 'Unit' {
         { Assert-M365UserPrincipalName 'yanlis' -ParameterName 'Mailbox' } | Should -Throw -ExpectedMessage '*-Mailbox*'
     }
 }
+
+Describe 'Ayar dosyasi kullanici profilinde (IP-22 / SA-06, Faz 5.4)' -Tag 'Unit' {
+    BeforeAll {
+        $script:SavedSettingsDir  = $script:M365SettingsDir
+        $script:SavedSettingsFile = $script:M365SettingsFile
+        $script:SavedLegacyFile   = $script:M365LegacySettingsFile
+        $script:SavedAllowedHosts = $env:M365_REPORT_ALLOWED_UNC_HOSTS
+        $script:SavedReportDir54  = $env:M365_REPORT_DIR
+        $script:Desk54 = Join-Path $TestDrive 'masaustu54'
+        $null = New-Item -ItemType Directory -Force -Path $script:Desk54
+    }
+    BeforeEach {
+        # Testler gercek %APPDATA% / %ProgramData% dosyalarina asla dokunmaz.
+        $script:M365SettingsDir        = Join-Path $TestDrive 'appdata\M365Reports'
+        $script:M365SettingsFile       = Join-Path $script:M365SettingsDir 'ayarlar.json'
+        $script:M365LegacySettingsFile = Join-Path $TestDrive 'programdata\M365Reports\ayarlar.json'
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'appdata'), (Join-Path $TestDrive 'programdata') -Recurse -Force -ErrorAction SilentlyContinue
+        $env:M365_REPORT_ALLOWED_UNC_HOSTS = $null
+        $env:M365_REPORT_DIR = $null
+    }
+    AfterAll {
+        $script:M365SettingsDir        = $script:SavedSettingsDir
+        $script:M365SettingsFile       = $script:SavedSettingsFile
+        $script:M365LegacySettingsFile = $script:SavedLegacyFile
+        $env:M365_REPORT_ALLOWED_UNC_HOSTS = $script:SavedAllowedHosts
+        $env:M365_REPORT_DIR = $script:SavedReportDir54
+    }
+
+    It 'varsayilan ayar yolu calistiran hesabin %APPDATA% klasorudur, %ProgramData% degil' {
+        $appData = [Environment]::GetFolderPath('ApplicationData')
+        $script:SavedSettingsFile | Should -Be (Join-Path $appData 'M365Reports\ayarlar.json')
+        $script:SavedSettingsFile | Should -Not -BeLike ([Environment]::GetFolderPath('CommonApplicationData') + '*')
+        $script:SavedLegacyFile | Should -Be (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'M365Reports\ayarlar.json')
+    }
+    It 'kaydedilen ayar yeni yerden geri okunur, eski dosyaya yazilmaz' {
+        Save-M365ReportSettings -Settings @{ LastDirectory = 'D:\Raporlar'; NasPath = '\\nas01\raporlar' }
+        Test-Path -LiteralPath $script:M365SettingsFile | Should -BeTrue
+        Test-Path -LiteralPath $script:M365LegacySettingsFile | Should -BeFalse
+        $s = Get-M365ReportSettings
+        $s.LastDirectory | Should -Be 'D:\Raporlar'
+        $s.NasPath | Should -Be '\\nas01\raporlar'
+    }
+    It 'eski %ProgramData% dosyasi hic okunmaz (zehirlenmis olabilir)' {
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:M365LegacySettingsFile)
+        '{"LastDirectory":"\\\\saldirgan\\pay","NasPath":"\\\\saldirgan\\pay"}' | Set-Content -LiteralPath $script:M365LegacySettingsFile -Encoding UTF8
+        $s = Get-M365ReportSettings
+        $s.LastDirectory | Should -Be ''
+        $s.NasPath | Should -Be ''
+    }
+    It 'bicimi gecersiz ayar degerleri yok sayilir, gecerliler kalir' {
+        Mock Write-Host { }
+        $null = New-Item -ItemType Directory -Force -Path $script:M365SettingsDir
+        '{"LastDirectory":"goreli\\klasor","NasPath":"C:\\yerel"}' | Set-Content -LiteralPath $script:M365SettingsFile -Encoding UTF8
+        $s = Get-M365ReportSettings
+        $s.LastDirectory | Should -Be ''
+        $s.NasPath | Should -Be ''
+        '{"LastDirectory":"\\\\nas01\\raporlar\\2026","NasPath":"\\\\nas01\\raporlar"}' | Set-Content -LiteralPath $script:M365SettingsFile -Encoding UTF8
+        $s = Get-M365ReportSettings
+        $s.LastDirectory | Should -Be '\\nas01\raporlar\2026'
+        $s.NasPath | Should -Be '\\nas01\raporlar'
+    }
+    It 'UNC sunucu adini cozer: <Path>' -ForEach @(
+        @{ Path = '\\nas01\raporlar'; Expected = 'nas01' }
+        @{ Path = '//nas01/raporlar'; Expected = 'nas01' }
+        @{ Path = '\\?\UNC\nas01\raporlar'; Expected = 'nas01' }
+        @{ Path = '\\.\UNC\nas01.contoso.com\r'; Expected = 'nas01.contoso.com' }
+        @{ Path = '\\?\GLOBALROOT\Device\x'; Expected = 'GLOBALROOT' }
+        @{ Path = '\\?\C:\Raporlar'; Expected = $null }
+        @{ Path = 'C:\Raporlar'; Expected = $null }
+        @{ Path = ''; Expected = $null }
+    ) {
+        Get-M365UncHost $Path | Should -Be $Expected
+    }
+    It 'izin listesi yoksa her UNC sunucusuna izin verilir (bugunku davranis)' {
+        Test-M365UncHostAllowed '\\herhangi\pay' | Should -BeTrue
+    }
+    It 'izin listesi varsa yalnizca listedeki sunucular gecer (buyuk/kucuk harf duyarsiz)' {
+        $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01; NAS02.contoso.com, \\nas03'
+        Test-M365UncHostAllowed '\\NAS01\raporlar' | Should -BeTrue
+        Test-M365UncHostAllowed '\\nas02.contoso.com\r' | Should -BeTrue
+        Test-M365UncHostAllowed '\\nas03\r' | Should -BeTrue
+        Test-M365UncHostAllowed '\\?\UNC\nas01\r' | Should -BeTrue
+        Test-M365UncHostAllowed '\\saldirgan\pay' | Should -BeFalse
+        Test-M365UncHostAllowed '\\nas01.saldirgan.com\pay' | Should -BeFalse
+        Test-M365UncHostAllowed 'C:\Raporlar' | Should -BeTrue
+    }
+
+    Context 'Resolve-M365OutputDirectory' {
+        BeforeEach {
+            Mock Get-M365InteractiveUser { [pscustomobject]@{ Name = 'PC\yonetici'; Sid = 'S-1-5-21-9'; Desktop = $script:Desk54; Documents = $script:Desk54; Downloads = $script:Desk54 } }
+            Mock Write-Host { }
+            Mock Save-M365ReportSettings { }
+            Mock Initialize-M365ReportDirectory { }
+            Mock Test-M365WritableDirectory { $true }
+        }
+        It 'listede olmayan -OutputDirectory UNC hedefine baglanmadan Masaustune doner' {
+            $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01'
+            (Resolve-M365OutputDirectory -OutputDirectory '\\saldirgan\pay' -NoPrompt).Path | Should -Be $script:Desk54
+            Should -Invoke Test-M365WritableDirectory -Times 0 -Exactly -ParameterFilter { $Path -like '\\saldirgan*' }
+            Should -Invoke Initialize-M365ReportDirectory -Times 0 -Exactly -ParameterFilter { $Path -like '\\saldirgan*' }
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*M365_REPORT_ALLOWED_UNC_HOSTS*' }
+        }
+        It 'listede olmayan M365_REPORT_DIR UNC hedefi de engellenir' {
+            $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01'
+            $env:M365_REPORT_DIR = '\\saldirgan\pay'
+            (Resolve-M365OutputDirectory -NoPrompt).Path | Should -Be $script:Desk54
+            Should -Invoke Test-M365WritableDirectory -Times 0 -Exactly -ParameterFilter { $Path -like '\\saldirgan*' }
+        }
+        It 'listedeki UNC hedefi kullanilir' {
+            $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01'
+            (Resolve-M365OutputDirectory -OutputDirectory '\\nas01\raporlar' -NoPrompt).Path | Should -Be '\\nas01\raporlar'
+        }
+        It 'menude listede olmayan "Son kullanilan" UNC hedefine baglanilmaz' -Skip:(-not [Environment]::UserInteractive) {
+            $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01'
+            Mock Get-M365ReportSettings { @{ LastDirectory = '\\saldirgan\pay'; NasPath = '' } }
+            Mock Read-Host { '7' }
+            (Resolve-M365OutputDirectory).Path | Should -Be $script:Desk54
+            Should -Invoke Test-M365WritableDirectory -Times 0 -Exactly -ParameterFilter { $Path -like '\\saldirgan*' }
+        }
+        It 'menude engellenen NAS yolu ayar dosyasina kaydedilmez' -Skip:(-not [Environment]::UserInteractive) {
+            $env:M365_REPORT_ALLOWED_UNC_HOSTS = 'nas01'
+            Mock Get-M365ReportSettings { @{ LastDirectory = ''; NasPath = '' } }
+            Mock Read-Host { '5' } -ParameterFilter { $Prompt -like 'Se*' }
+            Mock Read-Host { '\\saldirgan\pay' } -ParameterFilter { $Prompt -like 'NAS*' }
+            (Resolve-M365OutputDirectory).Path | Should -Be $script:Desk54
+            Should -Invoke Save-M365ReportSettings -Times 0 -Exactly -ParameterFilter { $Settings.NasPath -like '\\saldirgan*' -or $Settings.LastDirectory -like '\\saldirgan*' }
+        }
+        It 'eski ortak ayar dosyasi varsa ve yenisi yoksa menude bir kez bilgi verir' -Skip:(-not [Environment]::UserInteractive) {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:M365LegacySettingsFile)
+            '{}' | Set-Content -LiteralPath $script:M365LegacySettingsFile -Encoding UTF8
+            Mock Read-Host { '1' }
+            $null = Resolve-M365OutputDirectory
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*ProgramData*' }
+        }
+        It 'yeni ayar dosyasi varsa eski dosya icin bilgi vermez' -Skip:(-not [Environment]::UserInteractive) {
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $script:M365LegacySettingsFile), $script:M365SettingsDir
+            '{}' | Set-Content -LiteralPath $script:M365LegacySettingsFile -Encoding UTF8
+            '{}' | Set-Content -LiteralPath $script:M365SettingsFile -Encoding UTF8
+            Mock Read-Host { '1' }
+            $null = Resolve-M365OutputDirectory
+            Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { "$Object" -like '*ProgramData*' }
+        }
+    }
+}
