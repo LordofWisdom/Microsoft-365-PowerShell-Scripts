@@ -731,8 +731,6 @@ function Get-M365PropValue {
     return $null
 }
 
-# Noktali yoldan guvenli ozellik okuma: 'Internal.properties.creator.displayName'
-# Eksik ara nesne / dizi indeksi StrictMode'da hata vermez, $null doner.
 # Grup turu (Learn: groups-overview). Yalnizca mailEnabled/securityEnabled'a bakmak yetmez:
 # dagitim listesi de mailEnabled=true, securityEnabled=false'tur; Microsoft 365 grubunu
 # groupTypes icindeki 'Unified' ayirir (D-034).
@@ -747,6 +745,42 @@ function Get-M365GroupKind {
     return 'Unknown'
 }
 
+# Power Platform DLP ilkesinin kapsami. Get-AdminDlpPolicy nesnesinde kapsam FilterType
+# (include / exclude; filtre yoksa bos) ve Environments (id, name, type) alanlarindadir (D-035).
+function Get-M365DlpPolicyScope {
+    param($Policy)
+    $filter = [string](Get-M365PropValue $Policy 'FilterType')
+    $environments = @(Get-M365PropValue $Policy 'Environments' | Where-Object { $null -ne $_ })
+    $names = @($environments | ForEach-Object { [string](Get-M365PropValue $_ 'name') } | Where-Object { $_ })
+    $kind = switch ($filter) {
+        'include' { 'Include' }
+        'exclude' { 'Exclude' }
+        ''        { if ($environments.Count -eq 0) { 'All' } else { 'Unknown' } }
+        default   { 'Unknown' }
+    }
+    $label = switch ($kind) {
+        'All'     { 'Tüm ortamlar' }
+        'Include' { 'Yalnızca seçili ortamlar' }
+        'Exclude' { 'Seçili ortamlar hariç tümü' }
+        default   { 'Bilinmiyor' }
+    }
+    return [pscustomobject]@{ Kind = $kind; Label = $label; Environments = $names }
+}
+
+# Ilke bu ortami kapsiyor mu? Kapsam anlasilamazsa $null doner.
+function Test-M365DlpPolicyApplies {
+    param($Policy, [string]$EnvironmentName)
+    $scope = Get-M365DlpPolicyScope $Policy
+    switch ($scope.Kind) {
+        'All'     { return $true }
+        'Include' { return ($scope.Environments -contains $EnvironmentName) }
+        'Exclude' { return ($scope.Environments -notcontains $EnvironmentName) }
+    }
+    return $null
+}
+
+# Noktali yoldan guvenli ozellik okuma: 'Internal.properties.creator.displayName'
+# Eksik ara nesne / dizi indeksi StrictMode'da hata vermez, $null doner.
 function Get-M365PropPath {
     param($Row, [string]$Path)
     $cur = $Row

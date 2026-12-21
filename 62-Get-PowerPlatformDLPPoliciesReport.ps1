@@ -68,16 +68,19 @@ try {
     Write-Host "Found $($policies.Count) DLP policy/policies.`n" -ForegroundColor Green
 
     foreach ($policy in $policies) {
-        $rules = @(Get-M365PropValue $policy 'Rules' | Where-Object { $null -ne $_ })
+        $scope = Get-M365DlpPolicyScope $policy
 
         $script:Results += [PSCustomObject]@{
             PolicyName = Get-M365PropValue $policy 'DisplayName'
             PolicyId = Get-M365PropValue $policy 'PolicyName'
-            EnvironmentType = Get-M365PropValue $policy 'EnvironmentType'
-            RuleCount = $rules.Count
+            Scope = $scope.Label
+            Environments = $scope.Environments -join '; '
+            BusinessCount = @(Get-M365PropValue $policy 'BusinessDataGroup' | Where-Object { $null -ne $_ }).Count
+            NonBusinessCount = @(Get-M365PropValue $policy 'NonBusinessDataGroup' | Where-Object { $null -ne $_ }).Count
+            BlockedCount = @(Get-M365PropValue $policy 'BlockedGroup' | Where-Object { $null -ne $_ }).Count
             CreatedTime = Get-M365PropValue $policy 'CreatedTime'
             LastModifiedTime = Get-M365PropValue $policy 'LastModifiedTime'
-            Description = Get-M365PropValue $policy 'Description'
+            LastModifiedBy = Get-M365PropPath $policy 'LastModifiedBy.displayName'
         }
     }
 }
@@ -88,43 +91,47 @@ catch {
 }
 
 if ($script:Results.Count -gt 0) {
-    $tenantLevel = @($script:Results | Where-Object { -not $_.EnvironmentType -or $_.EnvironmentType -eq 'AllEnvironments' }).Count
+    $tenantLevel = @($script:Results | Where-Object { $_.Scope -eq 'Tüm ortamlar' }).Count
     $envLevel = $script:Results.Count - $tenantLevel
-    $totalRules = ($script:Results | Measure-Object -Property RuleCount -Sum).Sum
+    $blockingPolicies = @($script:Results | Where-Object { $_.BlockedCount -gt 0 }).Count
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Power Platform DLP Summary:" -ForegroundColor Green
     Write-Host "  Total Policies: $($script:Results.Count)" -ForegroundColor White
     Write-Host "  Tenant-level: $tenantLevel" -ForegroundColor White
-    Write-Host "  Environment-level: $envLevel" -ForegroundColor White
-    Write-Host "  Total Rules: $totalRules" -ForegroundColor White
+    Write-Host "  Limited to / excluding environments: $envLevel" -ForegroundColor White
+    Write-Host "  Policies blocking connectors: $blockingPolicies" -ForegroundColor White
 
     $dlpCols = @(
         @{ Name='PolicyName'; Label='İlke adı' },
         @{ Name='PolicyId'; Label='İlke kimliği' },
-        @{ Name='EnvironmentType'; Label='Ortam türü' },
-        @{ Name='RuleCount'; Label='Kural sayısı' },
+        @{ Name='Scope'; Label='Kapsam' },
+        @{ Name='Environments'; Label='Ortam kimlikleri' },
+        @{ Name='BusinessCount'; Label='İş bağlayıcısı' },
+        @{ Name='NonBusinessCount'; Label='İş dışı bağlayıcı' },
+        @{ Name='BlockedCount'; Label='Engellenen bağlayıcı' },
         @{ Name='CreatedTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedTime'; Label='Son değişiklik' },
-        @{ Name='Description'; Label='Açıklama' }
+        @{ Name='LastModifiedBy'; Label='Değiştiren' }
     )
     $dlpSummary = @(
         @{ Label='İlke'; Value=$script:Results.Count },
-        @{ Label='Kiracı düzeyi'; Value=$tenantLevel; Tone='info' },
-        @{ Label='Ortam düzeyi'; Value=$envLevel; Tone='info' },
-        @{ Label='Kural'; Value=$totalRules; Tone='info' }
+        @{ Label='Tüm ortamlar'; Value=$tenantLevel; Tone='info' },
+        @{ Label='Ortam filtreli'; Value=$envLevel; Tone='info' },
+        @{ Label='Bağlayıcı engelleyen'; Value=$blockingPolicies; Tone='info' }
     )
     $dlpNotes = @(
         'DLP ilkeleri iş ve iş dışı bağlayıcıları sınıflandırır; kurumsal veri koruma politikasına göre düzenli gözden geçirin.',
-        'Ortam düzeyi ilkeler yalnızca ilgili ortamı kapsar; kiracı düzeyi ilkeler tüm ortamlara uygulanır.'
+        'Kapsam ilkenin ortam filtresinden okunur: filtre yoksa tüm ortamlar; "hariç tümü" ilkelerinde listelenen ortamlar korunmaz.',
+        'Bağlayıcı sayıları ilkede açıkça listelenenlerdir; varsayılan grupta kalan ve hiç taşınmamış yeni bağlayıcılar Microsoft yanıtında yer almaz.'
     )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Power Platform DLP İlkeleri Raporu' `
-        -Subtitle 'Veri kaybı önleme ilkeleri ve kural sayıları' `
+        -Subtitle 'Veri kaybı önleme ilkeleri, kapsamları ve bağlayıcı grupları' `
         -BaseName 'PowerPlatform_DLP' `
         -Columns $dlpCols -Summary $dlpSummary -Notes $dlpNotes `
-        -BadgeRules @{ RuleCount = @{ '0' = 'warn' } } `
+        -BadgeRules @{ Scope = @{ 'Bilinmiyor' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

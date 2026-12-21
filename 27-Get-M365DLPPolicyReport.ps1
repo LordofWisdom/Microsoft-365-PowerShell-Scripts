@@ -186,6 +186,10 @@ try {
         Write-Host "`nRetrieving DLP policy match incidents..." -ForegroundColor Cyan
 
         try {
+            # Learn: Get-DlpDetailReport kullanimdan kaldirildi; yerine Export-ActivityExplorerData.
+            if (-not (Get-Command -Name 'Get-DlpDetailReport' -ErrorAction SilentlyContinue)) {
+                throw 'Microsoft bu cmdlet''i kullanımdan kaldırdı. DLP olayları için Purview Etkinlik gezginini veya Export-ActivityExplorerData cmdlet''ini kullanın.'
+            }
             $incidents = @(Invoke-M365Read -Source 'DLP olay ayrıntıları (Get-DlpDetailReport)' -Failed ([ref]$incidentsFailed) -ScriptBlock { Get-DlpDetailReport -StartDate $IncidentStartDate -EndDate (Get-Date) })
             $incidentCount = $incidents.Count
 
@@ -194,16 +198,16 @@ try {
 
                 foreach ($incident in $incidents) {
                     $script:Results += [PSCustomObject]@{
-                        PolicyName = Get-M365PropValue $incident 'PolicyName'
-                        RuleName = Get-M365PropValue $incident 'RuleName'
+                        PolicyName = Get-M365PropValue $incident 'DLPPolicy'
+                        EventType = Get-M365PropValue $incident 'EventType'
                         IncidentDate = Get-M365PropValue $incident 'Date'
-                        User = Get-M365PropValue $incident 'User'
-                        Workloads = Get-M365PropValue $incident 'Workload'
-                        FileName = Get-M365PropValue $incident 'FileName'
+                        User = Get-M365PropValue $incident 'Actor'
+                        Workloads = Get-M365PropValue $incident 'Source'
+                        FileName = Get-M365PropValue $incident 'Title'
                         Location = Get-M365PropValue $incident 'Location'
-                        SensitiveInfoTypes = Get-M365PropValue $incident 'SensitiveType'
+                        SensitiveInfoTypes = Get-M365PropValue $incident 'SensitiveInformationType'
                         Actions = Get-M365PropValue $incident 'Action'
-                        IncidentId = Get-M365PropValue $incident 'IncidentId'
+                        IncidentId = Get-M365PropValue $incident 'ObjectId'
                     }
                 }
             }
@@ -259,12 +263,12 @@ if ($script:Results.Count -gt 0) {
         @{ Name='WhenChanged'; Label='Son değişiklik' },
         @{ Name='Comment'; Label='Açıklama' },
         @{ Name='PolicyGuid'; Label='İlke kimliği' },
-        @{ Name='RuleName'; Label='Kural' },
+        @{ Name='EventType'; Label='Olay türü' },
         @{ Name='IncidentDate'; Label='Olay tarihi' },
         @{ Name='User'; Label='Kullanıcı' },
-        @{ Name='FileName'; Label='Dosya' },
+        @{ Name='FileName'; Label='Dosya / konu' },
         @{ Name='Location'; Label='Konum' },
-        @{ Name='IncidentId'; Label='Olay kimliği' }
+        @{ Name='IncidentId'; Label='Nesne kimliği' }
     )
     $dlpSummary = @(
         @{ Label='İlke'; Value=$policyTotal },
