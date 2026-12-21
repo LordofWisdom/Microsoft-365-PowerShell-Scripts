@@ -171,7 +171,7 @@ try {
             }
         }
         catch {
-            Write-Host "Storage metrics unavailable.`n" -ForegroundColor Yellow
+            Add-M365ReadError -Source 'Depolama kullanım raporu (Graph reports)' -Message $_.Exception.Message
         }
     }
 

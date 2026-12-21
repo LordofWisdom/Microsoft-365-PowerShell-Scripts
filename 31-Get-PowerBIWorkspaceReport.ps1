@@ -113,42 +113,54 @@ try {
         if ($isPremium) { $premiumCount++ }
 
         # Get datasets if requested
-        $datasetCount = 0
+        $datasetCount = $null
         $datasetNames = "Not Retrieved"
         if ($IncludeDatasets) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $datasets = @(Invoke-M365Read -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -ScriptBlock { Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId })
-                if ($datasets.Count -gt 0) {
+                $readFailed = $false
+                $datasets = @(Invoke-M365Read -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -Failed ([ref]$readFailed) -ScriptBlock { Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId })
+                if ($readFailed) {
+                    $datasetNames = 'Okunamadı'
+                }
+                elseif ($datasets.Count -gt 0) {
                     $datasetCount = $datasets.Count
                     $datasetNames = ($datasets | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "
                 }
                 else {
+                    $datasetCount = 0
                     $datasetNames = "None"
                 }
             }
             catch {
-                $datasetNames = "Error"
+                $datasetNames = 'Okunamadı'
+                Add-M365ReadError -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -Message $_.Exception.Message
             }
         }
 
         # Get reports if requested
-        $reportCount = 0
+        $reportCount = $null
         $reportNames = "Not Retrieved"
         if ($IncludeReports) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $reports = @(Invoke-M365Read -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -ScriptBlock { Get-PowerBIReport -Scope Organization -WorkspaceId $wsId })
-                if ($reports.Count -gt 0) {
+                $readFailed = $false
+                $reports = @(Invoke-M365Read -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -Failed ([ref]$readFailed) -ScriptBlock { Get-PowerBIReport -Scope Organization -WorkspaceId $wsId })
+                if ($readFailed) {
+                    $reportNames = 'Okunamadı'
+                }
+                elseif ($reports.Count -gt 0) {
                     $reportCount = $reports.Count
                     $reportNames = ($reports | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "
                 }
                 else {
+                    $reportCount = 0
                     $reportNames = "None"
                 }
             }
             catch {
-                $reportNames = "Error"
+                $reportNames = 'Okunamadı'
+                Add-M365ReadError -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -Message $_.Exception.Message
             }
         }
 

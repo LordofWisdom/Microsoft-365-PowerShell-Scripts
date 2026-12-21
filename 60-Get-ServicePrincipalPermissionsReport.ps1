@@ -137,7 +137,7 @@ try {
             }
         }
 
-        $appRoleCount = 0
+        $appRoleCount = $null
         if ($IncludeAppRoles) {
             try {
                 $roleUri = "https://graph.microsoft.com/v1.0/servicePrincipals/$spObjectId/appRoleAssignments"
@@ -145,7 +145,7 @@ try {
                 $appRoleCount = $appRoles.Count
             }
             catch {
-                $appRoleCount = 0
+                Add-M365ReadError -Source 'Uygulama rolü atamaları (appRoleAssignments)' -Message $_.Exception.Message
             }
         }
 

@@ -165,7 +165,7 @@ try {
             $results += $obj
         }
         catch {
-            Write-Warning "Error retrieving configuration for $($mailbox.DisplayName): $_"
+            Add-M365ReadError -Source 'Takvim işleme ayarları (rapora eklenemeyen oda)' -Message "$($mailbox.DisplayName): $($_.Exception.Message)"
         }
     }
     

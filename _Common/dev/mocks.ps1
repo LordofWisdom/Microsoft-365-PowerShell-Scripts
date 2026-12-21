@@ -44,6 +44,7 @@ function Get-MgOrganization {
 # --- Lisans SKU'lari -----------------------------------------------------------
 function Get-MgSubscribedSku {
     param([switch]$All, $ErrorAction)
+    Assert-MockItemRead 'Get-MgSubscribedSku'
     # M365_MOCK_SINGLE_SKU=1: tek SKU'lu kiraci (tek nesne doner; StrictMode .Count sinamasi)
     $skus = @(
         [pscustomobject]@{
@@ -112,8 +113,14 @@ function ConvertFrom-MockFilterLiteral {
     return $null
 }
 
+# $env:M365_MOCK_ITEM_READ_FAIL = 'Get-TeamUser,Get-MgApplicationOwner' -> bu okumalar yetki hatasi verir.
+function Assert-MockItemRead([string]$Name) {
+    if (@(([string]$env:M365_MOCK_ITEM_READ_FAIL) -split ',') -contains $Name) { throw "Mock: $Name icin yetki yok (Forbidden)." }
+}
+
 function Get-MgUser {
     param($UserId, $Filter, $ConsistencyLevel, $CountVariable, [switch]$All, $Property, $Top, $ErrorAction)
+    if ($UserId) { Assert-MockItemRead 'Get-MgUser' }
     Assert-MockFilterSyntax $Filter
     $allUsers = @(
         New-MockUser -Id '1' -Name 'Ayşe Yılmaz' -Upn 'ayse@contoso.com' -Enabled $true `
@@ -143,6 +150,7 @@ function Get-MgUser {
     if ($UserId) {
         return @($allUsers | Where-Object { $_.Id -eq $UserId -or $_.UserPrincipalName -eq $UserId })
     }
+    if ($Filter -match "userType eq 'Guest'") { return @($allUsers | Where-Object { $_.UserType -eq 'Guest' }) }
     return $allUsers
 }
 
@@ -173,6 +181,7 @@ function Get-MgDirectoryRole {
 # Gercek SDK'da Principal bir directoryObject'tir; ayrintilar AdditionalProperties sozlugundedir.
 function Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance {
     param([switch]$All, $Filter, $ExpandProperty, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance'
     @(
         [pscustomobject]@{
             Id = 'elig-1'; PrincipalId = '2'; RoleDefinitionId = '62e90394-69f5-4237-9190-012177145e10'
@@ -190,6 +199,7 @@ function Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance {
 }
 function Get-MgDirectoryRoleMember {
     param($DirectoryRoleId, [switch]$All, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgDirectoryRoleMember'
     if ($DirectoryRoleId -eq 'role1') {
         @(
             [pscustomobject]@{ Id = '1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user' } },
@@ -212,10 +222,12 @@ function Get-MgGroupSetting {
 }
 function Get-MgGroupLifecyclePolicy {
     param($GroupLifecyclePolicyId, [switch]$All, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgGroupLifecyclePolicy'
     @([pscustomobject]@{ Id = 'glp-1'; GroupLifetimeInDays = 180; ManagedGroupTypes = 'All'; AlternateNotificationEmails = 'it@contoso.com' })
 }
 function Get-MgUserMemberOf {
     param($UserId, [switch]$All, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgUserMemberOf'
     if ($UserId -eq 'g1') {
         return @([pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; '@odata.type' = '#microsoft.graph.group' })
     }
@@ -233,6 +245,7 @@ function Get-MgGroupOwner {
 # --- B2B / Identity Protection --------------------------------------------------
 function Get-MgPolicyAuthorizationPolicy {
     param($Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgPolicyAuthorizationPolicy'
     [pscustomobject]@{
         GuestUserRoleId = '2af84b1e-32c8-42b7-82bc-daa82404023b'
         AllowInvitesFrom = 'everyone'
@@ -248,6 +261,7 @@ function Get-MgPolicyCrossTenantAccessPolicyDefault {
 }
 function Get-MgRiskyUser {
     param([switch]$All, $Filter, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgRiskyUser'
     if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'Your tenant is not licensed for this feature (Entra ID P2).' }
     @(
         [pscustomobject]@{ UserDisplayName = 'Ayşe Yılmaz'; UserPrincipalName = 'ayse@contoso.com'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskDetail = 'none'; RiskLastUpdatedDateTime = (Get-Date).AddDays(-1) },
@@ -256,6 +270,7 @@ function Get-MgRiskyUser {
 }
 function Get-MgRiskDetection {
     param([switch]$All, $Filter, $Property, $ErrorAction)
+    Assert-MockItemRead 'Get-MgRiskDetection'
     @(
         [pscustomobject]@{ RiskEventType = 'unlikelyTravel'; RiskState = 'atRisk'; RiskLevel = 'high'; UserPrincipalName = 'ayse@contoso.com'; DetectionTimingType = 'offline'; AdditionalInfo = 'Beklenmedik konum'; DetectedDateTime = (Get-Date).AddDays(-2); Location = [pscustomobject]@{ City = 'İstanbul' }; IpAddress = '203.0.113.5'; Source = 'IdentityProtection' },
         [pscustomobject]@{ RiskEventType = 'anonymizedIPAddress'; RiskState = 'dismissed'; RiskLevel = 'low'; UserPrincipalName = 'mehmet@contoso.com'; DetectionTimingType = 'realtime'; AdditionalInfo = ''; DetectedDateTime = (Get-Date).AddDays(-4); Location = $null; IpAddress = '198.51.100.9'; Source = 'IdentityProtection' }
@@ -372,6 +387,7 @@ function Disconnect-ExchangeOnline { param([switch]$Confirm, $ErrorAction) }
 function Get-ConnectionInformation { param($ErrorAction) @() }
 function Get-JournalRule {
     param($ErrorAction)
+    Assert-MockItemRead 'Get-JournalRule'
     @([pscustomobject]@{ Name = 'Kurumsal Günlük'; Enabled = $true; Scope = 'Global'; Recipient = 'journal@contoso.com'; JournalEmailAddress = 'journal@contoso.com'; FullReport = $false; LawfulInterception = $false; ExpiryDate = $null; Identity = 'jr1' })
 }
 function Get-MessageTrace {
@@ -440,6 +456,7 @@ function Get-Mailbox {
 }
 function Get-AcceptedDomain {
     param($ErrorAction)
+    Assert-MockItemRead 'Get-AcceptedDomain'
     @(
         [pscustomobject]@{ DomainName = 'contoso.com'; DomainType = 'Authoritative'; Default = $true },
         [pscustomobject]@{ DomainName = 'contoso.com.tr'; DomainType = 'Authoritative'; Default = $false },
@@ -537,6 +554,7 @@ function Get-Place {
 }
 function Get-CalendarProcessing {
     param($Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-CalendarProcessing'
     [pscustomobject]@{
         AutomateProcessing = 'AutoAccept'; AllowConflicts = $false; BookingWindowInDays = 180
         MaximumDurationInMinutes = 1440; ResourceDelegates = @('ayse@contoso.com')
@@ -618,6 +636,7 @@ function Search-UnifiedAuditLog {
 }
 function Get-MailboxPermission {
     param($Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-MailboxPermission'
     @([pscustomobject]@{ User = 'delege@contoso.com'; AccessRights = @('FullAccess'); IsInherited = $false; Deny = $false })
 }
 function Get-RecipientPermission {
@@ -645,6 +664,7 @@ function Get-InboxRule {
 }
 function Get-MailboxStatistics {
     param($Identity, [switch]$Archive, $ErrorAction)
+    Assert-MockItemRead 'Get-MailboxStatistics'
     [pscustomobject]@{
         TotalItemSize        = '1.234 GB (1,325,000,000 bytes)'
         TotalDeletedItemSize = '12 MB (12,582,912 bytes)'
@@ -712,6 +732,7 @@ function New-MockPpApp {
 }
 function Get-AdminPowerApp {
     param($EnvironmentName, $ErrorAction)
+    Assert-MockItemRead 'Get-AdminPowerApp'
     @(
         New-MockPpApp -Name 'İzin Talep' -AppName 'app-izin' -Env $EnvironmentName -AppType 'Canvas' -Published $true
         New-MockPpApp -Name 'Satış Panosu' -AppName 'app-satis' -Env $EnvironmentName -AppType 'ModelDriven' -Published $false
@@ -744,6 +765,7 @@ function New-MockPpFlow {
 }
 function Get-AdminFlow {
     param($EnvironmentName, $ErrorAction)
+    Assert-MockItemRead 'Get-AdminFlow'
     @(
         New-MockPpFlow -Name 'Günlük rapor' -FlowName 'flow-gunluk' -Env $EnvironmentName -Enabled $true -State 'Started'
         New-MockPpFlow -Name 'Eski aktarım' -FlowName 'flow-eski' -Env $EnvironmentName -Enabled $false -State 'Stopped'
@@ -751,10 +773,12 @@ function Get-AdminFlow {
 }
 function Get-AdminPowerAppConnector {
     param($EnvironmentName, $ErrorAction)
+    Assert-MockItemRead 'Get-AdminPowerAppConnector'
     @([pscustomobject]@{ Name = 'shared_office365'; DisplayName = 'Office 365 Outlook' })
 }
 function Get-AdminDlpPolicy {
     param($EnvironmentName, $PolicyName, $ErrorAction)
+    Assert-MockItemRead 'Get-AdminDlpPolicy'
     @(
         [pscustomobject]@{
             DisplayName = 'Kurumsal DLP'; PolicyName = 'dlp-tenant-1'; EnvironmentType = 'AllEnvironments'
@@ -770,6 +794,7 @@ function Get-AdminDlpPolicy {
 }
 function Get-AdminPowerAppRoleAssignment {
     param($AppName, $EnvironmentName, $ErrorAction)
+    Assert-MockItemRead 'Get-AdminPowerAppRoleAssignment'
     @(
         [pscustomobject]@{ PrincipalDisplayName = 'Ayşe Yılmaz' }
         [pscustomobject]@{ PrincipalDisplayName = 'Mehmet Demir' }
@@ -804,10 +829,12 @@ function Get-PowerBIWorkspace {
 }
 function Get-PowerBIDataset {
     param($Scope, $WorkspaceId, $ErrorAction)
+    Assert-MockItemRead 'Get-PowerBIDataset'
     @([pscustomobject]@{ Name = 'Satış Veri Kümesi' }, [pscustomobject]@{ Name = 'Finans Veri Kümesi' })
 }
 function Get-PowerBIReport {
     param($Scope, $WorkspaceId, $ErrorAction)
+    Assert-MockItemRead 'Get-PowerBIReport'
     @([pscustomobject]@{ Name = 'Aylık Satış Raporu' })
 }
 
@@ -833,6 +860,7 @@ function Get-DlpCompliancePolicy {
 }
 function Get-DlpComplianceRule {
     param($Policy, $Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-DlpComplianceRule'
     if ($Policy -eq 'Müşteri Verisi Koruması') {
         return @([pscustomobject]@{
             Name = 'Kredi Kartı Kuralı'
@@ -844,6 +872,7 @@ function Get-DlpComplianceRule {
 }
 function Get-DlpDetailReport {
     param($StartDate, $EndDate, $ErrorAction)
+    Assert-MockItemRead 'Get-DlpDetailReport'
     @(
         [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-1); User = 'ayse@contoso.com'; Workload = 'Exchange'; FileName = 'musteri.xlsx'; Location = 'E-posta'; SensitiveType = 'Kredi Kartı Numarası'; Action = 'BlockAccess'; IncidentId = 'inc-1' },
         [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-2); User = 'mehmet@contoso.com'; Workload = 'SharePoint'; FileName = 'liste.docx'; Location = 'SharePoint'; SensitiveType = 'Türkiye Kimlik Numarası'; Action = 'NotifyUser'; IncidentId = 'inc-2' }
@@ -870,10 +899,12 @@ function Get-RetentionCompliancePolicy {
 }
 function Get-RetentionComplianceRule {
     param($Policy, $Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-RetentionComplianceRule'
     @([pscustomobject]@{ Name = 'Saklama Kuralı'; RetentionDuration = '7 yıl'; RetentionComplianceAction = 'Keep' })
 }
 function Get-ComplianceTag {
     param($ErrorAction)
+    Assert-MockItemRead 'Get-ComplianceTag'
     @(
         [pscustomobject]@{ Name = 'Gizli'; RetentionDuration = '5 yıl'; RetentionAction = 'KeepAndDelete'; CreatedBy = 'admin@contoso.com'; WhenCreatedUTC = (Get-Date).AddDays(-200); WhenChangedUTC = (Get-Date).AddDays(-30) },
         [pscustomobject]@{ Name = 'Genel'; RetentionDuration = '1 yıl'; RetentionAction = 'Delete'; CreatedBy = 'admin@contoso.com'; WhenCreatedUTC = (Get-Date).AddDays(-150); WhenChangedUTC = (Get-Date).AddDays(-20) }
@@ -888,14 +919,17 @@ function Get-ComplianceCase {
 }
 function Get-ComplianceCaseMember {
     param($Case, $ErrorAction)
+    Assert-MockItemRead 'Get-ComplianceCaseMember'
     @([pscustomobject]@{ Name = 'admin@contoso.com' }, [pscustomobject]@{ Name = 'avukat@contoso.com' })
 }
 function Get-ComplianceSearch {
     param($Case, $Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-ComplianceSearch'
     @([pscustomobject]@{ Name = 'Arama-1' })
 }
 function Get-CaseHoldPolicy {
     param($Case, $ErrorAction)
+    Assert-MockItemRead 'Get-CaseHoldPolicy'
     @([pscustomobject]@{ Name = 'Bekletme-1' })
 }
 function Get-Label {
@@ -926,6 +960,7 @@ function Get-Label {
 }
 function Get-LabelPolicy {
     param($Identity, $ErrorAction)
+    Assert-MockItemRead 'Get-LabelPolicy'
     @([pscustomobject]@{ Name = 'Kurumsal Etiket İlkesi'; Labels = @('label-1', 'label-2') })
 }
 
@@ -942,6 +977,7 @@ function Get-Team {
 }
 function Get-TeamChannel {
     param($GroupId, $ErrorAction)
+    Assert-MockItemRead 'Get-TeamChannel'
     if ($env:M365_MOCK_READ_ERRORS -eq '1' -and $GroupId -ne 'team-1') { throw "Team $GroupId : Forbidden (kanal listesi okunamadi)." }
     if ($GroupId -eq 'team-1') {
         return @(
@@ -953,6 +989,7 @@ function Get-TeamChannel {
 }
 function Get-TeamChannelUser {
     param($GroupId, $DisplayName, $ErrorAction)
+    Assert-MockItemRead 'Get-TeamChannelUser'
     @(
         [pscustomobject]@{ User = 'ayse@contoso.com'; Role = 'Owner' },
         [pscustomobject]@{ User = 'mehmet@contoso.com'; Role = 'Member' }
@@ -960,6 +997,7 @@ function Get-TeamChannelUser {
 }
 function Get-CsTenantFederationConfiguration {
     param($ErrorAction)
+    Assert-MockItemRead 'Get-CsTenantFederationConfiguration'
     [pscustomobject]@{
         AllowFederatedUsers = $true
         AllowedDomains = [pscustomobject]@{ AllowedDomain = @([pscustomobject]@{ Domain = 'partner.com' }, [pscustomobject]@{ Domain = 'example.org' }) }
@@ -968,6 +1006,7 @@ function Get-CsTenantFederationConfiguration {
 }
 function Get-CsTeamsMeetingPolicy {
     param($ErrorAction)
+    Assert-MockItemRead 'Get-CsTeamsMeetingPolicy'
     @(
         [pscustomobject]@{ Identity = 'Global'; Description = 'Varsayılan toplantı ilkesi'; AllowAnonymousUsersToJoinMeeting = $false; AutoAdmittedUsers = 'EveryoneInCompany'; AllowCloudRecording = $true; AllowExternalParticipantGiveRequestControl = $false; AllowTranscription = $true },
         [pscustomobject]@{ Identity = 'Tag:Derslik'; Description = 'Derslik toplantıları'; AllowAnonymousUsersToJoinMeeting = $true; AutoAdmittedUsers = 'Everyone'; AllowCloudRecording = $false; AllowExternalParticipantGiveRequestControl = $true; AllowTranscription = $false }
@@ -1026,6 +1065,7 @@ function Get-CsTeamsGuestCallingConfiguration { param($ErrorAction) [pscustomobj
 function Get-CsTeamsGuestMeetingConfiguration { param($ErrorAction) [pscustomobject]@{ AllowMeetNow = $true } }
 function Get-TeamUser {
     param($GroupId, $Role, $ErrorAction)
+    Assert-MockItemRead 'Get-TeamUser'
     if ($GroupId -eq 'team-1') {
         return @(
             [pscustomobject]@{ User = 'ayse@contoso.com'; Role = 'Owner'; Name = 'Ayşe Yılmaz' },
@@ -1070,6 +1110,7 @@ function Get-MgApplication {
 }
 function Get-MgApplicationOwner {
     param($ApplicationId, $All, $ErrorAction)
+    Assert-MockItemRead 'Get-MgApplicationOwner'
     if ($ApplicationId -eq 'obj-1') {
         return @([pscustomobject]@{ Id = 'owner-1'; AdditionalProperties = @{ userPrincipalName = 'ayse@contoso.com'; displayName = 'Ayşe Yılmaz' } })
     }
@@ -1101,6 +1142,10 @@ function Get-SPOSite {
         New-MockSpoSite -Url 'https://contoso.sharepoint.com/sites/ik' -Title 'İnsan Kaynakları' -Owner '' -Template 'STS#3' -StorageMB 1024 -QuotaMB 25600 -Sharing 'ExternalUserSharingOnly' -Modified (Get-Date).AddDays(-200) -Lock 'Unlock'
         New-MockSpoSite -Url 'https://contoso-my.sharepoint.com/personal/ayse_contoso_com' -Title 'OneDrive - Ayşe' -Owner 'ayse@contoso.com' -Template 'SPSPERS#10' -StorageMB 2048 -QuotaMB 1048576 -Sharing 'Disabled' -Modified (Get-Date).AddDays(-5) -Lock 'Unlock'
     )
+    if ($env:M365_MOCK_EDGE_CASES -eq '1') {
+        $sites += New-MockSpoSite -Url 'https://contoso.sharepoint.com/sites/edge' -Title 'Edge' -Owner 'ayse@contoso.com' -Template 'STS#3' -StorageMB 1 -QuotaMB 25600 -Sharing 'Disabled' -Modified $null -Lock 'Unlock'
+        $sites += New-MockSpoSite -Url 'https://contoso-my.sharepoint.com/personal/edge' -Title 'OneDrive - Edge' -Owner 'ayse@contoso.com' -Template 'SPSPERS#10' -StorageMB 1 -QuotaMB 1024 -Sharing 'Disabled' -Modified $null -Lock 'Unlock'
+    }
     if ($Filter) {
         Assert-MockFilterSyntax $Filter
         # Learn (Get-SPOSite -Filter): Template yalnizca filtredeki tek ozellikse kullanilabilir.
@@ -1151,6 +1196,17 @@ function Get-SPOHubSite {
 # --- Intune ----------------------------------------------------------------------
 function Get-MgDeviceManagementManagedDevice {
     param([switch]$All, $Filter, $Top, $ErrorAction)
+    # M365_MOCK_EDGE_CASES=1: parametre kumesinde olmayan isletim sistemi ve hic esitlenmemis cihaz
+    if ($env:M365_MOCK_EDGE_CASES -eq '1') {
+        [pscustomobject]@{
+            Id = 'dev-9'; DeviceName = 'iPad-EDGE'; UserPrincipalName = 'ayse@contoso.com'
+            ComplianceState = 'compliant'; OperatingSystem = 'iPadOS'; OsVersion = '17.5'
+            Model = 'iPad'; Manufacturer = 'Apple'; SerialNumber = 'SN009'
+            LastSyncDateTime = $null; EnrolledDateTime = (Get-Date).AddDays(-3)
+            ManagementAgent = 'mdm'; IsEncrypted = $true; IsSupervised = $false; JailBroken = $false
+            ManagedDeviceOwnerType = 'company'; DeviceEnrollmentType = 'appleBulkWithUser'
+        }
+    }
     @(
         [pscustomobject]@{
             Id = 'dev-1'; DeviceName = 'PC-AYSE'; UserPrincipalName = 'ayse@contoso.com'
@@ -1186,6 +1242,7 @@ function Get-MgDeviceManagementDeviceConfiguration {
 }
 function Get-MgDeviceManagementDeviceConfigurationAssignment {
     param($DeviceConfigurationId, [switch]$All, $ErrorAction)
+    Assert-MockItemRead 'Get-MgDeviceManagementDeviceConfigurationAssignment'
     if ($DeviceConfigurationId -eq 'cfg-1') {
         return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; GroupId = $null } })
     }
@@ -1242,6 +1299,7 @@ function Get-MgReportAuthenticationMethodUserRegistrationDetail {
 }
 function Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState {
     param($ManagedDeviceId, [switch]$All, $ErrorAction)
+    Assert-MockItemRead 'Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState'
     if ($ManagedDeviceId -eq 'dev-1') {
         return @([pscustomobject]@{ ThreatName = 'Trojan:Win32/Örnek'; Severity = 'high'; Status = 'active' })
     }

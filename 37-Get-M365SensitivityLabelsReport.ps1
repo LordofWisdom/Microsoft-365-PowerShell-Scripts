@@ -68,11 +68,12 @@ catch {
 
 $script:Results = @()
 $labelTotal = 0
+$policiesFailed = $false
 
 try {
     $labels = @(Get-Label -ErrorAction Stop)
     $labelTotal = $labels.Count
-    $labelPolicies = @(Invoke-M365Read -Source 'Duyarlılık etiketi ilkeleri (Get-LabelPolicy)' -ScriptBlock { Get-LabelPolicy })
+    $labelPolicies = @(Invoke-M365Read -Source 'Duyarlılık etiketi ilkeleri (Get-LabelPolicy)' -Failed ([ref]$policiesFailed) -ScriptBlock { Get-LabelPolicy })
     Write-Host "Found $labelTotal label(s), $($labelPolicies.Count) label policy/policies.`n" -ForegroundColor Green
 
     foreach ($label in $labels) {
@@ -85,13 +86,14 @@ try {
         }
 
         $isPublished = ($null -ne $labelPolicy)
+        if ($policiesFailed) { $isPublished = 'Okunamadı' }
         if ($PublishedOnly -and -not $isPublished) { continue }
 
         $script:Results += [PSCustomObject]@{
             LabelName = Get-M365PropValue $label 'DisplayName'
             Description = Get-M365PropValue $label 'Comment'
             IsPublished = $isPublished
-            PublishedBy = if ($labelPolicy) { Get-M365PropValue $labelPolicy 'Name' } else { "Not Published" }
+            PublishedBy = if ($policiesFailed) { 'Okunamadı' } elseif ($labelPolicy) { Get-M365PropValue $labelPolicy 'Name' } else { "Not Published" }
             Priority = Get-M365PropValue $label 'Priority'
             EncryptionEnabled = Get-M365PropValue $label 'EncryptionEnabled'
             ContentMarkingEnabled = Get-M365PropValue $label 'ContentMarkingEnabled'
@@ -118,7 +120,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Sensitivity Labels Summary:" -ForegroundColor Green
     Write-Host "  Total Labels: $labelTotal" -ForegroundColor White
-    Write-Host "  Published Labels: $publishedCount" -ForegroundColor Green
+    Write-Host "  Published Labels: $(if ($policiesFailed) { 'okunamadı' } else { $publishedCount })" -ForegroundColor Green
     Write-Host "  Encryption Enabled: $encryptionCount" -ForegroundColor Cyan
 
     $labelCols = @(
@@ -139,9 +141,9 @@ if ($script:Results.Count -gt 0) {
     )
     $labelSummary = @(
         @{ Label='Etiket'; Value=$script:Results.Count },
-        @{ Label='Yayınlanan'; Value=$publishedCount; Tone='ok' },
+        @{ Label='Yayınlanan'; Value=$(if ($policiesFailed) { 'Okunamadı' } else { $publishedCount }); Tone=$(if ($policiesFailed) { 'warn' } else { 'ok' }) },
         @{ Label='Şifreleme'; Value=$encryptionCount; Tone='info' },
-        @{ Label='Yayınlanmayan'; Value=($script:Results.Count - $publishedCount); Tone=$(if (($script:Results.Count - $publishedCount) -gt 0) { 'warn' } else { 'ok' }) }
+        @{ Label='Yayınlanmayan'; Value=$(if ($policiesFailed) { 'Okunamadı' } else { $script:Results.Count - $publishedCount }); Tone=$(if ($policiesFailed -or ($script:Results.Count - $publishedCount) -gt 0) { 'warn' } else { 'ok' }) }
     )
     $labelNotes = @(
         'Hassasiyet etiketlerini kurumsal bilgi koruma politikasına göre yapılandırın ve yayınlayın.',

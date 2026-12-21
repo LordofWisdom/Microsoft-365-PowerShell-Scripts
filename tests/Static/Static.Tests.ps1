@@ -117,6 +117,40 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
     It '<Name> filtreye giden UPN''yi dogrular (Faz 5.3)' -ForEach @($script:ReportScripts | Where-Object { $_.Name.Substring(0, 2) -in '03', '04', '06', '12', '23', '34' }) {
         [System.IO.File]::ReadAllText($Path) | Should -Match 'Assert-M365UserPrincipalName \$UserPrincipalName'
     }
+    It '<Name> ValidateSet parametresini ayni adli (harf duyarsiz) degiskenle ezmez (D-032)' -ForEach $script:ReportCode {
+        # Kisit degiskende kalir: listede olmayan bir deger atanirsa script calisirken durur (32: iPadOS).
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $sets = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true) |
+                Where-Object { @($_.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }).Count -gt 0 } |
+                ForEach-Object { $_.Name.VariablePath.UserPath })
+        $bad = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) |
+                Where-Object { $sets -contains $_.Left.VariablePath.UserPath } | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Extent.Text)" })
+        $bad | Should -BeNullOrEmpty
+    }
+    It '<Name> bilinmeyen gun sayisi icin 999 yazmaz (D-016)' -ForEach $script:ReportCode {
+        [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(\{|=|\n)\s*999\s*(\}|\r|\n)'
+    }
+    It '<Name> okuma hatasini yutan catch icermez (D-032)' -ForEach $script:ReportCode {
+        # Hata ya scripti durdurur, ya Add-M365ReadError ile rapora girer, ya da asagida gerekcelidir.
+        $allowed = @(
+            '^03-.*Get-Recipient'                  # satirda "cozulemedi", Harici sayilir
+            '^03-.*ruleReadError'                  # satirda "Okunamadı", ozet karti var
+            '^07-.*unreadSites'                    # dongu sonunda Add-M365ReadError
+            '^10-.*\$ctx = \$null'                 # baglam yoksa ileride acik hata
+            '^11-.*firstReadError'                 # dongu sonunda Add-M365ReadError
+        )
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $bad = foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CatchClauseAst] }, $true)) {
+            $body = $c.Body.Extent.Text
+            if ($body -match 'Stop-M365Script|Add-M365ReadError|\bthrow\b') { continue }
+            $calls = @($c.Parent.Body.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+                    ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^(Get|Search|Invoke|Find)-' -and $_ -notmatch '^Get-(M365(Prop|OwnerName|DomainList)|Date|Command|Random|Module|InstalledModule|Content|Item)' } | Sort-Object -Unique)
+            if ($calls.Count -eq 0) { continue }
+            $id = '{0} [{1}] {2}' -f $Name, ($calls -join ','), ($body -replace '\s+', ' ')
+            if (@($allowed | Where-Object { $id -match $_ }).Count -eq 0) { "$($c.Extent.StartLineNumber): $id" }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }

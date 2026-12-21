@@ -86,16 +86,17 @@ try {
         if ($CaseStatus -ne "All" -and $status -ne $CaseStatus) { continue }
 
         $caseName = [string](Get-M365PropValue $case 'Name')
-        $members = @(Invoke-M365Read -Source 'eDiscovery dava üyeleri (Get-ComplianceCaseMember)' -ScriptBlock { Get-ComplianceCaseMember -Case $caseName })
-        $searches = @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -ScriptBlock { Get-ComplianceSearch -Case $caseName })
+        $membersFailed = $searchesFailed = $holdsFailed = $false
+        $members = @(Invoke-M365Read -Source 'eDiscovery dava üyeleri (Get-ComplianceCaseMember)' -Failed ([ref]$membersFailed) -ScriptBlock { Get-ComplianceCaseMember -Case $caseName })
+        $searches = @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -Failed ([ref]$searchesFailed) -ScriptBlock { Get-ComplianceSearch -Case $caseName })
 
         $holds = "Not Retrieved"
-        $holdCount = 0
+        $holdCount = $null
 
         if ($IncludeHolds) {
-            $caseHolds = @(Invoke-M365Read -Source 'eDiscovery saklama tutmaları (Get-CaseHoldPolicy)' -ScriptBlock { Get-CaseHoldPolicy -Case $caseName })
-            $holdCount = $caseHolds.Count
-            $holds = if ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
+            $caseHolds = @(Invoke-M365Read -Source 'eDiscovery saklama tutmaları (Get-CaseHoldPolicy)' -Failed ([ref]$holdsFailed) -ScriptBlock { Get-CaseHoldPolicy -Case $caseName })
+            $holdCount = if ($holdsFailed) { $null } else { $caseHolds.Count }
+            $holds = if ($holdsFailed) { 'Okunamadı' } elseif ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
         }
 
         $script:Results += [PSCustomObject]@{
@@ -105,8 +106,8 @@ try {
             CreatedDateTime = Get-M365PropValue $case 'CreatedDateTime'
             ClosedDateTime = Get-M365PropValue $case 'ClosedDateTime'
             CreatedBy = Get-M365PropValue $case 'CreatedBy'
-            MemberCount = $members.Count
-            SearchCount = $searches.Count
+            MemberCount = if ($membersFailed) { $null } else { $members.Count }
+            SearchCount = if ($searchesFailed) { $null } else { $searches.Count }
             HoldCount = $holdCount
             Holds = $holds
             Description = Get-M365PropValue $case 'Description'

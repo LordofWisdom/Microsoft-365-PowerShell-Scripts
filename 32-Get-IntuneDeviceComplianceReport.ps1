@@ -99,7 +99,8 @@ try {
         }
 
         $deviceCompliance = [string](Get-M365PropValue $device 'ComplianceState')
-        $deviceOS = [string](Get-M365PropValue $device 'OperatingSystem')
+        # Ad -DeviceOS parametresiyle ayni olmamali: degisken adlari buyuk/kucuk harf duyarsizdir.
+        $osName = [string](Get-M365PropValue $device 'OperatingSystem')
 
         # Count by compliance state
         switch ($deviceCompliance) {
@@ -118,23 +119,23 @@ try {
         if ($NonCompliantOnly -and $deviceCompliance -eq "compliant") { continue }
 
         # Filter by OS
-        if ($DeviceOS -ne "All" -and $deviceOS -ne $DeviceOS) { continue }
+        if ($DeviceOS -ne "All" -and $osName -ne $DeviceOS) { continue }
 
         # Calculate days since last sync
         $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
         $daysSinceSync = if ($lastSync) {
             (New-TimeSpan -Start $lastSync -End (Get-Date)).Days
         } else {
-            999
+            $null
         }
 
-        $isInactive = ($daysSinceSync -gt $InactiveDays)
+        $isInactive = ($null -eq $daysSinceSync -or $daysSinceSync -gt $InactiveDays)
 
         $obj = [PSCustomObject]@{
             DeviceName = Get-M365PropValue $device 'DeviceName'
             UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
             ComplianceState = $deviceCompliance
-            OperatingSystem = $deviceOS
+            OperatingSystem = $osName
             OSVersion = Get-M365PropValue $device 'OsVersion'
             Model = Get-M365PropValue $device 'Model'
             Manufacturer = Get-M365PropValue $device 'Manufacturer'

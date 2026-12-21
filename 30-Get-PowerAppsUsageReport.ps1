@@ -135,13 +135,17 @@ try {
 
         # Get shared users if requested
         $sharedUsers = "Not Retrieved"
-        $sharedCount = 0
+        $sharedCount = $null
         if ($IncludeSharedUsers) {
             try {
                 $appId = [string](Get-M365PropValue $app 'AppName')
                 $envId = [string](Get-M365PropValue $app 'EnvironmentName')
-                $permissions = @(Invoke-M365Read -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -ScriptBlock { Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId })
-                if ($permissions.Count -gt 0) {
+                $sharedFailed = $false
+                $permissions = @(Invoke-M365Read -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -Failed ([ref]$sharedFailed) -ScriptBlock { Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId })
+                if ($sharedFailed) {
+                    $sharedUsers = 'Okunamadı'
+                }
+                elseif ($permissions.Count -gt 0) {
                     $sharedCount = $permissions.Count
                     $userList = @()
                     foreach ($perm in $permissions) {
@@ -151,11 +155,13 @@ try {
                     $sharedUsers = $userList -join "; "
                 }
                 else {
+                    $sharedCount = 0
                     $sharedUsers = "None"
                 }
             }
             catch {
-                $sharedUsers = "Error"
+                $sharedUsers = 'Okunamadı'
+                Add-M365ReadError -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -Message $_.Exception.Message
             }
         }
 

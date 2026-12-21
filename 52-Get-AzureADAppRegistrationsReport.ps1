@@ -118,11 +118,16 @@ try {
         $appObjectId = [string](Get-M365PropValue $app 'Id')
 
         # Get owners
-        $owners = @(Invoke-M365Read -Source 'Uygulama sahipleri (Get-MgApplicationOwner)' -ScriptBlock { Get-MgApplicationOwner -ApplicationId $appObjectId })
+        $ownersFailed = $false
+        $owners = @(Invoke-M365Read -Source 'Uygulama sahipleri (Get-MgApplicationOwner)' -Failed ([ref]$ownersFailed) -ScriptBlock { Get-MgApplicationOwner -ApplicationId $appObjectId })
         $ownerCount = $owners.Count
         $isOrphaned = $ownerCount -eq 0
 
-        if ($isOrphaned) { $orphanedCount++ }
+        if ($ownersFailed) {
+            $ownerCount = $null
+            $isOrphaned = 'Okunamadı'
+        }
+        elseif ($isOrphaned) { $orphanedCount++ }
         if ($OrphanedAppsOnly -and -not $isOrphaned) { continue }
 
         # Check credential expiration
@@ -158,9 +163,10 @@ try {
 
         # Get permissions if requested
         $permissions = "Not Retrieved"
-        $permissionCount = 0
+        $permissionCount = $null
 
         if ($IncludePermissions) {
+            $permissionCount = 0
             $apiPermissions = @(Get-M365PropValue $app 'RequiredResourceAccess' | Where-Object { $null -ne $_ })
             if ($apiPermissions.Count -gt 0) {
                 $permList = @()
@@ -177,7 +183,7 @@ try {
         }
 
         # Get owner names
-        $ownerNames = "None"
+        $ownerNames = if ($ownersFailed) { 'Okunamadı' } else { 'None' }
         if ($owners.Count -gt 0) {
             $ownerNames = (@($owners | ForEach-Object { Get-M365OwnerName $_ }) | Where-Object { $_ }) -join "; "
         }

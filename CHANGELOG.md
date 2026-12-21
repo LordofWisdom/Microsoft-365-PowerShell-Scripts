@@ -35,6 +35,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ### Değişenler
 - **Kurulum etkisi (Faz 6.1):** ortak kod `src/M365Reports/Core` altına taşındı; `_Common/M365-ReportOutput.ps1` onu yükler. Tek bir scripti kopyalayanlar `_Common` ile birlikte `src` klasörünü de kopyalamalı. `requirements.psd1` de `src/M365Reports` altında.
+- **Davranış değişikliği (D-032):** okunamayan ya da istenmeyen sayı artık `0` değil **boş hücre**, okunamayan durum "Okunamadı" yazar (02, 05, 13, 14, 18, 19, 27, 28, 30, 31, 33, 35, 36, 37, 39, 40, 41, 42, 44, 51, 52, 57, 60, 69, 74). Tarihi olmayan nesnede uydurma `999` gün yerine boş hücre var (06, 13, 20, 32, 45, 51, 65). Bu sütunları okuyan otomasyonlar boş değeri beklemeli.
+- **Davranış değişikliği (D-032):** `-OrphanedOnly`, `-TeamsWithGuestsOnly`, `-PublishedOnly`, `-MinimumMembers`, `-ShowGuestMembersOnly`, `-ActiveThreatsOnly` durumu okunamayan satırları gizlemez.
+- Hiç rapor yazılamadan biten ve okuma hatası olan çalıştırma kırmızı uyarı yazar (çıkış kodu değişmedi).
 - 12 ve 13 ince sarmalayıcı oldu; parametreler, çıkış kodları, konsol metni ve rapor içeriği aynı.
 - **Davranış değişikliği (IP-11, SA-05):** rapor scriptleri eksik modülü artık kendiliğinden kurmaz, 1 ile durur. Eski davranış için `M365_AUTO_INSTALL_MODULES=1` (yalnızca sabit sürüm). Farklı sürüm kuruluysa uyarı yazılır.
 - 00: sabit sürümleri kurar (`-UpdateExisting` artık son sürümü değil sabit sürümü kurar ve başarısız olursa 1 döner); `-AllowClobber` kaldırıldı; kullanılmayan beş modül çıktı, `Microsoft.Graph.Applications` eklendi.
@@ -49,6 +52,11 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- Okuma hatalarını yutan 24 scriptteki `catch` blokları artık raporda "Okunamayan kaynak" olarak görünüyor.
+- 14: ayrıntısı okunamayan yöneticiler ve gruplar rapordan düşüyordu; Global Administrator sayısı grup ve servis sorumlusu atamalarını saymıyordu; servis sorumlularının risk düzeyi kullanıcılardan farklı hesaplanıyordu.
+- 32: raporda iPadOS cihaz varsa script çöküyordu ve `-DeviceOS` hiç süzmüyordu.
+- 40: konuk rolü adları yanlıştı (varsayılan "sınırlı" rol en kısıtlı gibi, en kısıtlı rol sıradan gibi görünüyordu).
+- 04: "Critical" kota durumu hiç oluşmuyordu. 67: `-Status cancelled` hata veriyordu. 05: iç içe gruplar, cihazlar ve servis sorumluları kullanıcı olarak okunuyordu.
 - 14: kullandığı `Microsoft.Graph.Groups` modülünü denetlemiyordu.
 - 00: beklenmeyen bir hata olduğunda "All modules installed successfully" yazıp 0 dönüyordu; artık 1 döner.
 - README içindekiler tablosundaki "Kimlik Doğrulama ve İzinler" bağlantısı GitHub'da çalışmıyordu. GitHub `İ` harfini çapada `i` + birleşen nokta (U+0307) olarak yazar; bağlantı buna göre düzeltildi. Statik test README'deki tüm iç bağlantıları denetler.

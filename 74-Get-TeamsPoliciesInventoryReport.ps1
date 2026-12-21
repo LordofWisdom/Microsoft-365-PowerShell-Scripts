@@ -85,20 +85,21 @@ $callingCount = 0
 Write-Host "Retrieving Teams policies..." -ForegroundColor Cyan
 
 try {
-    $meetingPolicies = @(Invoke-M365Read -Source 'Teams toplantı ilkeleri' -ScriptBlock { Get-CsTeamsMeetingPolicy })
-    $meetingCount = $meetingPolicies.Count
+    $meetFailed = $msgFailed = $callFailed = $false
+    $meetingPolicies = @(Invoke-M365Read -Source 'Teams toplantı ilkeleri' -Failed ([ref]$meetFailed) -ScriptBlock { Get-CsTeamsMeetingPolicy })
+    $meetingCount = if ($meetFailed) { 'Okunamadı' } else { $meetingPolicies.Count }
     foreach ($p in $meetingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Toplantı' -Policy $p -Properties @('AllowAnonymousUsersToJoinMeeting', 'AutoAdmittedUsers', 'AllowCloudRecording', 'AllowExternalParticipantGiveRequestControl', 'AllowTranscription')
     }
 
-    $messagingPolicies = @(Invoke-M365Read -Source 'Teams mesajlaşma ilkeleri' -ScriptBlock { Get-CsTeamsMessagingPolicy })
-    $messagingCount = $messagingPolicies.Count
+    $messagingPolicies = @(Invoke-M365Read -Source 'Teams mesajlaşma ilkeleri' -Failed ([ref]$msgFailed) -ScriptBlock { Get-CsTeamsMessagingPolicy })
+    $messagingCount = if ($msgFailed) { 'Okunamadı' } else { $messagingPolicies.Count }
     foreach ($p in $messagingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Mesajlaşma' -Policy $p -Properties @('AllowUserChat', 'AllowUserEditMessage', 'AllowUserDeleteMessage', 'AllowGiphy', 'AllowMemes')
     }
 
-    $callingPolicies = @(Invoke-M365Read -Source 'Teams arama ilkeleri' -ScriptBlock { Get-CsTeamsCallingPolicy })
-    $callingCount = $callingPolicies.Count
+    $callingPolicies = @(Invoke-M365Read -Source 'Teams arama ilkeleri' -Failed ([ref]$callFailed) -ScriptBlock { Get-CsTeamsCallingPolicy })
+    $callingCount = if ($callFailed) { 'Okunamadı' } else { $callingPolicies.Count }
     foreach ($p in $callingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Arama' -Policy $p -Properties @('AllowPrivateCalling', 'AllowVoicemail', 'AllowCallGroups', 'AllowDelegation')
     }

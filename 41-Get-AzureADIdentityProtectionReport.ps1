@@ -77,8 +77,11 @@ catch {
 
 # Initialize results
 $script:Results = @()
-$riskyUserCount = 0
-$riskDetectionCount = 0
+# $null = sorgulanmadi; okuma basarisizsa $riskyUsersFailed / $detectionsFailed
+$riskyUserCount = $null
+$riskDetectionCount = $null
+$riskyUsersFailed = $false
+$detectionsFailed = $false
 
 # Retrieve Identity Protection policies
 if ($ShowPolicies) {
@@ -126,7 +129,7 @@ if ($ShowPolicies) {
         Write-Host "Retrieved Identity Protection policies.`n" -ForegroundColor Green
     }
     catch {
-        Write-Warning "Could not retrieve Identity Protection policies"
+        Add-M365ReadError -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -Message $_.Exception.Message
     }
 }
 
@@ -162,7 +165,8 @@ if ($IncludeRiskyUsers) {
         }
     }
     catch {
-        Write-Host "Error retrieving risky users: $_" -ForegroundColor Red
+        $riskyUsersFailed = $true
+        Add-M365ReadError -Source 'Riskli kullanıcılar (Get-MgRiskyUser; Entra ID P2)' -Message $_.Exception.Message
         Write-Host "Note: This feature requires Azure AD Premium P2 licensing.`n" -ForegroundColor Yellow
     }
 }
@@ -208,7 +212,8 @@ if ($IncludeRiskDetections) {
         Write-Progress -Activity "Processing Risk Detections" -Completed
     }
     catch {
-        Write-Host "Error retrieving risk detections: $_" -ForegroundColor Red
+        $detectionsFailed = $true
+        Add-M365ReadError -Source 'Risk algılamaları (Get-MgRiskDetection; Entra ID P2)' -Message $_.Exception.Message
         Write-Host "Note: This feature requires Azure AD Premium P2 licensing.`n" -ForegroundColor Yellow
     }
 }
@@ -219,33 +224,33 @@ if (-not $ShowPolicies -and -not $IncludeRiskyUsers -and -not $IncludeRiskDetect
     
     try {
         # Try to get risky users count
-        $riskyUsers = Invoke-M365Read -Source 'Riskli kullanıcılar (Get-MgRiskyUser; Entra ID P2)' -ScriptBlock { Get-MgRiskyUser -All }
-        if ($riskyUsers) {
-            $riskyUserCount = @($riskyUsers).Count
+        $riskyUsers = Invoke-M365Read -Source 'Riskli kullanıcılar (Get-MgRiskyUser; Entra ID P2)' -Failed ([ref]$riskyUsersFailed) -ScriptBlock { Get-MgRiskyUser -All }
+        if (-not $riskyUsersFailed) {
+            $riskyUserCount = @($riskyUsers | Where-Object { $_ }).Count
         }
         
         # Try to get risk detections count
-        $riskDetections = Invoke-M365Read -Source 'Risk algılamaları (Get-MgRiskDetection; Entra ID P2)' -ScriptBlock { Get-MgRiskDetection -All }
-        if ($riskDetections) {
-            $riskDetectionCount = @($riskDetections).Count
+        $riskDetections = Invoke-M365Read -Source 'Risk algılamaları (Get-MgRiskDetection; Entra ID P2)' -Failed ([ref]$detectionsFailed) -ScriptBlock { Get-MgRiskDetection -All }
+        if (-not $detectionsFailed) {
+            $riskDetectionCount = @($riskDetections | Where-Object { $_ }).Count
         }
         
         $obj = [PSCustomObject]@{
             Type = "Summary"
             Name = "Identity Protection Overview"
-            State = "Active"
+            State = "N/A"
             RiskLevel = "N/A"
             UserPrincipalName = "N/A"
             DetectionType = "N/A"
             RiskState = "N/A"
-            Details = "Risky Users: $riskyUserCount | Risk Detections: $riskDetectionCount"
+            Details = "Risky Users: $(if ($riskyUsersFailed) { 'Okunamadı' } else { $riskyUserCount }) | Risk Detections: $(if ($detectionsFailed) { 'Okunamadı' } else { $riskDetectionCount })"
             TotalRiskyUsers = $riskyUserCount
             TotalRiskDetections = $riskDetectionCount
         }
         $script:Results += $obj
     }
     catch {
-        Write-Warning "Could not retrieve Identity Protection summary"
+        Add-M365ReadError -Source 'Identity Protection özeti' -Message $_.Exception.Message
     }
 }
 
@@ -256,14 +261,14 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Total Records: $($script:Results.Count)" -ForegroundColor White
     
     if ($IncludeRiskyUsers) {
-        Write-Host "  Total Risky Users: $riskyUserCount" -ForegroundColor Red
+        Write-Host "  Total Risky Users: $(if ($riskyUsersFailed) { 'okunamadı' } else { $riskyUserCount })" -ForegroundColor Red
         Write-Host "    High Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'high' }).Count)" -ForegroundColor Red
         Write-Host "    Medium Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'medium' }).Count)" -ForegroundColor Yellow
         Write-Host "    Low Risk: $(@($script:Results | Where-Object { $_.Type -eq 'Risky User' -and $_.RiskLevel -eq 'low' }).Count)" -ForegroundColor Green
     }
     
     if ($IncludeRiskDetections) {
-        Write-Host "  Total Risk Detections: $riskDetectionCount" -ForegroundColor Yellow
+        Write-Host "  Total Risk Detections: $(if ($detectionsFailed) { 'okunamadı' } else { $riskDetectionCount })" -ForegroundColor Yellow
     }
     
     # Export to CSV
@@ -286,8 +291,8 @@ if ($script:Results.Count -gt 0) {
     )
     $ipSummary = @(
         @{ Label='Rapordaki kayıt'; Value=$script:Results.Count },
-        @{ Label='Riskli kullanıcı'; Value=$riskyUserCount; Tone=$(if ($riskyUserCount -gt 0) { 'bad' } else { 'ok' }) },
-        @{ Label='Risk algılaması'; Value=$riskDetectionCount; Tone=$(if ($riskDetectionCount -gt 0) { 'warn' } else { 'ok' }) }
+        @{ Label='Riskli kullanıcı'; Value=$(if ($riskyUsersFailed) { 'Okunamadı' } elseif ($null -eq $riskyUserCount) { 'Sorgulanmadı' } else { $riskyUserCount }); Tone=$(if ($riskyUsersFailed) { 'warn' } elseif ($null -eq $riskyUserCount) { 'info' } elseif ($riskyUserCount -gt 0) { 'bad' } else { 'ok' }) },
+        @{ Label='Risk algılaması'; Value=$(if ($detectionsFailed) { 'Okunamadı' } elseif ($null -eq $riskDetectionCount) { 'Sorgulanmadı' } else { $riskDetectionCount }); Tone=$(if ($detectionsFailed) { 'warn' } elseif ($null -eq $riskDetectionCount) { 'info' } elseif ($riskDetectionCount -gt 0) { 'warn' } else { 'ok' }) }
     )
     $ipNotes = @('Riskli kullanıcıları ve algılamaları hemen inceleyin; şüpheli etkinliği araştırın.')
     if ($riskyUserCount -gt 0) { $ipNotes += "$riskyUserCount riskli kullanıcı var (Entra ID P2 gerekir)." }

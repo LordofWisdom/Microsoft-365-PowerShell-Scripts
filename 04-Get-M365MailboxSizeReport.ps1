@@ -171,12 +171,12 @@ try {
                 if ($quotaGB -gt 0) {
                     $percentUsed = [math]::Round(($totalItemSizeGB / $quotaGB) * 100, 2)
                     
-                    if ($percentUsed -ge $WarningPercentage) {
-                        $quotaStatus = "Warning"
+                    if ($percentUsed -ge 100) {
+                        $quotaStatus = "Critical"
                         $quotaWarnings++
                     }
-                    elseif ($percentUsed -ge 100) {
-                        $quotaStatus = "Critical"
+                    elseif ($percentUsed -ge $WarningPercentage) {
+                        $quotaStatus = "Warning"
                         $quotaWarnings++
                     }
                     else {
@@ -219,7 +219,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error retrieving statistics for $($mailbox.PrimarySmtpAddress): $_"
+            Add-M365ReadError -Source 'Posta kutusu istatistikleri (rapora eklenemeyen kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
         }
     }
     

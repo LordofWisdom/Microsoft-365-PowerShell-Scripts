@@ -118,7 +118,8 @@ try {
     Write-Host "Accepted domains: $($script:AcceptedDomains -join ', ')" -ForegroundColor Gray
 }
 catch {
-    Write-Warning "Accepted domains could not be read ($($_.Exception.Message)). Only each mailbox's own domain is treated as internal."
+    # Okunamazsa yalnizca her kutunun kendi alan adi "ic" sayilir: diger kurum alan adlari Harici gorunebilir.
+    Add-M365ReadError -Source 'Kabul edilen alan adları (Get-AcceptedDomain); kurumun diğer alan adları Harici görünebilir' -Message $_.Exception.Message
 }
 $script:RecipientCache = @{}
 

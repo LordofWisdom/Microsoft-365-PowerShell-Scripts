@@ -278,7 +278,7 @@ try {
             $results += $obj
         }
         catch {
-            Write-Warning "Error processing user $($user.UserPrincipalName): $_"
+            Add-M365ReadError -Source 'Rapora eklenemeyen kullanıcı' -Message "$($user.UserPrincipalName): $($_.Exception.Message)"
         }
     }
     

@@ -135,42 +135,41 @@ try {
             # Process members
             $guestMembers = @()
             $memberDetails = @()
+            $unreadMembers = 0
             
-            foreach ($member in $members) {
-                try {
-                    $memberUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType }
+            foreach ($member in @($members | Where-Object { $_ })) {
+                # Ic ice grup, cihaz veya hizmet sorumlusu kullanici olarak okunmaz (404); adi uye kaydindan gelir.
+                $otherName = Get-M365NonUserMemberName $member
+                if ($otherName) { $memberDetails += $otherName; continue }
+                $readFailed = $false
+                $memberUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType }
+                if ($readFailed) { $unreadMembers++; $memberDetails += "$($member.Id) (Okunamadı)" }
+                
+                if ($memberUser) {
+                    $memberDetails += "$($memberUser.DisplayName) ($($memberUser.UserPrincipalName))"
                     
-                    if ($memberUser) {
-                        $memberDetails += "$($memberUser.DisplayName) ($($memberUser.UserPrincipalName))"
-                        
-                        if ($memberUser.UserType -eq "Guest") {
-                            $guestMembers += $memberUser.UserPrincipalName
-                            $guestMemberCount++
-                        }
+                    if ($memberUser.UserType -eq "Guest") {
+                        $guestMembers += $memberUser.UserPrincipalName
+                        $guestMemberCount++
                     }
-                }
-                catch {
-                    # Member might not be a user (could be another group or service principal)
-                    $memberDetails += $member.Id
                 }
             }
             
             # Skip if showing guest members only
-            if ($ShowGuestMembersOnly -and $guestMembers.Count -eq 0) {
+            if ($ShowGuestMembersOnly -and $guestMembers.Count -eq 0 -and $unreadMembers -eq 0) {
                 continue
             }
             
             # Process owners
             $ownerDetails = @()
-            foreach ($owner in $owners) {
-                try {
-                    $ownerUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName }
-                    if ($ownerUser) {
-                        $ownerDetails += "$($ownerUser.DisplayName) ($($ownerUser.UserPrincipalName))"
-                    }
-                }
-                catch {
-                    $ownerDetails += $owner.Id
+            foreach ($owner in @($owners | Where-Object { $_ })) {
+                $otherName = Get-M365NonUserMemberName $owner
+                if ($otherName) { $ownerDetails += $otherName; continue }
+                $readFailed = $false
+                $ownerUser = Invoke-M365Read -Source 'Grup üyesi/sahibi kullanıcı ayrıntıları (Get-MgUser)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName }
+                if ($readFailed) { $ownerDetails += "$($owner.Id) (Okunamadı)" }
+                if ($ownerUser) {
+                    $ownerDetails += "$($ownerUser.DisplayName) ($($ownerUser.UserPrincipalName))"
                 }
             }
             
@@ -183,11 +182,11 @@ try {
                 Description = $group.Description
                 MemberCount = $memberCount
                 OwnerCount = $ownerCount
-                GuestMemberCount = $guestMembers.Count
+                GuestMemberCount = if ($unreadMembers -gt 0) { $null } else { $guestMembers.Count }
                 IsOrphaned = $isOrphaned
                 Owners = ($ownerDetails -join "; ")
                 Members = ($memberDetails -join "; ")
-                GuestMembers = ($guestMembers -join "; ")
+                GuestMembers = (@($guestMembers) + @(if ($unreadMembers -gt 0) { "Okunamadı: $unreadMembers üye" }) -join "; ")
                 CreatedDateTime = $group.CreatedDateTime
                 Visibility = $group.Visibility
                 GroupId = $group.Id
@@ -196,7 +195,7 @@ try {
             $results += $obj
         }
         catch {
-            Write-Warning "Error processing group $($group.DisplayName): $_"
+            Add-M365ReadError -Source 'Rapora eklenemeyen grup' -Message "$($group.DisplayName): $($_.Exception.Message)"
         }
     }
     

@@ -93,9 +93,9 @@ try {
         if ($ManagementAgent -ne "All" -and $agent -ne $ManagementAgent) { continue }
 
         $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
-        $daysSinceSync = 999
+        $daysSinceSync = $null
         if ($lastSync) {
-            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = 999 }
+            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = $null }
         }
         $isStale = ($lastSync -and ([datetime]$lastSync -lt $staleDate))
 

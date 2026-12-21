@@ -224,6 +224,36 @@ Describe 'Okunamayan veri gorunurlugu (Faz 3.5)' -Tag 'Unit' {
         (Get-M365ReadError)[0].Source | Should -Be 'Safe Links ilkeleri'
         (Get-M365ReadError)[0].Message | Should -Be 'yetki yok'
     }
+    It 'Invoke-M365Read hatada -Default yoksa bos dizi verir (@() icinde hayalet $null oge yok)' {
+        @(Invoke-M365Read -Source 'x' -ScriptBlock { throw 'yetki yok' }).Count | Should -Be 0
+        $single = Invoke-M365Read -Source 'x' -ScriptBlock { throw 'yetki yok' }
+        $null -eq $single | Should -BeTrue
+    }
+    It 'Invoke-M365Read -Failed okunamadi ile bos sonucu ayirir' {
+        $failed = $false
+        $null = @(Invoke-M365Read -Source 'x' -Failed ([ref]$failed) -ScriptBlock { throw 'yetki yok' })
+        $failed | Should -BeTrue
+        $null = @(Invoke-M365Read -Source 'x' -Failed ([ref]$failed) -ScriptBlock { @() })
+        $failed | Should -BeFalse
+    }
+    It 'Close-M365Session rapor yazilmadan okuma hatasi kaldiysa uyarir' {
+        $script:M365ReportWritten = $false
+        Mock Write-Host { }
+        Close-M365Session
+        Should -Invoke Write-Host -Times 0 -ParameterFilter { "$Object" -like '*rapor oluşturulmadı*' }
+        Add-M365ReadError -Source 'Akislar' -Message 'yetki yok' 3>$null
+        Close-M365Session
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*rapor oluşturulmadı*' }
+        $script:M365ReportWritten = $true
+        Close-M365Session
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*rapor oluşturulmadı*' }
+        $script:M365ReportWritten = $false
+    }
+    It 'Get-M365NonUserMemberName yalnizca kullanici olmayan uyeye ad verir' {
+        Get-M365NonUserMemberName ([pscustomobject]@{ Id = '1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.user'; displayName = 'A' } }) | Should -BeNullOrEmpty
+        Get-M365NonUserMemberName ([pscustomobject]@{ Id = '1' }) | Should -BeNullOrEmpty
+        Get-M365NonUserMemberName ([pscustomobject]@{ Id = 'g'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.group'; displayName = 'Alt' } }) | Should -Be 'Alt [group]'
+    }
     It 'Invoke-M365Read sonlandirmayan hatalari da yakalar' {
         $null = Invoke-M365Read -Source 'yazma' -ScriptBlock { Write-Error 'sonlandirmayan' }
         @(Get-M365ReadError).Count | Should -Be 1

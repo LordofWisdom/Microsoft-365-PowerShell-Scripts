@@ -42,10 +42,10 @@
         $daysSinceSignIn = if ($signInRaw) {
             (New-TimeSpan -Start $signInRaw -End (Get-Date)).Days
         } else {
-            999
+            $null
         }
 
-        $isInactive = ($daysSinceSignIn -gt $InactiveDays)
+        $isInactive = ($null -eq $daysSinceSignIn -or $daysSinceSignIn -gt $InactiveDays)
         if ($isInactive) { $inactiveCount++ }
 
         $isEnabled = [bool](Get-M365PropValue $guest 'AccountEnabled')
@@ -54,12 +54,16 @@
         if ($InactiveOnly -and -not $isInactive) { continue }
 
         # Optional group memberships
-        $groupCount = 0
+        $groupCount = $null
         $groupNames = "Not Retrieved"
         if ($IncludeGroupMemberships) {
-            try {
-                $userId = [string](Get-M365PropValue $guest 'Id')
-                $memberships = @(Invoke-M365Read -Source 'Konuk kullanıcı grup üyelikleri (Get-MgUserMemberOf)' -ScriptBlock { Get-MgUserMemberOf -UserId $userId -All })
+            $readFailed = $false
+            $userId = [string](Get-M365PropValue $guest 'Id')
+            $memberships = @(Invoke-M365Read -Source 'Konuk kullanıcı grup üyelikleri (Get-MgUserMemberOf)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgUserMemberOf -UserId $userId -All })
+            if ($readFailed) {
+                $groupNames = 'Okunamadı'
+            }
+            else {
                 $groupCount = $memberships.Count
                 $names = @()
                 foreach ($m in $memberships) {
@@ -67,9 +71,6 @@
                     if ($dn) { $names += $dn }
                 }
                 $groupNames = if ($names.Count -gt 0) { $names -join "; " } else { "None" }
-            }
-            catch {
-                $groupNames = "Error"
             }
         }
 

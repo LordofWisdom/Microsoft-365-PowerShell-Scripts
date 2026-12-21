@@ -143,26 +143,33 @@ try {
             }
 
             # Real detected malware state when requested (Windows only)
-            $threatCount = 0
-            $criticalThreats = 0
+            # Sorgulanmayan (-IncludeVulnerabilities yok veya Windows degil) cihazda bos; "tehdit yok" degil.
+            $threatCount = $null
+            $criticalThreats = $null
+            $threatFailed = $false
             if ($IncludeVulnerabilities -and $operatingSystem -eq 'Windows') {
                 try {
                     $deviceId = [string](Get-M365PropValue $device 'Id')
-                    $threats = @(Invoke-M365Read -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -ScriptBlock { Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId })
-                    $threatCount = $threats.Count
-                    foreach ($threat in $threats) {
-                        $severity = [string](Get-M365PropValue $threat 'Severity')
-                        if ($severity -in @('high','severe','critical')) { $criticalThreats++ }
+                    $threats = @(Invoke-M365Read -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -Failed ([ref]$threatFailed) -ScriptBlock { Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId })
+                    if (-not $threatFailed) {
+                        $threatCount = $threats.Count
+                        $criticalThreats = 0
+                        foreach ($threat in $threats) {
+                            $severity = [string](Get-M365PropValue $threat 'Severity')
+                            if ($severity -in @('high','severe','critical')) { $criticalThreats++ }
+                        }
                     }
                 }
                 catch {
-                    $threatCount = 0
-                    $criticalThreats = 0
+                    $threatFailed = $true
+                    $threatCount = $null
+                    $criticalThreats = $null
+                    Add-M365ReadError -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -Message $_.Exception.Message
                 }
             }
 
-            $hasActiveThreats = ($threatCount -gt 0)
-            if ($hasActiveThreats) { $activeThreatsCount++ }
+            $hasActiveThreats = if ($threatFailed) { 'Okunamadı' } elseif ($null -eq $threatCount) { $null } else { $threatCount -gt 0 }
+            if ($hasActiveThreats -eq $true) { $activeThreatsCount++ }
 
             if ($ActiveThreatsOnly -and -not $hasActiveThreats) { continue }
 
@@ -171,10 +178,10 @@ try {
             $daysSinceLastSeen = if ($lastSyncRaw) {
                 (New-TimeSpan -Start $lastSyncRaw -End (Get-Date)).Days
             } else {
-                999
+                $null
             }
 
-            $isInactive = ($daysSinceLastSeen -gt $InactiveDays)
+            $isInactive = ($null -eq $daysSinceLastSeen -or $daysSinceLastSeen -gt $InactiveDays)
 
             $script:Results += [PSCustomObject]@{
                 DeviceName = Get-M365PropValue $device 'DeviceName'
@@ -217,7 +224,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Medium Risk Devices: $mediumRiskCount" -ForegroundColor Yellow
     Write-Host "  Low Risk Devices: $lowRiskCount" -ForegroundColor Green
     Write-Host "  No threat data (no MTD partner report): $noRiskDataCount" -ForegroundColor White
-    Write-Host "  Devices with Active Threats: $activeThreatsCount" -ForegroundColor Red
+    Write-Host "  Devices with Active Threats: $(if ($IncludeVulnerabilities) { $activeThreatsCount } else { 'sorgulanmadı (-IncludeVulnerabilities)' })" -ForegroundColor Red
     Write-Host "  Inactive Devices (>$InactiveDays days): $(@($script:Results | Where-Object { $_.IsInactive -eq $true }).Count)" -ForegroundColor Yellow
 
     $defCols = @(
@@ -245,7 +252,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Yüksek risk'; Value=$highRiskCount; Tone=$(if ($highRiskCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Risk verisi yok'; Value=$noRiskDataCount; Tone=$(if ($noRiskDataCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label='Aktif tehdit'; Value=$activeThreatsCount; Tone=$(if ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
+        @{ Label='Aktif tehdit'; Value=$(if ($IncludeVulnerabilities) { $activeThreatsCount } else { 'Sorgulanmadı' }); Tone=$(if (-not $IncludeVulnerabilities) { 'info' } elseif ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
     )
     $defNotes = @(
         'Risk düzeyi Intune managedDevice.partnerReportedThreatState alanından okunur; bu alan yalnızca bir Mobile Threat Defense ortağı (ör. Intune bağlayıcısı üzerinden Defender for Endpoint) cihaz için bilgi bildirdiğinde dolar. Risk uyumluluk durumundan türetilmez.',

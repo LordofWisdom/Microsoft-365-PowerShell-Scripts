@@ -698,6 +698,8 @@ function Get-M365Tone {
     foreach ($k in @($Cell.Raw, $Cell.Text)) {
         if ($k -and $rules.ContainsKey($k)) { return [string]$rules[$k] }
     }
+    # Okunamayan durum, renk kurali olan sutunlarda her zaman uyari rengindedir.
+    if ("$($Cell.Text)" -eq 'Okunamadı') { return 'warn' }
     return ''
 }
 
@@ -1429,6 +1431,11 @@ function Connect-M365SharePoint {
 function Close-M365Session {
     [CmdletBinding()]
     param([switch]$Disconnect)
+    # Okuma hatasi var ama rapor yazilmadiysa "kayit yok" sonucuna guvenilmemeli.
+    if (@(Get-M365ReadError).Count -gt 0 -and -not $script:M365ReportWritten) {
+        Write-Host "  DİKKAT: Bazı kaynaklar okunamadı ve rapor oluşturulmadı. Bu sonuç 'kayıt yok' anlamına gelmez:" -ForegroundColor Red
+        foreach ($e in @(Get-M365ReadError)) { Write-Host ("    - {0}: {1}" -f $e.Source, $e.Message) -ForegroundColor Red }
+    }
     if (-not $Disconnect) {
         Write-Host "  Baglantilar acik birakildi (sonraki raporlar icin yeniden giris gerekmez)." -ForegroundColor DarkGray
         return
@@ -1451,6 +1458,7 @@ function Close-M365Session {
 #   notlar olarak ekler. Boylece eksik veri "sorun yok" gibi gorunmez.
 # --------------------------------------------------------------------------------
 $script:M365ReadErrors = New-Object System.Collections.ArrayList
+$script:M365ReportWritten = $false
 
 function Add-M365ReadError {
     [CmdletBinding()]
@@ -1534,19 +1542,44 @@ function Get-M365IgnoredParameter {
     return @($script:M365IgnoredParameters)
 }
 
+function Get-M365NonUserMemberName {
+    <#
+    .SYNOPSIS
+        Uye/sahip kaydi kullanici degilse (grup, cihaz, hizmet sorumlusu) gorunen adini dondurur; kullaniciysa $null.
+    #>
+    param($Member)
+    $extra = Get-M365PropValue $Member 'AdditionalProperties'
+    if ($extra -isnot [System.Collections.IDictionary]) { return $null }
+    $type = [string]$extra['@odata.type']
+    if (-not $type -or $type -eq '#microsoft.graph.user') { return $null }
+    $name = [string]$extra['displayName']
+    if (-not $name) { $name = [string](Get-M365PropValue $Member 'Id') }
+    return ('{0} [{1}]' -f $name, ($type -replace '^#microsoft\.graph\.', ''))
+}
+
 function Invoke-M365Read {
     <#
     .SYNOPSIS
         Okuma komutunu calistirir; hata olursa kaydeder ve -Default dondurur.
+    .DESCRIPTION
+        -Default verilmediyse hata durumunda hicbir sey dondurulmez: @(Invoke-M365Read ...) bos dizidir.
+        Bos dizi "kayit yok" ile "okunamadi"yi ayirmaz. Sonuctan bir sayi veya durum uretiliyorsa -Failed
+        ile ayirin ve sayi yerine $null, durum yerine 'Okunamadı' yazin.
     .EXAMPLE
         $policies = @(Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { Get-SafeLinksPolicy })
+    .EXAMPLE
+        $readFailed = $false
+        $owners = @(Invoke-M365Read -Source 'Sahipler' -Failed ([ref]$readFailed) -ScriptBlock { Get-MgApplicationOwner -ApplicationId $id })
+        $ownerCount = if ($readFailed) { $null } else { $owners.Count }
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$Source,
         [Parameter(Mandatory = $true)][scriptblock]$ScriptBlock,
-        $Default = $null
+        $Default = $null,
+        [ref]$Failed
     )
+    if ($Failed) { $Failed.Value = $false }
     # Sonlandirmayan hatalar da yakalansin (komutlar -ErrorAction vermeden cagrilabilir).
     $ErrorActionPreference = 'Stop'
     try {
@@ -1554,7 +1587,10 @@ function Invoke-M365Read {
     }
     catch {
         Add-M365ReadError -Source $Source -Message $_.Exception.Message
-        return $Default
+        if ($Failed) { $Failed.Value = $true }
+        # $null dondurmek @(...) icinde tek ogeli bir dizi uretir ("1 kayit" gibi sayilir).
+        if ($PSBoundParameters.ContainsKey('Default')) { return $Default }
+        return
     }
 }
 
@@ -1742,6 +1778,7 @@ function Export-M365Report {
             $times = if ($e.Count -gt 1) { " ($($e.Count) kez; ilk hata)" } else { '' }
             $errNotes += ("Okunamadı: {0}{1}{2}" -f $e.Source, $times, $(if ($e.Message) { " - $($e.Message)" } else { '' }))
         }
+        $errNotes += 'Okunamayan sayılar boş hücre, okunamayan durumlar "Okunamadı" olarak görünür; özet kartlarındaki toplamlar bunları içermez.'
         $Notes = @($errNotes) + @(@($Notes) | Where-Object { $_ })
     }
 
@@ -1822,5 +1859,6 @@ function Export-M365Report {
             try { Start-Process -FilePath $result.Html } catch { Write-Host "  Dosya açılamadı: $($_.Exception.Message)" -ForegroundColor Yellow }
         }
     }
+    $script:M365ReportWritten = $true
     return [pscustomobject]$result
 }

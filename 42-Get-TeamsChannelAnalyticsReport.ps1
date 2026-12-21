@@ -101,7 +101,22 @@ try {
 
         try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
-            $channels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            $channelsFailed = $false
+            $channels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -Failed ([ref]$channelsFailed) -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            if ($channelsFailed) {
+                # Kanallari okunamayan ekip rapordan dusmez; kanal sayilarina katilmaz.
+                $script:Results += [PSCustomObject]@{
+                    TeamName = Get-M365PropValue $team 'DisplayName'
+                    TeamId = $groupId
+                    ChannelName = 'Okunamadı'
+                    ChannelType = 'Okunamadı'
+                    Description = $null
+                    MemberCount = $null
+                    IsPrivate = 'Okunamadı'
+                    ChannelId = $null
+                }
+                continue
+            }
 
             foreach ($channel in $channels) {
                 $totalChannels++
@@ -114,18 +129,20 @@ try {
                 if ($PrivateChannelsOnly -and -not $isPrivate) { continue }
 
                 # Get member count if requested (private/shared channels only)
-                $memberCount = 0
+                $memberCount = $null
+                $membersFailed = $false
                 if ($IncludeMemberCounts -and $isPrivate) {
                     try {
-                        $members = @(Invoke-M365Read -Source 'Kanal üyeleri (Get-TeamChannelUser)' -ScriptBlock { Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) })
-                        $memberCount = $members.Count
+                        $members = @(Invoke-M365Read -Source 'Kanal üyeleri (Get-TeamChannelUser)' -Failed ([ref]$membersFailed) -ScriptBlock { Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) })
+                        if (-not $membersFailed) { $memberCount = $members.Count }
                     }
                     catch {
-                        $memberCount = "N/A"
+                        $membersFailed = $true
+                        Add-M365ReadError -Source 'Kanal üyeleri (Get-TeamChannelUser)' -Message $_.Exception.Message
                     }
                 }
 
-                if ($MinimumMembers -and $memberCount -is [int] -and $memberCount -lt $MinimumMembers) { continue }
+                if ($MinimumMembers -and -not $membersFailed -and ($null -eq $memberCount -or $memberCount -lt $MinimumMembers)) { continue }
 
                 $script:Results += [PSCustomObject]@{
                     TeamName = Get-M365PropValue $team 'DisplayName'
@@ -140,7 +157,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen ekip' -Message "$(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
 

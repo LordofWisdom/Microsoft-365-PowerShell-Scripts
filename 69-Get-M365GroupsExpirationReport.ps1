@@ -69,7 +69,8 @@ $expirationEnabled = $false
 $lifetimeDays = $null
 $managedGroupTypes = $null
 
-$policies = @(Invoke-M365Read -Source 'Grup süre sonu ilkesi (groupLifecyclePolicies)' -ScriptBlock { Get-MgGroupLifecyclePolicy -All })
+$policyFailed = $false
+$policies = @(Invoke-M365Read -Source 'Grup süre sonu ilkesi (groupLifecyclePolicies)' -Failed ([ref]$policyFailed) -ScriptBlock { Get-MgGroupLifecyclePolicy -All })
 $policy = $policies | Select-Object -First 1
 if ($policy) {
     $managedGroupTypes = [string](Get-M365PropValue $policy 'ManagedGroupTypes')
@@ -78,7 +79,8 @@ if ($policy) {
     $expirationEnabled = ($managedGroupTypes -and $managedGroupTypes -ne 'None')
 }
 
-Write-Host "Group expiration enabled: $expirationEnabled (applies to: $managedGroupTypes; lifetime: $lifetimeDays days)" -ForegroundColor Cyan
+if ($policyFailed) { Write-Host "Group expiration policy could not be read." -ForegroundColor Red }
+else { Write-Host "Group expiration enabled: $expirationEnabled (applies to: $managedGroupTypes; lifetime: $lifetimeDays days)" -ForegroundColor Cyan }
 
 $script:Results = @()
 $groupsTotal = 0
@@ -175,7 +177,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Grup'; Value=$groupsTotal },
         @{ Label='Süresi geçmiş'; Value=$expiredCount; Tone=$(if ($expiredCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Yakında dolacak'; Value=$expiringCount; Tone=$(if ($expiringCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label='İlke'; Value=$(if ($expirationEnabled) { "$lifetimeDays gün ($managedGroupTypes)" } else { 'Kapalı' }); Tone=$(if ($expirationEnabled) { 'ok' } else { 'info' }) }
+        @{ Label='İlke'; Value=$(if ($policyFailed) { 'Okunamadı' } elseif ($expirationEnabled) { "$lifetimeDays gün ($managedGroupTypes)" } else { 'Kapalı' }); Tone=$(if ($policyFailed) { 'warn' } elseif ($expirationEnabled) { 'ok' } else { 'info' }) }
     )
     $grpNotes = @(
         'Süresi dolan grupların içeriğini yedekleyin; sahipleriyle iletişime geçerek süreyi uzatın veya grubu kapatın.',
