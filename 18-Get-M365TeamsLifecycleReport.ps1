@@ -103,17 +103,23 @@ try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
 
             # Get team details
-            $teamChannels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -ScriptBlock { Get-TeamChannel -GroupId $groupId })
-            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -ScriptBlock { Get-TeamUser -GroupId $groupId })
+            $channelsFailed = $false
+            $usersFailed = $false
+            $teamChannels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -Failed ([ref]$channelsFailed) -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -Failed ([ref]$usersFailed) -ScriptBlock { Get-TeamUser -GroupId $groupId })
 
             $ownerCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Owner" }).Count
             $memberCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Member" }).Count
             $guestCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Guest" }).Count
             $totalUsers = $teamUsers.Count
 
-            # Check if orphaned
+            # Check if orphaned (uyeler okunamadiysa bilinmiyor; "sahipsiz" sayilmaz)
             $isOrphaned = ($ownerCount -eq 0)
-            if ($isOrphaned) { $orphanedCount++ }
+            if ($usersFailed) {
+                $ownerCount = $memberCount = $guestCount = $totalUsers = $null
+                $isOrphaned = 'Okunamadı'
+            }
+            elseif ($isOrphaned) { $orphanedCount++ }
 
             # Check if archived
             $isArchived = [bool](Get-M365PropValue $team 'Archived')
@@ -122,10 +128,10 @@ try {
             # Apply filters
             if ($ArchivedOnly -and -not $isArchived) { continue }
             if ($OrphanedOnly -and -not $isOrphaned) { continue }
-            if ($MinimumMembers -and $totalUsers -lt $MinimumMembers) { continue }
+            if ($MinimumMembers -and -not $usersFailed -and $totalUsers -lt $MinimumMembers) { continue }
 
             # Get channel count
-            $channelCount = $teamChannels.Count
+            $channelCount = if ($channelsFailed) { $null } else { $teamChannels.Count }
 
             # Calculate team age
             $createdRaw = Get-M365PropValue $team 'CreatedDateTime'
@@ -151,11 +157,11 @@ try {
                 MailNickName = Get-M365PropValue $team 'MailNickName'
                 Classification = Get-M365PropValue $team 'Classification'
                 GroupId = $groupId
-                Status = if ($isArchived) { "Archived" } elseif ($isOrphaned) { "Orphaned" } else { "Active" }
+                Status = if ($isArchived) { "Archived" } elseif ($usersFailed) { "Okunamadı" } elseif ($isOrphaned) { "Orphaned" } else { "Active" }
             }
         }
         catch {
-            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen ekip' -Message "$(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
 

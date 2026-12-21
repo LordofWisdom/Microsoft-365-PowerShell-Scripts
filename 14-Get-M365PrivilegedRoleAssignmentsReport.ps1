@@ -83,6 +83,7 @@ catch {
 Write-Host "Retrieving Azure AD directory roles..." -ForegroundColor Cyan
 $results = @()
 $globalAdminCount = 0
+$eligibleFailed = $false
 
 try {
     # Get all directory roles
@@ -147,7 +148,24 @@ try {
                             $results += $obj
                         }
                         catch {
-                            Write-Warning "Could not retrieve user details for member ID: $($member.Id)"
+                            # Ayrintisi okunamayan yonetici rapordan dusmez.
+                            if ($role.DisplayName -eq 'Global Administrator') { $globalAdminCount++ }
+                            $results += [PSCustomObject]@{
+                                RoleName = $role.DisplayName
+                                RoleId = $role.Id
+                                MemberType = "User"
+                                DisplayName = "Okunamadı ($($member.Id))"
+                                UserPrincipalName = 'Okunamadı'
+                                UserType = 'Okunamadı'
+                                AccountEnabled = 'Okunamadı'
+                                AssignmentType = "Direct"
+                                MemberId = $member.Id
+                                IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
+                                RiskLevel = if ($role.DisplayName -eq 'Global Administrator') { "Critical" } 
+                                           elseif ($role.DisplayName -match "Security|Compliance") { "High" } 
+                                           else { "Medium" }
+                            }
+                            Add-M365ReadError -Source 'Yönetici rolü üyesi ayrıntıları (Get-MgUser)' -Message $_.Exception.Message
                         }
                     }
                     elseif ($memberType -eq '#microsoft.graph.group') {
@@ -155,6 +173,7 @@ try {
                         try {
                             $groupDetails = Get-MgGroup -GroupId $member.Id -Property DisplayName, Mail -ErrorAction Stop
                             $assignmentType = "Group-Based"
+                            if ($role.DisplayName -eq 'Global Administrator') { $globalAdminCount++ }
                             
                             $obj = [PSCustomObject]@{
                                 RoleName = $role.DisplayName
@@ -175,35 +194,56 @@ try {
                             $results += $obj
                         }
                         catch {
-                            Write-Warning "Could not retrieve group details for member ID: $($member.Id)"
+                            # Ayrintisi okunamayan yonetici rapordan dusmez.
+                            if ($role.DisplayName -eq 'Global Administrator') { $globalAdminCount++ }
+                            $results += [PSCustomObject]@{
+                                RoleName = $role.DisplayName
+                                RoleId = $role.Id
+                                MemberType = "Group"
+                                DisplayName = "Okunamadı ($($member.Id))"
+                                UserPrincipalName = 'Okunamadı'
+                                UserType = 'Okunamadı'
+                                AccountEnabled = 'Okunamadı'
+                                AssignmentType = "Group-Based"
+                                MemberId = $member.Id
+                                IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
+                                RiskLevel = if ($role.DisplayName -eq 'Global Administrator') { "Critical" } 
+                                           elseif ($role.DisplayName -match "Security|Compliance") { "High" } 
+                                           else { "Medium" }
+                            }
+                            Add-M365ReadError -Source 'Yönetici rolü grubu ayrıntıları (Get-MgGroup)' -Message $_.Exception.Message
                         }
                     }
                     elseif ($memberType -eq '#microsoft.graph.servicePrincipal') {
                         # Service Principal assignment
+                        $spName = [string](Get-M365PropValue ([pscustomobject]$member.AdditionalProperties) 'displayName')
+                        if ($role.DisplayName -eq 'Global Administrator') { $globalAdminCount++ }
                         $obj = [PSCustomObject]@{
                             RoleName = $role.DisplayName
                             RoleId = $role.Id
                             MemberType = "ServicePrincipal"
-                            DisplayName = "Service Principal"
+                            DisplayName = if ($spName) { $spName } else { "Service Principal" }
                             UserPrincipalName = "N/A"
                             UserType = "ServicePrincipal"
                             AccountEnabled = "N/A"
                             AssignmentType = "Direct"
                             MemberId = $member.Id
-                            IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud") { $true } else { $false }
-                            RiskLevel = "Medium"
+                            IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
+                            RiskLevel = if ($role.DisplayName -eq 'Global Administrator') { "Critical" } 
+                                       elseif ($role.DisplayName -match "Security|Compliance") { "High" } 
+                                       else { "Medium" }
                         }
                         
                         $results += $obj
                     }
                 }
                 catch {
-                    Write-Warning "Error processing member in role $($role.DisplayName): $_"
+                    Add-M365ReadError -Source 'Yönetici rolü üyesi (rapora eklenemedi)' -Message "$($role.DisplayName): $($_.Exception.Message)"
                 }
             }
         }
         catch {
-            Write-Warning "Error retrieving members for role $($role.DisplayName): $_"
+            Add-M365ReadError -Source 'Rol üyeleri (Get-MgDirectoryRoleMember; bu roller raporda eksik)' -Message "$($role.DisplayName): $($_.Exception.Message)"
         }
     }
     
@@ -233,7 +273,7 @@ function Get-PrincipalField {
 }
 if ($IncludePIMEligible) {
     Write-Host "Retrieving PIM-eligible role assignments..." -ForegroundColor Cyan
-    $eligibleInstances = @(Invoke-M365Read -Source 'PIM uygun rol atamaları (roleEligibilityScheduleInstances)' -ScriptBlock {
+    $eligibleInstances = @(Invoke-M365Read -Source 'PIM uygun rol atamaları (roleEligibilityScheduleInstances)' -Failed ([ref]$eligibleFailed) -ScriptBlock {
         Get-MgRoleManagementDirectoryRoleEligibilityScheduleInstance -All -ExpandProperty 'principal','roleDefinition'
     })
     foreach ($inst in $eligibleInstances) {
@@ -290,7 +330,7 @@ if ($results.Count -gt 0) {
     Write-Host "  Total Role Assignments: $($results.Count)" -ForegroundColor White
     Write-Host "  Global Administrators: $globalAdminCount" -ForegroundColor Red
     if ($IncludePIMEligible) {
-        Write-Host "  PIM-eligible assignments: $eligibleCount (Global Administrator: $eligibleGlobalAdminCount)" -ForegroundColor Yellow
+        Write-Host "  PIM-eligible assignments: $(if ($eligibleFailed) { 'okunamadı' } else { "$eligibleCount (Global Administrator: $eligibleGlobalAdminCount)" })" -ForegroundColor Yellow
     }
     Write-Host "  User Assignments: $(@($results | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
     Write-Host "  Group-Based Assignments: $(@($results | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
@@ -332,8 +372,8 @@ if ($results.Count -gt 0) {
     )
     $roleNotes = @('Ayrıcalıklı rol atamaları düzenli olarak gözden geçirilmeli ve en az yetki ilkesi uygulanmalıdır.')
     if ($IncludePIMEligible) {
-        $roleSummary += @{ Label = 'PIM uygun atama'; Value = $eligibleCount; Tone = 'info' }
-        $roleSummary += @{ Label = 'Global Yönetici (PIM uygun)'; Value = $eligibleGlobalAdminCount; Tone = $(if ($eligibleGlobalAdminCount -gt 0) { 'warn' } else { 'ok' }) }
+        $roleSummary += @{ Label = 'PIM uygun atama'; Value = $(if ($eligibleFailed) { 'Okunamadı' } else { $eligibleCount }); Tone = $(if ($eligibleFailed) { 'warn' } else { 'info' }) }
+        $roleSummary += @{ Label = 'Global Yönetici (PIM uygun)'; Value = $(if ($eligibleFailed) { 'Okunamadı' } else { $eligibleGlobalAdminCount }); Tone = $(if ($eligibleFailed -or $eligibleGlobalAdminCount -gt 0) { 'warn' } else { 'ok' }) }
         $roleNotes += '"Eligible (PIM)" satırları henüz etkinleştirilmemiş uygun atamalardır (roleEligibilityScheduleInstances). "Global Yönetici" kartı yalnızca aktif atamaları sayar.'
     }
     else {

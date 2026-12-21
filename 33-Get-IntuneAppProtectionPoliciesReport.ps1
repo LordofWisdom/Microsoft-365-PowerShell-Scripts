@@ -94,7 +94,8 @@ function Get-M365AppProtectionAssignments {
         return "None"
     }
     catch {
-        return "Error"
+        Add-M365ReadError -Source 'Uygulama koruma ilkesi atamaları' -Message $_.Exception.Message
+        return 'Okunamadı'
     }
 }
 

@@ -120,7 +120,7 @@ if ($ShowJournalingRules) {
         }
     }
     catch {
-        Write-Host "Error retrieving journaling rules: $_" -ForegroundColor Red
+        Add-M365ReadError -Source 'Günlük (journal) kuralları (Get-JournalRule)' -Message $_.Exception.Message
     }
 }
 
@@ -158,7 +158,9 @@ if ($IncludeArchiveMailboxes) {
             
             if ($archiveEnabled) {
                 try {
-                    $archiveStats = Invoke-M365Read -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -ScriptBlock { Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive }
+                    $readFailed = $false
+                    $archiveStats = Invoke-M365Read -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive }
+                    if ($readFailed) { $archiveSize = 'Okunamadı' }
                     
                     if ($archiveStats) {
                         $archiveSize = $archiveStats.TotalItemSize.ToString()
@@ -167,7 +169,8 @@ if ($IncludeArchiveMailboxes) {
                     }
                 }
                 catch {
-                    Write-Warning "Could not retrieve archive statistics for $($mailbox.DisplayName)"
+                    $archiveSize = 'Okunamadı'
+                    Add-M365ReadError -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -Message $_.Exception.Message
                 }
             }
             
@@ -204,7 +207,7 @@ if ($IncludeArchiveMailboxes) {
         Write-Progress -Activity "Processing Mailboxes" -Completed
     }
     catch {
-        Write-Host "Error retrieving mailbox archive information: $_" -ForegroundColor Red
+        Add-M365ReadError -Source 'Posta kutusu arşiv bilgileri (Get-Mailbox)' -Message $_.Exception.Message
     }
 }
 
@@ -232,7 +235,7 @@ if (-not $ShowJournalingRules -and -not $IncludeArchiveMailboxes) {
         }
     }
     catch {
-        Write-Warning "Could not retrieve journaling rules"
+        Add-M365ReadError -Source 'Günlük (journal) kuralları (Get-JournalRule)' -Message $_.Exception.Message
     }
 }
 

@@ -106,23 +106,25 @@ try {
         }
 
         # Get resource counts if requested
-        $appCount = 0
-        $flowCount = 0
-        $connectorCount = 0
+        # Istenmeyen veya okunamayan sayi bos kalir (0 degil).
+        $appCount = $null
+        $flowCount = $null
+        $connectorCount = $null
 
         if ($IncludeResourceCounts) {
             try {
+                $appsFailed = $flowsFailed = $connectorsFailed = $false
                 $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
-                $apps = @(Invoke-M365Read -Source 'Ortam uygulamaları (Get-AdminPowerApp)' -ScriptBlock { Get-AdminPowerApp -EnvironmentName $envId })
-                $flows = @(Invoke-M365Read -Source 'Ortam akışları (Get-AdminFlow)' -ScriptBlock { Get-AdminFlow -EnvironmentName $envId })
-                $connectors = @(Invoke-M365Read -Source 'Ortam bağlayıcıları (Get-AdminPowerAppConnector)' -ScriptBlock { Get-AdminPowerAppConnector -EnvironmentName $envId })
+                $apps = @(Invoke-M365Read -Source 'Ortam uygulamaları (Get-AdminPowerApp)' -Failed ([ref]$appsFailed) -ScriptBlock { Get-AdminPowerApp -EnvironmentName $envId })
+                $flows = @(Invoke-M365Read -Source 'Ortam akışları (Get-AdminFlow)' -Failed ([ref]$flowsFailed) -ScriptBlock { Get-AdminFlow -EnvironmentName $envId })
+                $connectors = @(Invoke-M365Read -Source 'Ortam bağlayıcıları (Get-AdminPowerAppConnector)' -Failed ([ref]$connectorsFailed) -ScriptBlock { Get-AdminPowerAppConnector -EnvironmentName $envId })
 
-                $appCount = $apps.Count
-                $flowCount = $flows.Count
-                $connectorCount = $connectors.Count
+                if (-not $appsFailed) { $appCount = $apps.Count }
+                if (-not $flowsFailed) { $flowCount = $flows.Count }
+                if (-not $connectorsFailed) { $connectorCount = $connectors.Count }
             }
             catch {
-                Write-Warning "Could not retrieve resource counts for $($environment.DisplayName)"
+                Add-M365ReadError -Source 'Ortam kaynak sayıları' -Message $_.Exception.Message
             }
         }
 
@@ -131,11 +133,13 @@ try {
         if ($ShowDLPPolicies) {
             try {
                 $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
-                $policies = @(Invoke-M365Read -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -ScriptBlock { Get-AdminDlpPolicy -EnvironmentName $envId })
-                $dlpPolicies = if ($policies.Count -gt 0) { ($policies | ForEach-Object { Get-M365PropValue $_ 'DisplayName' }) -join "; " } else { "None" }
+                $dlpFailed = $false
+                $policies = @(Invoke-M365Read -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -Failed ([ref]$dlpFailed) -ScriptBlock { Get-AdminDlpPolicy -EnvironmentName $envId })
+                $dlpPolicies = if ($dlpFailed) { 'Okunamadı' } elseif ($policies.Count -gt 0) { ($policies | ForEach-Object { Get-M365PropValue $_ 'DisplayName' }) -join "; " } else { "None" }
             }
             catch {
-                $dlpPolicies = "Error Retrieving"
+                $dlpPolicies = 'Okunamadı'
+                Add-M365ReadError -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -Message $_.Exception.Message
             }
         }
 

@@ -110,6 +110,7 @@ Write-Host "Threshold: $InactiveDays days`n" -ForegroundColor Cyan
 Write-Host "Retrieving organization license SKUs..." -ForegroundColor Cyan
 
 try {
+    $skuReadFailed = $false
     $subscribedSkus = @(Get-MgSubscribedSku -All -ErrorAction Stop)
     Write-Host "Retrieved $($subscribedSkus.Count) license SKU(s)." -ForegroundColor Green
     
@@ -123,6 +124,8 @@ try {
 catch {
     Write-Host "Error retrieving license SKUs: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Continuing without license information..." -ForegroundColor Yellow
+    $skuReadFailed = $true
+    Add-M365ReadError -Source 'Lisans listesi (Get-MgSubscribedSku)' -Message $_.Exception.Message
 }
 
 # Build user filter
@@ -239,7 +242,7 @@ try {
                 DaysSinceLastActivity = $daysSinceSignIn
                 AccountCreated = if ($user.CreatedDateTime) { $user.CreatedDateTime.ToString('yyyy-MM-dd') } else { "Unknown" }
                 LicenseCount = $licenseCount
-                AssignedLicenses = if ($licenseNames.Count -gt 0) { $licenseNames -join "; " } else { "None" }
+                AssignedLicenses = if ($skuReadFailed -and $licenseCount -gt 0) { 'Okunamadı' } elseif ($licenseNames.Count -gt 0) { $licenseNames -join "; " } else { "None" }
                 ReportDate = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
             }
             

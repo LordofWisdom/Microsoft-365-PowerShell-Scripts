@@ -103,7 +103,7 @@ try {
             LockState = Get-M365PropValue $site 'LockState'
             Status = Get-M365PropValue $site 'Status'
             LastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
-            DaysSinceModified = if ($lastModifiedRaw) { (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days } else { 999 }
+            DaysSinceModified = if ($lastModifiedRaw) { (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days } else { $null }
             IsOneDrive = ($template -eq 'SPSPERS#10')
         }
     }

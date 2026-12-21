@@ -79,13 +79,14 @@ try {
 
         if ($profileType -like 'windows*') { $windowsCount++ } else { $otherCount++ }
 
-        $assignmentCount = 0
+        $assignmentCount = $null
         $assignments = "Not Retrieved"
         if ($IncludeAssignments) {
             try {
                 $profileId = [string](Get-M365PropValue $profile 'Id')
-                $assign = @(Invoke-M365Read -Source 'Yapılandırma profili atamaları' -ScriptBlock { Get-MgDeviceManagementDeviceConfigurationAssignment -DeviceConfigurationId $profileId })
-                $assignmentCount = $assign.Count
+                $assignFailed = $false
+                $assign = @(Invoke-M365Read -Source 'Yapılandırma profili atamaları' -Failed ([ref]$assignFailed) -ScriptBlock { Get-MgDeviceManagementDeviceConfigurationAssignment -DeviceConfigurationId $profileId })
+                if (-not $assignFailed) { $assignmentCount = $assign.Count }
                 $targets = @()
                 foreach ($a in $assign) {
                     $target = Get-M365PropValue $a 'Target'
@@ -94,10 +95,11 @@ try {
                     if ($groupId) { $targets += $groupId }
                     elseif ($targetType) { $targets += ($targetType -replace '^#microsoft\.graph\.', '') }
                 }
-                $assignments = if ($targets.Count -gt 0) { $targets -join "; " } else { "None" }
+                $assignments = if ($assignFailed) { 'Okunamadı' } elseif ($targets.Count -gt 0) { $targets -join "; " } else { "None" }
             }
             catch {
-                $assignments = "Error"
+                $assignments = 'Okunamadı'
+                Add-M365ReadError -Source 'Yapılandırma profili atamaları' -Message $_.Exception.Message
             }
         }
 

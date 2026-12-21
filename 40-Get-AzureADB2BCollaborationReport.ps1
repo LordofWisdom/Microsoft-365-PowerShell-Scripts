@@ -86,9 +86,10 @@ try {
         
         # Parse guest user role permissions
         $guestUserRole = $authPolicy.GuestUserRoleId
+        # Learn: users-restrict-guest-permissions (10dae51f = varsayilan sinirli erisim, 2af84b1e = en kisitli)
         $guestUserRoleName = switch ($guestUserRole) {
-            "10dae51f-b6af-4016-8d66-8c2a99b929b3" { "Guest User Access (Most Restrictive)" }
-            "2af84b1e-32c8-42b7-82bc-daa82404023b" { "Restricted Guest User Access" }
+            "10dae51f-b6af-4016-8d66-8c2a99b929b3" { "Guest User Access (Limited, default)" }
+            "2af84b1e-32c8-42b7-82bc-daa82404023b" { "Restricted Guest User Access (Most Restrictive)" }
             "a0b1b346-4d3e-4e8b-98f8-753987be4970" { "Guest User Access (Same as Member Users)" }
             default { "Custom Role" }
         }
@@ -130,7 +131,7 @@ try {
     }
 }
 catch {
-    Write-Host "Error retrieving B2B authorization policy: $_" -ForegroundColor Red
+    Add-M365ReadError -Source 'B2B yetkilendirme ilkesi (authorizationPolicy)' -Message $_.Exception.Message
 }
 
 # External identities policy (dis kullanicilarin kiracidan ayrilmasi)
@@ -187,11 +188,12 @@ if ($ShowCrossTenantAccess) {
         }
     }
     catch {
-        Write-Warning "Could not retrieve cross-tenant access settings"
+        Add-M365ReadError -Source 'Kiracılar arası erişim varsayılan ilkesi' -Message $_.Exception.Message
     }
 }
 
 # Get guest users if requested
+$guestReadFailed = $false
 if ($IncludeGuestUsers) {
     Write-Host "Retrieving guest user accounts..." -ForegroundColor Cyan
     
@@ -243,7 +245,8 @@ if ($IncludeGuestUsers) {
         }
     }
     catch {
-        Write-Host "Error retrieving guest users: $_" -ForegroundColor Red
+        $guestReadFailed = $true
+        Add-M365ReadError -Source 'Konuk kullanıcılar (Get-MgUser)' -Message $_.Exception.Message
     }
 }
 
@@ -253,7 +256,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "B2B Collaboration Summary:" -ForegroundColor Green
     Write-Host "  Total Settings Retrieved: $($script:Results.Count)" -ForegroundColor White
     
-    if ($IncludeGuestUsers) {
+    if ($IncludeGuestUsers -and -not $guestReadFailed) {
         Write-Host "  Total Guest Users: $guestUserCount" -ForegroundColor Yellow
         Write-Host "  Active Guest Users: $(@($guestUsers | Where-Object { $_.AccountEnabled -eq $true }).Count)" -ForegroundColor Green
     }
@@ -273,7 +276,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Bulunan ayar'; Value=$script:Results.Count }
     )
     if ($IncludeGuestUsers) {
-        $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$guestUserCount; Tone=$(if ($guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
+        $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$(if ($guestReadFailed) { 'Okunamadı' } else { $guestUserCount }); Tone=$(if ($guestReadFailed -or $guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
     }
     $b2bNotes = @(
         'B2B işbirliği ayarlarını güvenlik uyumu için düzenli olarak gözden geçirin.',

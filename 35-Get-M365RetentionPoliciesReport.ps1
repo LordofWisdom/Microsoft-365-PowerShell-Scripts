@@ -81,6 +81,7 @@ function Test-M365RetentionLocation {
 $script:Results = @()
 $policyCount = 0
 $labelCount = 0
+$labelsFailed = $false
 $enabledCount = 0
 $disabledCount = 0
 
@@ -106,7 +107,8 @@ try {
         if ($Workload -ne "All" -and -not ($locations -contains $Workload)) { continue }
 
         $policyName = [string](Get-M365PropValue $policy 'Name')
-        $rules = @(Invoke-M365Read -Source 'Saklama ilkesi kuralları (Get-RetentionComplianceRule)' -ScriptBlock { Get-RetentionComplianceRule -Policy $policyName } | Where-Object { $null -ne $_ })
+        $rulesFailed = $false
+        $rules = @(Invoke-M365Read -Source 'Saklama ilkesi kuralları (Get-RetentionComplianceRule)' -Failed ([ref]$rulesFailed) -ScriptBlock { Get-RetentionComplianceRule -Policy $policyName } | Where-Object { $null -ne $_ })
         $firstRule = if ($rules.Count -gt 0) { $rules[0] } else { $null }
 
         $retentionDuration = if ($firstRule) { Get-M365PropValue $firstRule 'RetentionDuration' } else { $null }
@@ -118,8 +120,8 @@ try {
             Enabled = $isEnabled
             Mode = Get-M365PropValue $policy 'Mode'
             Workloads = $locationsStr
-            RetentionDuration = if ($null -ne $retentionDuration) { $retentionDuration } else { "Not Set" }
-            RetentionAction = if ($retentionAction) { $retentionAction } else { "Not Set" }
+            RetentionDuration = if ($rulesFailed) { 'Okunamadı' } elseif ($null -ne $retentionDuration) { $retentionDuration } else { "Not Set" }
+            RetentionAction = if ($rulesFailed) { 'Okunamadı' } elseif ($retentionAction) { $retentionAction } else { "Not Set" }
             IsAdaptive = Get-M365PropValue $policy 'IsAdaptiveScope'
             CreatedBy = Get-M365PropValue $policy 'CreatedBy'
             WhenCreated = Get-M365PropValue $policy 'WhenCreatedUTC'
@@ -129,7 +131,7 @@ try {
     }
 
     if ($IncludeLabels) {
-        $labels = @(Invoke-M365Read -Source 'Saklama etiketleri (Get-ComplianceTag)' -ScriptBlock { Get-ComplianceTag } | Where-Object { $null -ne $_ })
+        $labels = @(Invoke-M365Read -Source 'Saklama etiketleri (Get-ComplianceTag)' -Failed ([ref]$labelsFailed) -ScriptBlock { Get-ComplianceTag } | Where-Object { $null -ne $_ })
         Write-Host "Found $($labels.Count) retention label(s).`n" -ForegroundColor Green
 
         foreach ($label in $labels) {
@@ -184,7 +186,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
     )
-    if ($IncludeLabels) { $retSummary += @{ Label='Etiket'; Value=$labelCount; Tone='info' } }
+    if ($IncludeLabels) { $retSummary += @{ Label='Etiket'; Value=$(if ($labelsFailed) { 'Okunamadı' } else { $labelCount }); Tone=$(if ($labelsFailed) { 'warn' } else { 'info' }) } }
     $retNotes = @(
         'Saklama ilkelerinin kapsamını ve sürelerini kurumsal uyumluluk gereksinimlerine göre düzenli doğrulayın.',
         'Uyarlanabilir (adaptive) ilkeler dinamik kapsam kullanır; kapsam sorgularını ayrıca inceleyin.'

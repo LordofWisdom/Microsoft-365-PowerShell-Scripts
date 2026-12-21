@@ -158,7 +158,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error checking $($mailbox.PrimarySmtpAddress): $_"
+            Add-M365ReadError -Source 'Posta kutusu izinleri (rapora eksik yansıyan kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
         }
     }
     

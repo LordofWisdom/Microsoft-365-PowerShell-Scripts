@@ -135,10 +135,10 @@ try {
             $daysSinceModified = if ($lastModifiedRaw) {
                 (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
             } else {
-                999
+                $null
             }
 
-            $isInactive = ($daysSinceModified -gt $InactiveDays)
+            $isInactive = ($null -eq $daysSinceModified -or $daysSinceModified -gt $InactiveDays)
             $isOverQuota = ($percentUsed -gt 100)
 
             if ($isInactive) { $inactiveCount++ }
@@ -169,7 +169,7 @@ try {
                     }
                 }
                 catch {
-                    # Continue with Unknown values
+                    Add-M365ReadError -Source 'OneDrive sahibi kullanıcı ayrıntıları (Get-MgUser)' -Message $_.Exception.Message
                 }
 
                 $results += [PSCustomObject]@{
@@ -190,7 +190,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error processing site $(Get-M365PropValue $site 'Url'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen OneDrive sitesi' -Message "$(Get-M365PropValue $site 'Url'): $($_.Exception.Message)"
         }
     }
 

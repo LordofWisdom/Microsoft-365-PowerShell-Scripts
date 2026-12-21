@@ -97,9 +97,9 @@ try {
         $lastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
         $daysSinceModified = if ($lastModifiedRaw) {
             (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
-        } else { 999 }
+        } else { $null }
 
-        $isInactive = ($daysSinceModified -gt $InactiveDays)
+        $isInactive = ($null -eq $daysSinceModified -or $daysSinceModified -gt $InactiveDays)
         $owner = [string](Get-M365PropValue $site 'Owner')
         $isOrphaned = [string]::IsNullOrWhiteSpace($owner)
 

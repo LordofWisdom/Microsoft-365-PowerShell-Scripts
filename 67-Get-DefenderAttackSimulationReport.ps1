@@ -67,7 +67,7 @@ catch {
 Write-Host "Retrieving attack simulation campaigns..." -ForegroundColor Cyan
 $script:Results = @()
 
-if ($Status -eq 'cancelled') { $Status = 'canceled' }
+$statusFilter = if ($Status -eq 'cancelled') { 'canceled' } else { $Status }
 
 try {
     # Prefer basligi: attackTechnique 'oAuthConsentGrant' sentinel sonrasi uyedir (Learn: simulation).
@@ -82,7 +82,7 @@ try {
         }
 
         $simStatus = [string](Get-M365PropValue $s 'status')
-        if ($Status -ne "All" -and $simStatus -ne $Status) { continue }
+        if ($statusFilter -ne "All" -and $simStatus -ne $statusFilter) { continue }
 
         $script:Results += [PSCustomObject]@{
             DisplayName = Get-M365PropValue $s 'displayName'
