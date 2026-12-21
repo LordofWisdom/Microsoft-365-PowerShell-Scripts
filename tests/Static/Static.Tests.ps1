@@ -249,3 +249,65 @@ Describe 'Graph SDK cmdlet varligi (Faz 5.2b)' -Tag 'Static' {
         @($missing) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Guvenlik politikasi (SECURITY.md, Faz 5.5)' -Tag 'Static' {
+    BeforeAll {
+        $script:SecRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        $script:SecPath = Join-Path $script:SecRoot 'SECURITY.md'
+        $script:SecText = if (Test-Path -LiteralPath $script:SecPath) { [IO.File]::ReadAllText($script:SecPath, [Text.Encoding]::UTF8) } else { '' }
+        # GitHub baslik capasi (README'nin github.com'daki ciktisiyla dogrulandi, 2026-12-21): kucuk harf,
+        # harf/isaret/rakam/bosluk/tire/alt cizgi disindakiler atilir, bosluk -> tire. JavaScript toLowerCase
+        # gibi 'I-noktali' (U+0130) -> 'i' + U+0307: "Kimlik Dogrulama ve Izinler" -> kimlik-doğrulama-ve-i̇zinler.
+        function Get-TestMdAnchor([string]$Heading) {
+            $h = $Heading.Trim().Replace([string][char]0x130, 'i' + [char]0x307)
+            ($h.ToLowerInvariant() -replace '[^\p{L}\p{M}\p{Nd}\s_-]', '') -replace '\s', '-'
+        }
+        function Get-TestMdAnchors([string]$File) {
+            @([IO.File]::ReadAllLines($File, [Text.Encoding]::UTF8) | Where-Object { $_ -match '^#{1,6}\s+' } |
+                ForEach-Object { Get-TestMdAnchor ($_ -replace '^#{1,6}\s+', '') })
+        }
+    }
+    It 'depo kokunde SECURITY.md var (GitHub: kok, .github veya docs)' {
+        Test-Path -LiteralPath $script:SecPath | Should -BeTrue
+    }
+    It 'zorunlu bolumleri icerir: <Heading>' -ForEach @(
+        @{ Heading = 'English summary' }
+        @{ Heading = 'Desteklenen sürümler' }
+        @{ Heading = 'Güvenlik açığı bildirme' }
+        @{ Heading = 'Kapsam' }
+        @{ Heading = 'Bildirimden sonra' }
+    ) {
+        $script:SecText | Should -Match ('(?m)^#{2,3}\s+' + [regex]::Escape($Heading) + '\s*$')
+    }
+    It 'GitHub gizli bildirim kanalini ve Microsoft hizmetleri icin MSRC''yi gosterir' {
+        $script:SecText | Should -Match 'Report a vulnerability'
+        $script:SecText | Should -Match 'https://msrc\.microsoft\.com/create-report'
+        $script:SecText | Should -Match 'security/advisories'
+    }
+    It 'e-posta adresi yayimlamaz (kanal yalnizca GitHub gizli bildirim, D-029)' {
+        $script:SecText | Should -Not -Match '[\w.+-]+@[\w-]+\.[\w.-]+'
+    }
+    It 'goreli baglantilar var olan dosya ve basliga gider' {
+        $bad = foreach ($m in [regex]::Matches($script:SecText, '\]\(([^)\s]+)\)')) {
+            $target = $m.Groups[1].Value
+            if ($target -match '^(https?|mailto):') { continue }
+            $file, $anchor = $target -split '#', 2
+            $full = if ($file) { Join-Path $script:SecRoot ($file -replace '/', '\') } else { $script:SecPath }
+            if (-not (Test-Path -LiteralPath $full)) { "$target (dosya yok)"; continue }
+            if ($anchor -and ((Get-TestMdAnchors $full) -notcontains [Uri]::UnescapeDataString($anchor))) { "$target (baslik yok)" }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'README icindeki baslik baglantilari GitHub capasina gider (ornek: I-noktali basliklar)' {
+        $readme = Join-Path $script:SecRoot 'README.md'
+        $anchors = Get-TestMdAnchors $readme
+        $bad = foreach ($m in [regex]::Matches([IO.File]::ReadAllText($readme, [Text.Encoding]::UTF8), '\]\(#([^)\s]+)\)')) {
+            $a = [Uri]::UnescapeDataString($m.Groups[1].Value)
+            if ($anchors -notcontains $a) { "#$a" }
+        }
+        @($bad | Sort-Object -Unique) | Should -BeNullOrEmpty
+    }
+    It 'README katki bolumu guvenlik aciklarini SECURITY.md''ye yonlendirir' {
+        [IO.File]::ReadAllText((Join-Path $script:SecRoot 'README.md'), [Text.Encoding]::UTF8) | Should -Match '\]\(SECURITY\.md\)'
+    }
+}
