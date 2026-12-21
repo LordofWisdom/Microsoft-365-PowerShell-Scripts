@@ -67,6 +67,7 @@ Write-Host "Retrieving Intune managed apps..." -ForegroundColor Cyan
 $script:Results = @()
 $assignedCount = 0
 $unassignedCount = 0
+$unreadCount = 0
 
 try {
     $apps = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps')
@@ -85,8 +86,20 @@ try {
         $odataType = [string](Get-M365PropValue $app '@odata.type')
         $appType = if ($odataType) { $odataType -replace '^#microsoft\.graph\.', '' } else { 'unknown' }
 
-        $isAssigned = [bool](Get-M365PropValue $app 'isAssigned')
-        if ($isAssigned) { $assignedCount++ } else { $unassignedCount++ }
+        # v1.0 mobileApp'ta 'isAssigned' yok (yalnizca beta). Atamalar uygulama basina okunur;
+        # listede $expand=assignments kullanimi kaldirildi (Learn: mobileApp, mobileAppAssignment-list).
+        $appId = [string](Get-M365PropValue $app 'id')
+        $isAssigned = 'Okunamadı'
+        $assignmentCount = $null
+        try {
+            $assignmentCount = @(Get-M365GraphAll -Uri "https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps/$appId/assignments").Count
+            $isAssigned = $assignmentCount -gt 0
+            if ($isAssigned) { $assignedCount++ } else { $unassignedCount++ }
+        }
+        catch {
+            $unreadCount++
+            Add-M365ReadError -Source 'Uygulama atamaları (mobileApps/assignments)' -Message $_.Exception.Message
+        }
 
         $obj = [PSCustomObject]@{
             AppName = Get-M365PropValue $app 'displayName'
@@ -95,6 +108,7 @@ try {
             CreatedDateTime = Get-M365PropValue $app 'createdDateTime'
             LastModifiedDateTime = Get-M365PropValue $app 'lastModifiedDateTime'
             IsAssigned = $isAssigned
+            AssignmentCount = $assignmentCount
             AppId = Get-M365PropValue $app 'id'
         }
 
@@ -126,6 +140,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='CreatedDateTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
         @{ Name='IsAssigned'; Label='Atanmış' },
+        @{ Name='AssignmentCount'; Label='Atama sayısı' },
         @{ Name='AppId'; Label='Uygulama kimliği' }
     )
     $invSummary = @(
@@ -133,7 +148,11 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Atanmış'; Value=$assignedCount; Tone='ok' },
         @{ Label='Atanmamış'; Value=$unassignedCount; Tone=$(if ($unassignedCount -gt 0) { 'warn' } else { 'ok' }) }
     )
-    $invNotes = @('Atanmamış uygulamaları ve eski uygulama sürümlerini düzenli gözden geçirin.')
+    if ($unreadCount -gt 0) { $invSummary += @{ Label='Ataması okunamayan'; Value=$unreadCount; Tone='warn' } }
+    $invNotes = @(
+        'Atanmamış uygulamaları ve eski uygulama sürümlerini düzenli gözden geçirin.',
+        'Atamalar her uygulama için ayrı okunur (Graph v1.0 mobileApps/{id}/assignments); hariç tutma atamaları da sayılır. Uygulamayı silmeden önce Intune yönetim merkezinden doğrulayın.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Intune Uygulama Envanteri' `

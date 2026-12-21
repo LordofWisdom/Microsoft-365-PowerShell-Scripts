@@ -1484,8 +1484,8 @@ function Invoke-MgGraphRequest {
     if ($Uri -like '*androidManagedAppProtections/*/assignments*') {
         return Wrap(@([pscustomobject]@{ target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; groupId = $null } }))
     }
-    if ($Uri -like '*windowsManagedAppProtections/*/assignments*') {
-        return Wrap(@())
+    if ($Uri -like '*v1.0/deviceAppManagement/windowsManagedAppProtections*') {
+        throw "Resource not found for the segment 'windowsManagedAppProtections'."   # yalnizca beta'da (Learn)
     }
     if ($Uri -like '*iosManagedAppProtections*') {
         return Wrap(@(
@@ -1507,11 +1507,6 @@ function Invoke-MgGraphRequest {
             }
         ))
     }
-    if ($Uri -like '*windowsManagedAppProtections*') {
-        return Wrap(@(
-            [pscustomobject]@{ id = 'win-1'; displayName = 'Windows MAM'; createdDateTime = (Get-Date).AddDays(-90); lastModifiedDateTime = (Get-Date).AddDays(-10); dataRecoverBlocked = $true; pinRequired = $false }
-        ))
-    }
     if ($Uri -like '*serviceAnnouncement/issues*') {
         return Wrap(@(
             [pscustomobject]@{
@@ -1519,7 +1514,7 @@ function Invoke-MgGraphRequest {
                 status = 'serviceDegradation'; service = 'Exchange Online'; feature = 'Mail flow'
                 startDateTime = (Get-Date).AddDays(-3).ToString('o'); endDateTime = $null
                 lastModifiedDateTime = (Get-Date).AddHours(-5).ToString('o')
-                impactDescription = 'Bazı kullanıcılar e-posta tesliminde gecikme yaşayabilir.'; origin = 'Microsoft'
+                isResolved = $false; impactDescription = 'Bazı kullanıcılar e-posta tesliminde gecikme yaşayabilir.'; origin = 'Microsoft'
             },
             [pscustomobject]@{
                 id = 'svc-2'; title = 'Eski Teams olayı'; classification = 'Incident'
@@ -1529,8 +1524,8 @@ function Invoke-MgGraphRequest {
                 impactDescription = 'Sohbet iletileri gecikti.'; origin = 'Microsoft'
             },
             [pscustomobject]@{
-                id = 'svc-3'; title = 'Planlı bakım bildirimi'; classification = 'Advisory'
-                status = 'resolved'; service = 'SharePoint Online'; feature = 'Site collections'
+                id = 'svc-3'; title = 'Planlı bakım bildirimi'; classification = 'Advisory'; isResolved = $true
+                status = 'postIncidentReviewPublished'; service = 'SharePoint Online'; feature = 'Site collections'
                 startDateTime = (Get-Date).AddDays(-5).ToString('o'); endDateTime = (Get-Date).AddDays(-4).ToString('o')
                 lastModifiedDateTime = (Get-Date).AddDays(-4).ToString('o')
                 impactDescription = 'Bakım sırasında kısa kesintiler olabilir.'; origin = 'Microsoft'
@@ -1735,11 +1730,16 @@ function Invoke-MgGraphRequest {
             }
         ))
     }
+    if ($Uri -like '*mobileApps/*/assignments*') {
+        Assert-MockItemRead 'mobileApps/assignments'
+        if ($Uri -like '*app-3*') { return Wrap(@()) }
+        return Wrap(@([pscustomobject]@{ id = 'as-1'; intent = 'required'; target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allLicensedUsersAssignmentTarget' } }))
+    }
     if ($Uri -like '*mobileApps*') {
         return Wrap(@(
-            [pscustomobject]@{ id = 'app-1'; displayName = 'Kurumsal VPN'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-150); lastModifiedDateTime = (Get-Date).AddDays(-5); isAssigned = $true; '@odata.type' = '#microsoft.graph.win32LobApp' },
-            [pscustomobject]@{ id = 'app-2'; displayName = 'Teams'; publisher = 'Microsoft'; createdDateTime = (Get-Date).AddDays(-300); lastModifiedDateTime = (Get-Date).AddDays(-60); isAssigned = $true; '@odata.type' = '#microsoft.graph.iosStoreApp' },
-            [pscustomobject]@{ id = 'app-3'; displayName = 'Eski CRM'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-500); lastModifiedDateTime = (Get-Date).AddDays(-400); isAssigned = $false; '@odata.type' = '#microsoft.graph.androidStoreApp' }
+            [pscustomobject]@{ id = 'app-1'; displayName = 'Kurumsal VPN'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-150); lastModifiedDateTime = (Get-Date).AddDays(-5); '@odata.type' = '#microsoft.graph.win32LobApp' },
+            [pscustomobject]@{ id = 'app-2'; displayName = 'Teams'; publisher = 'Microsoft'; createdDateTime = (Get-Date).AddDays(-300); lastModifiedDateTime = (Get-Date).AddDays(-60); '@odata.type' = '#microsoft.graph.iosStoreApp' },
+            [pscustomobject]@{ id = 'app-3'; displayName = 'Eski CRM'; publisher = 'Contoso'; createdDateTime = (Get-Date).AddDays(-500); lastModifiedDateTime = (Get-Date).AddDays(-400); '@odata.type' = '#microsoft.graph.androidStoreApp' }
         ))
     }
     return Wrap(@())

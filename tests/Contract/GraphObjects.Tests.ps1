@@ -13,6 +13,10 @@ BeforeAll {
         @{ Id = '05-hepsi'; Script = '05'; ArgText = '-IncludeSecurityGroups'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '69'; Script = '69'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '34'; Script = '34' }
+        @{ Id = '33'; Script = '33' }
+        @{ Id = '53'; Script = '53' }
+        @{ Id = '70'; Script = '70' }
+        @{ Id = '70-okunamadi'; Script = '70'; MockEnv = @{ M365_MOCK_ITEM_READ_FAIL = 'mobileApps/assignments' } }
         @{ Id = '54'; Script = '54' }
         @{ Id = '54-hata'; Script = '54'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '54-yalniz'; Script = '54'; ArgText = '-ErrorsOnly'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
@@ -80,6 +84,34 @@ Describe '34: uygulanan kosullu erisim' -Tag 'Contract' {
     It 'notApplied sonucunu "uygulanan" saymaz ama satirda gosterir' {
         Text '34' | Should -Match '(?s)<dt>KA ilkesi uygulanan</dt>\s*<dd>1<'
         Row '34' 'mehmet@contoso.com' | Should -Match 'Rapor modu ilkesi \(notApplied\)'
+    }
+}
+
+Describe '33: Windows ilkeleri yalnizca beta' -Tag 'Contract' {
+    It 'iOS ve Android ilkeleri yine raporlanir, Windows "Okunamadı" gorunur' {
+        $script:R['33'].Exit | Should -Be 0 -Because $script:R['33'].StdErr
+        Row '33' 'iOS Kurumsal MAM' | Should -Match 'iOS'
+        Row '33' 'Android Kurumsal MAM' | Should -Match 'Android'
+        Row '33' 'yalnızca Graph beta' | Should -Match 'Windows'
+    }
+}
+
+Describe '53: cozulen olay isResolved ile belirlenir' -Tag 'Contract' {
+    It 'inceleme raporu yayimlanmis olayi aktif saymaz' {
+        Text '53' | Should -Match '(?s)<dt>Aktif</dt>\s*<dd>1<'
+    }
+}
+
+Describe '70: uygulama atamalari' -Tag 'Contract' {
+    It 'atamayi assignments ucundan okur' {
+        $script:R['70'].Exit | Should -Be 0 -Because $script:R['70'].StdErr
+        Text '70' | Should -Match '(?s)<dt>Atanmış</dt>\s*<dd>2<'
+        Text '70' | Should -Match '(?s)<dt>Atanmamış</dt>\s*<dd>1<'
+    }
+    It 'okunamayan atamayi "atanmamis" saymaz' {
+        Row '70-okunamadi' 'Kurumsal VPN' | Should -Match 'Okunamadı'
+        Text '70-okunamadi' | Should -Match '(?s)<dt>Atanmamış</dt>\s*<dd>0<'
+        Text '70-okunamadi' | Should -Match 'Okunamayan kaynak'
     }
 }
 
