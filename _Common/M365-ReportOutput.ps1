@@ -1174,10 +1174,19 @@ function Write-M365XlsxReport {
 }
 
 # --------------------------------------------------------------------------------
-# Modul dogrulama / otomatik kurulum
-#   Admin farkli bir hesapla "yönetici olarak çalıştır" ile acildiginda, moduller
-#   o hesapta kurulu olmayabilir. Eksik modul sessizce o an kurulur.
+# Modul dogrulama (IP-11 / SA-05)
+#   Eksik modul kendiliginden KURULMAZ: script baglanmadan durur ve 00'a yonlendirir.
+#   Istege bagli: env M365_AUTO_INSTALL_MODULES=1 -> requirements.psd1'deki sabit surum kurulur.
+#   Admin farkli bir hesapla calistirirsa moduller o hesapta kurulu olmayabilir (CurrentUser kapsami).
 # --------------------------------------------------------------------------------
+function Get-M365PinnedModule {
+    # requirements.psd1 -> @{ ModulAdi = 'surum' }. Dosya yoksa bos tablo (surum denetimi yapilamaz).
+    $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'requirements.psd1'
+    if (-not (Test-Path -LiteralPath $path)) { return @{} }
+    # Import-PowerShellDataFile kullanmayin: PS 7'den baslatilan 5.1 surecinde bulunamiyor.
+    return (Import-LocalizedData -BaseDirectory (Split-Path -Parent $path) -FileName (Split-Path -Leaf $path)).Modules
+}
+
 function Assert-M365Modules {
     [CmdletBinding()]
     param(
@@ -1185,12 +1194,16 @@ function Assert-M365Modules {
         [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
         [switch]$NoAutoInstall
     )
+    $pins = Get-M365PinnedModule
     $missing = New-Object System.Collections.ArrayList
     foreach ($m in @($Modules)) {
         $installed = $null
         try { $installed = Get-Module -ListAvailable -Name $m | Sort-Object Version -Descending | Select-Object -First 1 } catch { Write-Verbose "Assert-M365Modules: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         if ($installed) {
             Write-Host "  ok  $m (v$($installed.Version))" -ForegroundColor Green
+            if ($pins.ContainsKey($m) -and ([version]$pins[$m] -ne $installed.Version)) {
+                Write-Host "  Uyarı: $m sürümü $($installed.Version); beklenen $($pins[$m]) (requirements.psd1). Script devam ediyor." -ForegroundColor Yellow
+            }
         }
         else {
             Write-Host "  eksik  $m" -ForegroundColor Yellow
@@ -1198,19 +1211,30 @@ function Assert-M365Modules {
         }
     }
     if ($missing.Count -eq 0) { return }
-    if ($NoAutoInstall) {
-        throw ("Gerekli moduller kurulu degil: " + ($missing -join ', ') + ". Once 00-Install-M365Modules.ps1 calistirin.")
+    if ($NoAutoInstall -or $env:M365_AUTO_INSTALL_MODULES -ne '1') {
+        throw ("Gerekli modüller kurulu değil: " + ($missing -join ', ') + ". Önce .\00-Install-M365Modules.ps1 çalıştırın (otomatik kurulum için: `$env:M365_AUTO_INSTALL_MODULES = '1').")
     }
-    foreach ($m in $missing) {
-        Write-Host "  kuruluyor: $m  (-Scope $Scope)..." -ForegroundColor Cyan
+    $unpinned = @($missing | Where-Object { -not $pins.ContainsKey($_) })
+    if ($unpinned.Count -gt 0) {
+        throw ("Otomatik kurulum yapılmadı; requirements.psd1 içinde sabit sürümü yok: " + ($unpinned -join ', '))
+    }
+    # Graph alt modulleri Authentication'in birebir ayni surumunu ister; once o kurulur.
+    $graph = 'Microsoft.Graph.Authentication'
+    $toInstall = @($missing)
+    if (@($missing | Where-Object { $_ -like 'Microsoft.Graph.*' }).Count -gt 0 -and $pins.ContainsKey($graph)) {
+        $hasAuth = @(Get-Module -ListAvailable -Name $graph | Where-Object { $_.Version -eq [version]$pins[$graph] }).Count -gt 0
+        $toInstall = @(if (-not $hasAuth) { $graph }) + @($missing | Where-Object { $_ -ne $graph })
+    }
+    foreach ($m in $toInstall) {
+        Write-Host "  kuruluyor: $m $($pins[$m])  (-Scope $Scope)..." -ForegroundColor Cyan
         try {
-            Install-Module -Name $m -Scope $Scope -Repository PSGallery -Force -AllowClobber -ErrorAction Stop
+            Install-Module -Name $m -RequiredVersion $pins[$m] -Scope $Scope -Repository PSGallery -Force -ErrorAction Stop
             Write-Host "  ok  $m kuruldu" -ForegroundColor Green
         }
         catch {
             $msg = $_.Exception.Message
             Write-Host "  HATA: $m kurulamadi: $msg" -ForegroundColor Red
-            Write-Host "  Ipucu: NuGet saglayicisi ve PSGallery guveni gerekebilir. Elle: Install-Module $m -Scope $Scope -Force" -ForegroundColor Yellow
+            Write-Host "  Ipucu: NuGet saglayicisi ve PSGallery guveni gerekebilir. Elle: Install-Module $m -RequiredVersion $($pins[$m]) -Scope $Scope" -ForegroundColor Yellow
             throw ("Gerekli modul kurulamadi: $m. Detay: $msg")
         }
     }

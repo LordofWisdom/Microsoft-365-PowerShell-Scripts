@@ -59,7 +59,7 @@ Write-Host "`n==================================================================
 
 # Module validation (eksikse otomatik kurulur)
 try {
-    $requiredModules = @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
+    $requiredModules = @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users", "Microsoft.Graph.Groups")
     if ($IncludePIMEligible) { $requiredModules += "Microsoft.Graph.Identity.Governance" }
     Assert-M365Modules -Modules $requiredModules
 }

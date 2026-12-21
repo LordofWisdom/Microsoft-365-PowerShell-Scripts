@@ -311,3 +311,71 @@ Describe 'Guvenlik politikasi (SECURITY.md, Faz 5.5)' -Tag 'Static' {
         [IO.File]::ReadAllText((Join-Path $script:SecRoot 'README.md'), [Text.Encoding]::UTF8) | Should -Match '\]\(SECURITY\.md\)'
     }
 }
+
+Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
+    BeforeAll {
+        $script:DepRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        $script:PinPath = Join-Path $script:DepRoot 'requirements.psd1'
+        $script:Pins = if (Test-Path -LiteralPath $script:PinPath) { (Import-PowerShellDataFile -LiteralPath $script:PinPath).Modules } else { @{} }
+        # Script -> bildirdigi moduller (Assert-M365Modules cagrisi ve $requiredModules atamalari) ve cagirdigi *-Mg* komutlari.
+        $script:Declared = @{}; $script:MgCalls = @{}
+        foreach ($f in Get-ChildItem -LiteralPath $script:DepRoot -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' -and $_.Name -notlike '00-*' }) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            $cmds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+            $src = @($cmds | Where-Object { $_.GetCommandName() -eq 'Assert-M365Modules' })
+            $src += @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$requiredModules' }, $true))
+            $id = $f.Name.Substring(0, 2)
+            $script:Declared[$id] = @($src | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.StringConstantType -ne 'BareWord' }, $true) } | ForEach-Object { $_.Value } | Sort-Object -Unique)
+            $script:MgCalls[$id] = @($cmds | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-Mg[A-Za-z]+$' } | Sort-Object -Unique)
+        }
+        $script:AllDeclared = @($script:Declared.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+    }
+    It 'requirements.psd1 tam olarak scriptlerin bildirdigi modulleri listeler' {
+        $script:AllDeclared.Count | Should -BeGreaterThan 0
+        @($script:Pins.Keys | Sort-Object) | Should -Be $script:AllDeclared
+    }
+    It 'her surum tam surumdur ve tum Microsoft.Graph.* modulleri ayni surumdedir' {
+        $script:Pins.Count | Should -BeGreaterThan 0
+        foreach ($k in $script:Pins.Keys) { $script:Pins[$k] | Should -Match '^\d+(\.\d+){2,3}$' -Because $k }
+        @($script:Pins.Keys | Where-Object { $_ -like 'Microsoft.Graph.*' } | ForEach-Object { $script:Pins[$_] } | Sort-Object -Unique).Count | Should -Be 1
+    }
+    It '00 kategorileri requirements.psd1 ile ayni modulleri kapsar' {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:DepRoot '00-Install-M365Modules.ps1'), [ref]$tokens, [ref]$errors)
+        $cat = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$moduleCategories' }, $true)
+        $names = @($cat.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.StringConstantType -ne 'BareWord' }, $true) | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        $names | Should -Be @($script:Pins.Keys | Sort-Object)
+    }
+    It 'Import-PowerShellDataFile kullanilmaz (PS 7''den baslatilan 5.1 surecinde bulunamiyor)' {
+        $bad = foreach ($f in @(Get-ChildItem -LiteralPath $script:DepRoot -Filter '*.ps1') + @(Get-Item -LiteralPath (Join-Path $script:DepRoot '_Common\M365-ReportOutput.ps1'))) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-PowerShellDataFile' }, $true)) { "$($f.Name):$($c.Extent.StartLineNumber)" }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'Install-Module cagrilari -RequiredVersion kullanir, -AllowClobber kullanmaz; Update-Module yok' {
+        $bad = foreach ($p in '00-Install-M365Modules.ps1', '_Common\M365-ReportOutput.ps1') {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:DepRoot $p), [ref]$tokens, [ref]$errors)
+            foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Install-Module', 'Update-Module' }, $true)) {
+                if ($c.GetCommandName() -eq 'Update-Module' -or $c.Extent.Text -notmatch '-RequiredVersion' -or $c.Extent.Text -match '-AllowClobber') { "${p}:$($c.Extent.StartLineNumber)" }
+            }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+    It 'scriptler cagirdiklari *-Mg* komutlarinin modulunu bildirir' -Skip:(-not $script:HasGraphSdk) {
+        Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
+        $auth = @(Get-Command -Module Microsoft.Graph.Authentication | ForEach-Object { $_.Name })
+        $map = @{}
+        foreach ($n in ($script:MgCalls.Values | ForEach-Object { $_ } | Sort-Object -Unique)) {
+            if ($auth -contains $n) { continue }
+            $map[$n] = 'Microsoft.Graph.' + @(Find-MgGraphCommand -Command $n -ApiVersion v1.0 -ErrorAction Stop)[0].Module
+        }
+        $bad = foreach ($id in $script:MgCalls.Keys) {
+            foreach ($n in $script:MgCalls[$id]) { if ($map.ContainsKey($n) -and $script:Declared[$id] -notcontains $map[$n]) { "${id}: $n -> $($map[$n])" } }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
+}

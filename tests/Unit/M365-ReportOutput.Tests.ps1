@@ -914,3 +914,63 @@ Describe 'Ayar dosyasi kullanici profilinde (IP-22 / SA-06, Faz 5.4)' -Tag 'Unit
         }
     }
 }
+
+Describe 'Modul denetimi ve sabit surumler (IP-11 / SA-05)' -Tag 'Unit' {
+    BeforeAll { $script:SavedAuto = $env:M365_AUTO_INSTALL_MODULES }
+    AfterAll { $env:M365_AUTO_INSTALL_MODULES = $script:SavedAuto }
+    BeforeEach {
+        $env:M365_AUTO_INSTALL_MODULES = $null
+        Mock Write-Host { }
+        # Gercek kurulum hicbir testte calismaz.
+        Mock Install-Module { }
+        Mock Get-Module { }
+        Mock Get-M365PinnedModule { @{ 'Microsoft.Graph.Authentication' = '2.0.0'; 'Microsoft.Graph.Users' = '2.0.0'; 'MicrosoftTeams' = '5.0.0' } }
+    }
+    It 'eksik modulde varsayilan olarak kurmaz; modulu ve 00 komutunu soyleyerek durur' {
+        { Assert-M365Modules -Modules @('MicrosoftTeams') } | Should -Throw -ExpectedMessage '*MicrosoftTeams*00-Install-M365Modules.ps1*'
+        Should -Invoke Install-Module -Times 0 -Exactly
+    }
+    It 'birden cok eksik modulu tek mesajda bildirir' {
+        { Assert-M365Modules -Modules @('MicrosoftTeams', 'Microsoft.Graph.Users') } | Should -Throw -ExpectedMessage '*MicrosoftTeams, Microsoft.Graph.Users*'
+    }
+    It 'M365_AUTO_INSTALL_MODULES=1 ile sabit surumu -AllowClobber olmadan kurar' {
+        $env:M365_AUTO_INSTALL_MODULES = '1'
+        Assert-M365Modules -Modules @('MicrosoftTeams')
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'MicrosoftTeams' -and $RequiredVersion -eq '5.0.0' -and $Repository -eq 'PSGallery' -and -not $AllowClobber }
+    }
+    It 'Graph alt modulunden once ayni surumde Microsoft.Graph.Authentication kurar' {
+        $env:M365_AUTO_INSTALL_MODULES = '1'
+        $script:Order = @()
+        Mock Install-Module { $script:Order += "$Name" }
+        Assert-M365Modules -Modules @('Microsoft.Graph.Users')
+        $script:Order | Should -Be @('Microsoft.Graph.Authentication', 'Microsoft.Graph.Users')
+    }
+    It '-NoAutoInstall ortam degiskeninden ustundur' {
+        $env:M365_AUTO_INSTALL_MODULES = '1'
+        { Assert-M365Modules -Modules @('MicrosoftTeams') -NoAutoInstall } | Should -Throw
+        Should -Invoke Install-Module -Times 0 -Exactly
+    }
+    It 'surumu sabitlenmemis modulu otomatik kurmaz' {
+        $env:M365_AUTO_INSTALL_MODULES = '1'
+        { Assert-M365Modules -Modules @('Bilinmeyen.Modul') } | Should -Throw -ExpectedMessage '*requirements.psd1*'
+        Should -Invoke Install-Module -Times 0 -Exactly
+    }
+    It 'farkli surum kuruluysa uyarir ama devam eder' {
+        Mock Get-Module { [pscustomobject]@{ Name = 'MicrosoftTeams'; Version = [version]'4.1.0' } }
+        { Assert-M365Modules -Modules @('MicrosoftTeams') } | Should -Not -Throw
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like '*4.1.0*5.0.0*' -and $ForegroundColor -eq 'Yellow' }
+    }
+    It 'sabit surum kuruluysa uyarmaz' {
+        Mock Get-Module { [pscustomobject]@{ Name = 'MicrosoftTeams'; Version = [version]'5.0.0' } }
+        Assert-M365Modules -Modules @('MicrosoftTeams')
+        Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { $ForegroundColor -eq 'Yellow' }
+    }
+}
+
+Describe 'requirements.psd1 okuma (IP-11)' -Tag 'Unit' {
+    It 'Get-M365PinnedModule depodaki dosyayi okur' {
+        $pins = Get-M365PinnedModule
+        $pins['Microsoft.Graph.Authentication'] | Should -Match '^\d+\.\d+\.\d+'
+        $pins['ExchangeOnlineManagement'] | Should -Match '^\d+\.\d+\.\d+'
+    }
+}
