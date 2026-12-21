@@ -4,6 +4,14 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Power Platform ve DLP raporları (D-035)
+Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.PowerApps.Administration.PowerShell` 2.0.220 koduna ve Learn'e göre düzeltildi. Canlı kiracıda denenmedi.
+- 28: DLP ilkeleri var olmayan `-EnvironmentName` parametresiyle istendiği için hep "Okunamadı" çıkıyordu; ilkeler bir kez okunup ortam filtresiyle eşleştirilir. Bölge, bağlı ortam adresi ve durum sütunları artık dolu (sütun adları "Hazırlama durumu" ve "Dataverse durumu" oldu).
+- 29: "Durum" boştu ve `-FlowState` tüm akışları eliyordu; durum `properties.state`'ten okunur. Oluşturan yalnızca nesne kimliğidir. Kaynağı olmayan "Sahip" ve her zaman "Unmanaged" yazan "Tür" sütunları kaldırıldı. `-IncludeConnections` artık akış başına bir ek çağrı yapar; tetikleyici, oluşturan ve bağlantılar listede olmadığından yalnızca bu anahtarla dolar.
+- 30: kiracı geneli paylaşım listeden düşüyordu; "Tüm kiracı (herkes)" ve gruplar "(grup)" olarak yazılır, "Herkesle paylaşılan" kartı eklendi. Yayın durumu yanıtta yoksa "Hayır" yerine boş. "Paylaşılan kişi sayısı" sütunu "Paylaşım sayısı" oldu.
+- 62: her ilke "kiracı düzeyi" ve "0 kural" görünüyordu. Kapsam ortam filtresinden okunur; "Kural sayısı", "Ortam türü" ve "Açıklama" yerine kapsam, ortamlar, iş / iş dışı / engellenen bağlayıcı sayıları ve değiştiren.
+- 27: `Get-DlpDetailReport` Microsoft tarafından kullanımdan kaldırıldı; cmdlet yoksa rapor bunu ve yerine `Export-ActivityExplorerData` önerisini yazar. Varsa olay alanları Learn'deki adlarla okunur.
+
 ### Eklenenler
 - `src/M365Reports` modülü (Faz 6.1, IP-16, ön sürüm): `Get-M365GuestUser` ve `Get-M365RiskySignIn` dosya yazmadan nesne döndürür (`Rows`, `Summary`, `Notes`, `ReadErrors`). `Export-M365Report` yeni `-ReadErrors` parametresini alır.
 - `requirements.psd1` (IP-11, SA-05): gerekli 14 modülün sabit sürümleri. Statik testler listenin scriptlerin bildirdiği modüllerle ve `00` ile aynı olduğunu, tüm Graph modüllerinin aynı sürümde olduğunu denetler.

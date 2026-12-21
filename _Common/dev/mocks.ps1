@@ -743,15 +743,16 @@ function New-MockPpEnvironment {
         EnvironmentName = $Id
         EnvironmentType = $Type
         IsDefault = $IsDefault
-        Location = [pscustomobject]@{ Name = $Region }
+        Location = $Region
         CreatedTime = (Get-Date).AddDays(-300)
-        CreatedBy = [pscustomobject]@{ DisplayName = 'admin@contoso.com' }
-        SecurityGroupId = $null
-        States = [pscustomobject]@{
-            Management = [pscustomobject]@{ Id = 'Ready' }
-            Runtime    = [pscustomobject]@{ Id = 'Enabled' }
+        CreatedBy = [pscustomobject]@{ id = 'u-admin'; displayName = 'admin@contoso.com'; userPrincipalName = 'admin@contoso.com' }
+        CommonDataServiceDatabaseProvisioningState = 'Succeeded'
+        Internal = [pscustomobject]@{
+            name = $Id
+            properties = [pscustomobject]@{
+                linkedEnvironmentMetadata = if ($InstanceUrl) { [pscustomobject]@{ instanceUrl = $InstanceUrl; instanceState = 'Ready' } } else { $null }
+            }
         }
-        LinkedEnvironmentMetadata = if ($InstanceUrl) { [pscustomobject]@{ InstanceUrl = $InstanceUrl } } else { $null }
     }
 }
 function Get-AdminPowerAppEnvironment {
@@ -768,7 +769,6 @@ function New-MockPpApp {
         DisplayName = $Name
         AppName = $AppName
         EnvironmentName = $Env
-        AppType = $AppType
         Owner = [pscustomobject]@{ DisplayName = 'Ayşe Yılmaz'; Email = 'ayse@contoso.com' }
         CreatedTime = (Get-Date).AddDays(-120)
         LastModifiedTime = (Get-Date).AddDays(-5)
@@ -791,37 +791,38 @@ function Get-AdminPowerApp {
     param($EnvironmentName, $ErrorAction)
     Assert-MockItemRead 'Get-AdminPowerApp'
     @(
-        New-MockPpApp -Name 'İzin Talep' -AppName 'app-izin' -Env $EnvironmentName -AppType 'Canvas' -Published $true
+        New-MockPpApp -Name 'İzin Talep' -AppName 'app-izin' -Env $EnvironmentName -AppType 'ClassicCanvasApp' -Published $true
         New-MockPpApp -Name 'Satış Panosu' -AppName 'app-satis' -Env $EnvironmentName -AppType 'ModelDriven' -Published $false
     )
 }
 function New-MockPpFlow {
-    param($Name, $FlowName, $Env, [bool]$Enabled, $State)
+    param($Name, $FlowName, $Env, [bool]$Enabled, $State, [switch]$Detail)
+    # Liste yaniti yalnizca kimlik, durum ve tarihleri icerir (Learn: List Flows as Admin V2).
+    $creator = if ($Detail) { [pscustomobject]@{ tenantId = 't-1'; objectId = 'obj-mehmet'; userId = 'obj-mehmet'; userType = 'ActiveDirectory' } } else { $null }
+    $properties = [ordered]@{ displayName = $Name; state = $State }
+    if ($Detail) {
+        $properties.creator = $creator
+        $properties.definitionSummary = [pscustomobject]@{ triggers = @([pscustomobject]@{ type = 'Recurrence' }) }
+        $properties.connectionReferences = @([pscustomobject]@{ connectionName = 'c1'; displayName = 'Office 365 Outlook'; id = '/providers/Microsoft.PowerApps/apis/shared_office365' })
+    }
     [pscustomobject]@{
         DisplayName = $Name
         FlowName = $FlowName
         EnvironmentName = $Env
         Enabled = $Enabled
-        FlowState = $State
         CreatedTime = (Get-Date).AddDays(-90)
         LastModifiedTime = (Get-Date).AddDays(-2)
-        CreatedBy = [pscustomobject]@{ DisplayName = 'Mehmet Demir' }
-        Internal = [pscustomobject]@{
-            properties = [pscustomobject]@{
-                creator = [pscustomobject]@{ userPrincipalName = 'mehmet@contoso.com' }
-                isManaged = $false
-                definitionSummary = [pscustomobject]@{
-                    triggers = @([pscustomobject]@{ type = 'Recurrence' })
-                }
-                connectionReferences = [pscustomobject]@{
-                    shared_office365 = [pscustomobject]@{ displayName = 'Office 365 Outlook' }
-                }
-            }
-        }
+        CreatedBy = $creator
+        Internal = [pscustomobject]@{ name = $FlowName; properties = [pscustomobject]$properties }
     }
 }
 function Get-AdminFlow {
-    param($EnvironmentName, $ErrorAction)
+    param($EnvironmentName, $FlowName, $ErrorAction)
+    if ($FlowName) {
+        Assert-MockItemRead 'Get-AdminFlow -FlowName'
+        New-MockPpFlow -Name 'Günlük rapor' -FlowName $FlowName -Env $EnvironmentName -Enabled $true -State 'Started' -Detail
+        return
+    }
     Assert-MockItemRead 'Get-AdminFlow'
     @(
         New-MockPpFlow -Name 'Günlük rapor' -FlowName 'flow-gunluk' -Env $EnvironmentName -Enabled $true -State 'Started'
@@ -834,18 +835,30 @@ function Get-AdminPowerAppConnector {
     @([pscustomobject]@{ Name = 'shared_office365'; DisplayName = 'Office 365 Outlook' })
 }
 function Get-AdminDlpPolicy {
-    param($EnvironmentName, $PolicyName, $ErrorAction)
+    [CmdletBinding()]
+    param([string]$Filter, [string]$PolicyName, [string]$CreatedBy, $ApiVersion)
     Assert-MockItemRead 'Get-AdminDlpPolicy'
+    $api = { param($n) [pscustomobject]@{ id = "/providers/Microsoft.PowerApps/apis/$n"; name = $n; type = 'Microsoft.PowerApps/apis' } }
+    $envRef = { param($n) [pscustomobject]@{ id = "/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/$n"; name = $n; type = 'Microsoft.BusinessAppPlatform/scopes/environments' } }
+    $editor = [pscustomobject]@{ id = 'u-admin'; displayName = 'Yönetici'; userPrincipalName = 'admin@contoso.com' }
     @(
         [pscustomobject]@{
-            DisplayName = 'Kurumsal DLP'; PolicyName = 'dlp-tenant-1'; EnvironmentType = 'AllEnvironments'
-            Rules = @([pscustomobject]@{ Name = 'İş bağlayıcıları' }, [pscustomobject]@{ Name = 'İş dışı engelli' })
-            CreatedTime = (Get-Date).AddDays(-200); LastModifiedTime = (Get-Date).AddDays(-20); Description = 'Tüm ortamlar için kurumsal DLP'
+            DisplayName = 'Kurumsal DLP'; PolicyName = 'dlp-tenant-1'; Type = 'Microsoft.BusinessAppPlatform/scopes/apiPolicies'
+            CreatedTime = (Get-Date).AddDays(-200); CreatedBy = $editor; LastModifiedTime = (Get-Date).AddDays(-20); LastModifiedBy = $editor
+            Constraints = [pscustomobject]@{}; BusinessDataGroup = @((& $api 'shared_office365'), (& $api 'shared_sharepointonline'))
+            NonBusinessDataGroup = @(& $api 'shared_twitter'); BlockedGroup = $null; FilterType = $null; Environments = $null
         },
         [pscustomobject]@{
-            DisplayName = 'Üretim Ortamı DLP'; PolicyName = 'dlp-env-1'; EnvironmentType = 'Production'
-            Rules = @([pscustomobject]@{ Name = 'SQL bağlayıcısı' })
-            CreatedTime = (Get-Date).AddDays(-90); LastModifiedTime = (Get-Date).AddDays(-5); Description = 'Üretim ortamına özel'
+            DisplayName = 'Üretim Dışı DLP'; PolicyName = 'dlp-haric-1'; Type = 'Microsoft.BusinessAppPlatform/scopes/apiPolicies'
+            CreatedTime = (Get-Date).AddDays(-60); CreatedBy = $editor; LastModifiedTime = (Get-Date).AddDays(-6); LastModifiedBy = $editor
+            Constraints = [pscustomobject]@{}; BusinessDataGroup = @(); NonBusinessDataGroup = @(& $api 'shared_sql'); BlockedGroup = @(& $api 'shared_twitter')
+            FilterType = 'exclude'; Environments = @(& $envRef 'Prod-2222')
+        },
+        [pscustomobject]@{
+            DisplayName = 'Üretim Ortamı DLP'; PolicyName = 'dlp-env-1'; Type = 'Microsoft.BusinessAppPlatform/scopes/apiPolicies'
+            CreatedTime = (Get-Date).AddDays(-90); CreatedBy = $editor; LastModifiedTime = (Get-Date).AddDays(-5); LastModifiedBy = $editor
+            Constraints = [pscustomobject]@{}; BusinessDataGroup = @(& $api 'shared_sql'); NonBusinessDataGroup = @(); BlockedGroup = @()
+            FilterType = 'include'; Environments = @(& $envRef 'Prod-2222')
         }
     )
 }
@@ -853,8 +866,9 @@ function Get-AdminPowerAppRoleAssignment {
     param($AppName, $EnvironmentName, $ErrorAction)
     Assert-MockItemRead 'Get-AdminPowerAppRoleAssignment'
     @(
-        [pscustomobject]@{ PrincipalDisplayName = 'Ayşe Yılmaz' }
-        [pscustomobject]@{ PrincipalDisplayName = 'Mehmet Demir' }
+        [pscustomobject]@{ PrincipalDisplayName = 'Ayşe Yılmaz'; PrincipalEmail = 'ayse@contoso.com'; PrincipalObjectId = 'u-1'; PrincipalType = 'User'; RoleType = 'Owner' }
+        [pscustomobject]@{ PrincipalDisplayName = 'Satış Ekibi'; PrincipalEmail = $null; PrincipalObjectId = 'g-1'; PrincipalType = 'Group'; RoleType = 'CanView' }
+        [pscustomobject]@{ PrincipalDisplayName = $null; PrincipalEmail = $null; PrincipalObjectId = 't-1'; PrincipalType = 'Tenant'; RoleType = 'CanView' }
     )
 }
 
@@ -927,13 +941,16 @@ function Get-DlpComplianceRule {
     }
     return @([pscustomobject]@{ Name = 'Test Kuralı'; ContentContainsSensitiveInformation = @([pscustomobject]@{ Name = 'Hassas Bilgi' }); BlockAccess = $false; NotifyUser = 'NotifyUser'; GenerateIncidentReport = $null; GenerateAlert = $false })
 }
+# Learn: kullanimdan kaldirildi. M365_MOCK_DLPDETAIL_RETIRED=1 cmdlet'in artik bulunmadigi kiraciyi taklit eder.
+if ($env:M365_MOCK_DLPDETAIL_RETIRED -ne '1') {
 function Get-DlpDetailReport {
     param($StartDate, $EndDate, $ErrorAction)
     Assert-MockItemRead 'Get-DlpDetailReport'
     @(
-        [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-1); User = 'ayse@contoso.com'; Workload = 'Exchange'; FileName = 'musteri.xlsx'; Location = 'E-posta'; SensitiveType = 'Kredi Kartı Numarası'; Action = 'BlockAccess'; IncidentId = 'inc-1' },
-        [pscustomobject]@{ PolicyName = 'Müşteri Verisi Koruması'; RuleName = 'Kredi Kartı Kuralı'; Date = (Get-Date).AddDays(-2); User = 'mehmet@contoso.com'; Workload = 'SharePoint'; FileName = 'liste.docx'; Location = 'SharePoint'; SensitiveType = 'Türkiye Kimlik Numarası'; Action = 'NotifyUser'; IncidentId = 'inc-2' }
+        [pscustomobject]@{ DLPPolicy = 'Müşteri Verisi Koruması'; EventType = 'DLPRuleHits'; Date = (Get-Date).AddDays(-1); Actor = 'ayse@contoso.com'; Source = 'EXCH'; Title = 'musteri.xlsx'; Location = 'E-posta'; SensitiveInformationType = 'Kredi Kartı Numarası'; Action = 'BlockAccess'; ObjectId = 'inc-1' },
+        [pscustomobject]@{ DLPPolicy = 'Müşteri Verisi Koruması'; EventType = 'DLPRuleHits'; Date = (Get-Date).AddDays(-2); Actor = 'mehmet@contoso.com'; Source = 'SPO'; Title = 'liste.docx'; Location = 'SharePoint'; SensitiveInformationType = 'Türkiye Kimlik Numarası'; Action = 'NotifyUser'; ObjectId = 'inc-2' }
     )
+}
 }
 
 # --- Retention / eDiscovery / Sensitivity ---------------------------------------

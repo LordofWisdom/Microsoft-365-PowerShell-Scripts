@@ -97,7 +97,7 @@ Describe 'Okunamayan sayi bos, okunamayan durum "Okunamadı"' -Tag 'Contract' {
         @{ Id = '28'; Row = 'Production'; Label = 'Akış sayısı'; Value = '2' }
         @{ Id = '28'; Row = 'Production'; Label = 'DLP ilkeleri'; Value = 'Okunamadı' }
         @{ Id = '28-istenmedi'; Row = 'Production'; Label = 'Uygulama sayısı'; Value = '' }
-        @{ Id = '30'; Row = 'İzin Talep'; Label = 'Paylaşılan kişi sayısı'; Value = '' }
+        @{ Id = '30'; Row = 'İzin Talep'; Label = 'Paylaşım sayısı'; Value = '' }
         @{ Id = '30'; Row = 'İzin Talep'; Label = 'Paylaşılan kişiler'; Value = 'Okunamadı' }
         @{ Id = '35'; Row = 'Policy'; Label = 'Saklama süresi'; Value = 'Okunamadı' }
         @{ Id = '36'; Row = 'Dava-2026-01'; Label = 'Üye sayısı'; Value = '' }

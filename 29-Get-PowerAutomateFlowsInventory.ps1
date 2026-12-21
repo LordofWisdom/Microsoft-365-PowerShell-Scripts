@@ -110,39 +110,49 @@ try {
         }
 
         $flowEnabled = [bool](Get-M365PropValue $flow 'Enabled')
-        $stateValue = [string](Get-M365PropValue $flow 'FlowState')
+        $stateValue = [string](Get-M365PropPath $flow 'Internal.properties.state')
 
         if ($flowEnabled) { $enabledCount++ } else { $disabledCount++ }
 
         if ($EnabledOnly -and -not $flowEnabled) { continue }
         if ($FlowState -ne "All" -and $stateValue -ne $FlowState) { continue }
 
-        # Get connections if requested
+        # Liste yaniti yalnizca kimlik, durum ve tarihleri icerir (Learn: List Flows as Admin V2).
+        # Baglantilar, tetikleyici ve olusturan icin akis tek tek okunur.
         $connections = "Not Retrieved"
+        $triggerType = "Not Retrieved"
+        $detail = $flow
         if ($IncludeConnections) {
-            try {
-                $connProps = Get-M365PropPath $flow 'Internal.properties.connectionReferences'
-                $connNames = @()
-                if ($connProps) {
-                    foreach ($conn in $connProps.PSObject.Properties) {
-                        $dn = Get-M365PropValue $conn.Value 'displayName'
-                        if ($dn) { $connNames += $dn }
-                    }
-                }
+            $flowId = [string](Get-M365PropValue $flow 'FlowName')
+            $flowEnv = [string](Get-M365PropValue $flow 'EnvironmentName')
+            if (-not $flowEnv) { $flowEnv = $EnvironmentName }
+            $detailFailed = $false
+            $read = Invoke-M365Read -Source 'Akış ayrıntısı (Get-AdminFlow -FlowName)' -Failed ([ref]$detailFailed) -ScriptBlock { Get-AdminFlow -FlowName $flowId -EnvironmentName $flowEnv }
+            if ($detailFailed -or $null -eq $read) {
+                $connections = 'Okunamadı'
+                $triggerType = 'Okunamadı'
+            }
+            else {
+                $detail = $read
+                # connectionReferences dizi (Learn) veya ad -> baglanti sozlugu olabilir.
+                $refs = Get-M365PropPath $detail 'Internal.properties.connectionReferences'
+                # Tek elemanli dizi PowerShell'de tek nesneye acilir; kendi displayName'i varsa baglantinin kendisidir.
+                $items = @(foreach ($ref in @($refs)) {
+                    if ($null -eq $ref) { continue }
+                    if ($null -ne (Get-M365PropValue $ref 'displayName')) { $ref }
+                    else { $ref.PSObject.Properties | ForEach-Object { $_.Value } }
+                })
+                $connNames = @($items | ForEach-Object { Get-M365PropValue $_ 'displayName' } | Where-Object { $_ })
                 $connections = if ($connNames.Count -gt 0) { $connNames -join "; " } else { "None" }
-            }
-            catch {
-                $connections = "Error"
+
+                $triggers = @(Get-M365PropPath $detail 'Internal.properties.definitionSummary.triggers' | Where-Object { $null -ne $_ })
+                $triggerType = if ($triggers.Count -gt 0) { [string](Get-M365PropValue $triggers[0] 'type') } else { '' }
             }
         }
 
-        $triggerType = ''
-        $triggers = Get-M365PropPath $flow 'Internal.properties.definitionSummary.triggers'
-        if (@($triggers).Count -gt 0) {
-            $triggerType = [string](Get-M365PropValue @($triggers)[0] 'type')
-        }
-
-        $isManaged = [bool](Get-M365PropPath $flow 'Internal.properties.isManaged')
+        # Olusturan nesnesi ad veya UPN icermez; yalnizca objectId / userId (Learn: UserIdentity).
+        $creatorId = Get-M365PropPath $detail 'CreatedBy.objectId'
+        if (-not $creatorId) { $creatorId = Get-M365PropPath $detail 'CreatedBy.userId' }
 
         $obj = [PSCustomObject]@{
             FlowName = Get-M365PropValue $flow 'DisplayName'
@@ -152,11 +162,9 @@ try {
             State = $stateValue
             CreatedTime = Get-M365PropValue $flow 'CreatedTime'
             LastModifiedTime = Get-M365PropValue $flow 'LastModifiedTime'
-            CreatedBy = Get-M365PropPath $flow 'CreatedBy.DisplayName'
-            Owner = Get-M365PropPath $flow 'Internal.properties.creator.userPrincipalName'
+            CreatedBy = $creatorId
             TriggerType = $triggerType
             Connections = $connections
-            FlowType = if ($isManaged) { "Managed" } else { "Unmanaged" }
         }
 
         $script:Results += $obj
@@ -184,25 +192,26 @@ if ($script:Results.Count -gt 0) {
         @{ Name='State'; Label='Durum' },
         @{ Name='CreatedTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedTime'; Label='Son değişiklik' },
-        @{ Name='CreatedBy'; Label='Oluşturan' },
-        @{ Name='Owner'; Label='Sahip' },
+        @{ Name='CreatedBy'; Label='Oluşturan (nesne kimliği)' },
         @{ Name='TriggerType'; Label='Tetikleyici' },
-        @{ Name='Connections'; Label='Bağlantılar' },
-        @{ Name='FlowType'; Label='Tür' }
+        @{ Name='Connections'; Label='Bağlantılar' }
     )
     $flowSummary = @(
         @{ Label='Toplam akış'; Value=$script:Results.Count },
         @{ Label='Etkin'; Value=$enabledCount; Tone='ok' },
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
     )
-    $flowNotes = @('Sahibi ayrılmış (orphaned) akışları ve yönetilmeyen bağlantıları düzenli gözden geçirin.')
+    $flowNotes = @(
+        'Oluşturanı kurumdan ayrılmış akışları düzenli gözden geçirin. Power Platform oluşturan için yalnızca Entra nesne kimliği döndürür; ad ve UPN bu kaynakta yoktur.',
+        'Tetikleyici ve bağlantılar yalnızca -IncludeConnections ile, akış başına ayrı çağrıyla okunur; büyük ortamlarda uzun sürebilir.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Power Automate Akış Envanteri' `
-        -Subtitle 'Bulut akışları, sahipler ve tetikleyiciler' `
+        -Subtitle 'Bulut akışları, oluşturanlar ve tetikleyiciler' `
         -BaseName 'PowerAutomate_Akislar' `
         -Columns $flowCols -Summary $flowSummary -Notes $flowNotes `
-        -BadgeRules @{ Enabled = @{ 'True' = 'ok'; 'False' = 'warn' }; State = @{ 'Started' = 'ok'; 'Stopped' = 'warn'; 'Suspended' = 'bad' }; FlowType = @{ 'Managed' = 'info'; 'Unmanaged' = '' } } `
+        -BadgeRules @{ Enabled = @{ 'True' = 'ok'; 'False' = 'warn' }; State = @{ 'Started' = 'ok'; 'Stopped' = 'warn'; 'Suspended' = 'bad' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

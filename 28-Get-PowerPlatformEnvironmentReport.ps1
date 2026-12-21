@@ -85,6 +85,14 @@ try {
 
     Write-Host "Found $environmentTotal environment(s). Analyzing...`n" -ForegroundColor Green
 
+    # DLP ilkeleri bir kez okunur; hangi ortami kapsadigi FilterType / Environments ile bulunur.
+    # (Get-AdminDlpPolicy'nin -EnvironmentName parametresi yoktur.)
+    $dlpFailed = $false
+    $allPolicies = @()
+    if ($ShowDLPPolicies) {
+        $allPolicies = @(Invoke-M365Read -Source 'DLP ilkeleri (Get-AdminDlpPolicy)' -Failed ([ref]$dlpFailed) -ScriptBlock { Get-AdminDlpPolicy } | Where-Object { $null -ne $_ })
+    }
+
     $progressCounter = 0
 
     foreach ($environment in $environments) {
@@ -131,16 +139,14 @@ try {
         # Get DLP policies if requested
         $dlpPolicies = "Not Retrieved"
         if ($ShowDLPPolicies) {
-            try {
-                $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
-                $dlpFailed = $false
-                $policies = @(Invoke-M365Read -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -Failed ([ref]$dlpFailed) -ScriptBlock { Get-AdminDlpPolicy -EnvironmentName $envId })
-                $dlpPolicies = if ($dlpFailed) { 'Okunamadı' } elseif ($policies.Count -gt 0) { ($policies | ForEach-Object { Get-M365PropValue $_ 'DisplayName' }) -join "; " } else { "None" }
-            }
-            catch {
-                $dlpPolicies = 'Okunamadı'
-                Add-M365ReadError -Source 'Ortam DLP ilkeleri (Get-AdminDlpPolicy)' -Message $_.Exception.Message
-            }
+            $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
+            $names = @(foreach ($policy in $allPolicies) {
+                $applies = Test-M365DlpPolicyApplies -Policy $policy -EnvironmentName $envId
+                if ($applies -eq $false) { continue }
+                $policyName = [string](Get-M365PropValue $policy 'DisplayName')
+                if ($null -eq $applies) { "$policyName (kapsamı bilinmiyor)" } else { $policyName }
+            })
+            $dlpPolicies = if ($dlpFailed) { 'Okunamadı' } elseif ($names.Count -gt 0) { $names -join "; " } else { "None" }
         }
 
         # Parse security settings
@@ -151,7 +157,7 @@ try {
             EnvironmentName = Get-M365PropValue $environment 'DisplayName'
             EnvironmentId = Get-M365PropValue $environment 'EnvironmentName'
             Type = $envType
-            Region = Get-M365PropPath $environment 'Location.Name'
+            Region = Get-M365PropValue $environment 'Location'
             CreatedTime = Get-M365PropValue $environment 'CreatedTime'
             CreatedBy = Get-M365PropPath $environment 'CreatedBy.DisplayName'
             IsDefault = Get-M365PropValue $environment 'IsDefault'
@@ -160,9 +166,9 @@ try {
             FlowsCount = $flowCount
             ConnectorsCount = $connectorCount
             DLPPolicies = $dlpPolicies
-            InternalState = Get-M365PropPath $environment 'States.Management.Id'
-            RuntimeState = Get-M365PropPath $environment 'States.Runtime.Id'
-            LinkedEnvironmentUrl = Get-M365PropPath $environment 'LinkedEnvironmentMetadata.InstanceUrl'
+            InternalState = Get-M365PropValue $environment 'CommonDataServiceDatabaseProvisioningState'
+            RuntimeState = Get-M365PropPath $environment 'Internal.properties.linkedEnvironmentMetadata.instanceState'
+            LinkedEnvironmentUrl = Get-M365PropPath $environment 'Internal.properties.linkedEnvironmentMetadata.instanceUrl'
         }
 
         $script:Results += $obj
@@ -203,8 +209,8 @@ if ($script:Results.Count -gt 0) {
         @{ Name='FlowsCount'; Label='Akış sayısı' },
         @{ Name='ConnectorsCount'; Label='Bağlayıcı sayısı' },
         @{ Name='DLPPolicies'; Label='DLP ilkeleri' },
-        @{ Name='InternalState'; Label='Yönetim durumu' },
-        @{ Name='RuntimeState'; Label='Çalışma durumu' },
+        @{ Name='InternalState'; Label='Hazırlama durumu' },
+        @{ Name='RuntimeState'; Label='Dataverse durumu' },
         @{ Name='LinkedEnvironmentUrl'; Label='Bağlı ortam URL' }
     )
     $ppSummary = @(

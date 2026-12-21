@@ -80,6 +80,7 @@ Write-Host "Retrieving Power Apps..." -ForegroundColor Cyan
 $script:Results = @()
 $canvasCount = 0
 $modelDrivenCount = 0
+$tenantWideCount = 0
 
 try {
     if ($EnvironmentName) {
@@ -130,8 +131,10 @@ try {
         }
 
         # Check published status
-        $isPublished = ([string](Get-M365PropPath $app 'Internal.properties.lifeCycleId')) -eq "Published"
-        if ($PublishedOnly -and -not $isPublished) { continue }
+        # Yanitta yayin durumu yoksa "yayinlanmadi" denmez; alan bos kalir.
+        $lifeCycle = [string](Get-M365PropPath $app 'Internal.properties.lifeCycleId')
+        $isPublished = if ($lifeCycle) { $lifeCycle -eq "Published" } else { $null }
+        if ($PublishedOnly -and $isPublished -eq $false) { continue }
 
         # Get shared users if requested
         $sharedUsers = "Not Retrieved"
@@ -149,8 +152,13 @@ try {
                     $sharedCount = $permissions.Count
                     $userList = @()
                     foreach ($perm in $permissions) {
-                        $pn = Get-M365PropValue $perm 'PrincipalDisplayName'
-                        if ($pn) { $userList += $pn }
+                        # Kiraci geneli paylasimda modul adi $null doner; satir atlanirsa en genis paylasim gizlenir.
+                        $principalType = [string](Get-M365PropValue $perm 'PrincipalType')
+                        $pn = [string](Get-M365PropValue $perm 'PrincipalDisplayName')
+                        if (-not $pn) { $pn = [string](Get-M365PropValue $perm 'PrincipalObjectId') }
+                        if ($principalType -eq 'Tenant') { $userList += 'Tüm kiracı (herkes)'; $tenantWideCount++ }
+                        elseif ($principalType -eq 'Group') { $userList += "$pn (grup)" }
+                        elseif ($pn) { $userList += $pn }
                     }
                     $sharedUsers = $userList -join "; "
                 }
@@ -225,7 +233,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='CreatedTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedTime'; Label='Son değişiklik' },
         @{ Name='Published'; Label='Yayınlandı' },
-        @{ Name='SharedWithCount'; Label='Paylaşılan kişi sayısı' },
+        @{ Name='SharedWithCount'; Label='Paylaşım sayısı' },
         @{ Name='SharedWithUsers'; Label='Paylaşılan kişiler' },
         @{ Name='Connections'; Label='Bağlantılar' },
         @{ Name='AppVersion'; Label='Sürüm' },
@@ -237,14 +245,21 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Model-driven'; Value=$modelDrivenCount; Tone='info' },
         @{ Label='Yayınlanan'; Value=@($script:Results | Where-Object { $_.Published -eq $true }).Count; Tone='ok' }
     )
-    $appNotes = @('Sahibi ayrılmış uygulamaları ve geniş paylaşımlı uygulamaları düzenli gözden geçirin.')
+    if ($IncludeSharedUsers) {
+        $appSummary += @{ Label='Herkesle paylaşılan'; Value=$tenantWideCount; Tone=$(if ($tenantWideCount -gt 0) { 'warn' } else { 'ok' }) }
+    }
+    $appNotes = @(
+        'Sahibi ayrılmış uygulamaları ve geniş paylaşımlı uygulamaları düzenli gözden geçirin.',
+        'Paylaşım sayısı rol ataması sayısıdır; bir grup tek atama sayılır ve uygulama sahibinin ataması da listede olabilir.',
+        'Microsoft bu cmdlet''i canvas uygulamaları için belgeler; model-driven uygulamalar listede eksik olabilir. Boş "Yayınlandı" alanı, yanıtta yayın durumu bulunmadığını gösterir.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Power Apps Kullanım ve Benimseme Raporu' `
         -Subtitle 'Uygulamalar, sahipler, paylaşım ve bağlantılar' `
         -BaseName 'PowerApps_Kullanim' `
         -Columns $appCols -Summary $appSummary -Notes $appNotes `
-        -BadgeRules @{ Published = @{ 'True' = 'ok'; 'False' = 'warn' }; AppType = @{ 'Canvas' = 'info'; 'ModelDriven' = 'info' } } `
+        -BadgeRules @{ Published = @{ 'True' = 'ok'; 'False' = 'warn' }; AppType = @{ 'Canvas' = 'info'; 'ClassicCanvasApp' = 'info'; 'ModelDriven' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
