@@ -151,6 +151,13 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         }
         @($bad) | Should -BeNullOrEmpty
     }
+    It '<Name> Get-MgUser icin -Property verir (D-033)' -ForEach @($script:ReportCode | Where-Object { [System.IO.File]::ReadAllText($_.Path) -match 'Get-MgUser\b' }) {
+        # Learn user-list: $select yoksa AccountEnabled, onPremises*, CreatedDateTime vb. bos doner.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $bad = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-MgUser' }, $true) |
+                Where-Object { $_.Extent.Text -notmatch '-Property\b' } | ForEach-Object { $_.Extent.StartLineNumber })
+        $bad | Should -BeNullOrEmpty
+    }
     It '<Name> basliginda eski "Production Ready" ifadesi yok' -ForEach $script:ReportScripts {
         [System.IO.File]::ReadAllText($Path) | Should -Not -Match '(?i)production[ -]ready'
     }

@@ -198,7 +198,10 @@ if ($IncludeGuestUsers) {
     Write-Host "Retrieving guest user accounts..." -ForegroundColor Cyan
     
     try {
-        $guestUsers = Get-MgUser -Filter "userType eq 'Guest'" -All -ErrorAction Stop
+        # Graph $select verilmezse yalnizca temel alanlari dondurur (Learn: user-list); AccountEnabled,
+        # CreatedDateTime ve ExternalUserState acikca istenir. SignInActivity ek izin (AuditLog.Read.All)
+        # ve P1 ister; istenmez, yerine 13 raporuna yonlendirilir.
+        $guestUsers = Get-MgUser -Filter "userType eq 'Guest'" -All -Property Id, DisplayName, UserPrincipalName, AccountEnabled, CreatedDateTime, ExternalUserState -ErrorAction Stop
         $guestUserCount = @($guestUsers).Count
         
         Write-Host "Found $guestUserCount guest user(s).`n" -ForegroundColor Green
@@ -210,20 +213,13 @@ if ($IncludeGuestUsers) {
                 $progressCounter++
                 Write-Progress -Activity "Processing Guest Users" -Status "Guest $progressCounter of $guestUserCount" -PercentComplete (($progressCounter / $guestUserCount) * 100)
                 
-                # Get last sign-in
-                $lastSignIn = "Never"
-                $signInActivity = Get-M365PropValue $guest 'SignInActivity'
-                if ($signInActivity) {
-                    $lastSignIn = $signInActivity.LastSignInDateTime
-                }
-                
                 $obj = [PSCustomObject]@{
                     Category = "Guest User"
                     Setting = $guest.DisplayName
                     Value = $guest.UserPrincipalName
                     Description = "External guest user account"
                     Enabled = $guest.AccountEnabled
-                    Details = "Last Sign-In: $lastSignIn"
+                    Details = "Son oturum bilgisi bu raporda okunmaz; 13 numaralı raporu kullanın"
                     CreatedDateTime = Get-M365PropValue $guest 'CreatedDateTime'
                     ExternalUserState = Get-M365PropValue $guest 'ExternalUserState'
                 }
