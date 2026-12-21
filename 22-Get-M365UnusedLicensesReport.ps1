@@ -81,107 +81,8 @@ catch {
     Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-
-# License cost estimates (approximate monthly USD, per user)
-$licenseCosts = @{
-    "O365_BUSINESS_ESSENTIALS" = 6
-    "O365_BUSINESS_PREMIUM"    = 12.50
-    "SPB"                      = 22
-    "O365_BUSINESS"            = 8.25
-    "SPE_E3"                   = 36
-    "SPE_E5"                   = 57
-    "ENTERPRISEPREMIUM"        = 57
-    "ENTERPRISEPACK"           = 23
-    "STANDARDPACK"             = 12.50
-    "POWER_BI_PRO"             = 10
-    "DESKLESSPACK"             = 10
-}
-
-# SKU kodu -> urun adi (O365_BUSINESS_PREMIUM = Business STANDARD!)
-$skuDisplayNames = @{
-    "O365_BUSINESS_ESSENTIALS" = "Microsoft 365 Business Basic"
-    "O365_BUSINESS_PREMIUM"    = "Microsoft 365 Business Standard"
-    "SPB"                      = "Microsoft 365 Business Premium"
-    "O365_BUSINESS"            = "Microsoft 365 Apps for business"
-    "SMB_BUSINESS"             = "Microsoft 365 Business (eski)"
-    "SMB_BUSINESS_ESSENTIALS"  = "Microsoft 365 Business Basic (eski)"
-    "SMB_BUSINESS_PREMIUM"     = "Microsoft 365 Business Premium (eski)"
-    "SPE_E3"                   = "Microsoft 365 E3"
-    "SPE_E5"                   = "Microsoft 365 E5"
-    "DESKLESSPACK"             = "Microsoft 365 F3"
-    "ENTERPRISEPREMIUM"        = "Office 365 E5"
-    "ENTERPRISEPACK"           = "Office 365 E3"
-    "STANDARDPACK"             = "Office 365 E1"
-    "AAD_PREMIUM"              = "Microsoft Entra ID P1"
-    "AAD_PREMIUM_P2"           = "Microsoft Entra ID P2"
-    "EMS"                      = "Enterprise Mobility + Security E3"
-    "EMSPREMIUM"               = "Enterprise Mobility + Security E5"
-    "INTUNE_A"                 = "Microsoft Intune Plan 1"
-    "EXCHANGESTANDARD"         = "Exchange Online (Plan 1)"
-    "EXCHANGEENTERPRISE"       = "Exchange Online (Plan 2)"
-    "SHAREPOINTSTANDARD"       = "SharePoint Online (Plan 1)"
-    "SHAREPOINTENTERPRISE"     = "SharePoint Online (Plan 2)"
-    "TEAMS_EXPLORATORY"        = "Microsoft Teams Exploratory"
-    "POWER_BI_PRO"             = "Power BI Pro"
-    "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
-    "POWER_BI_STANDARD"        = "Power BI Free"
-    "PROJECTPROFESSIONAL"      = "Project Plan 3"
-    "PROJECTPREMIUM"           = "Project Plan 5"
-    "PROJECTESSENTIALS"        = "Project Plan 1"
-    "VISIOCLIENT"              = "Visio Plan 2"
-    "VISIONLINE"               = "Visio Plan 1"
-    "STREAM"                   = "Microsoft Stream"
-    "FLOW_FREE"                = "Power Automate Free"
-    "POWERAPPS_VIRAL"          = "Power Apps Trial"
-}
-
-Write-Host "Retrieving license subscriptions..." -ForegroundColor Cyan
-$script:Results = @()
-$totalUnused = 0
-$totalWaste = 0
-
 try {
-    $subscriptions = @(Get-MgSubscribedSku -All)
-    
-    Write-Host "Found $($subscriptions.Count) license SKU(s).`n" -ForegroundColor Green
-    
-    foreach ($sku in $subscriptions) {
-        $enabled = $sku.PrepaidUnits.Enabled
-        $consumed = $sku.ConsumedUnits
-        $unused = $enabled - $consumed
-        
-        if ($unused -lt $MinimumUnused) {
-            continue
-        }
-        
-        $percentUnused = if ($enabled -gt 0) { [math]::Round(($unused / $enabled) * 100, 2) } else { 0 }
-        
-        # Estimate cost
-        $monthlyCost = 0
-        $estimatedWaste = 0
-        
-        if ($ShowCostEstimates -and $licenseCosts.ContainsKey($sku.SkuPartNumber)) {
-            $monthlyCost = $licenseCosts[$sku.SkuPartNumber]
-            $estimatedWaste = $unused * $monthlyCost
-            $totalWaste += $estimatedWaste
-        }
-        
-        $totalUnused += $unused
-        
-        $friendlyName = if ($skuDisplayNames.ContainsKey($sku.SkuPartNumber)) { $skuDisplayNames[$sku.SkuPartNumber] } else { $sku.SkuPartNumber }
-        $script:Results += [PSCustomObject]@{
-            LicenseName = $friendlyName
-            LicenseSku = $sku.SkuPartNumber
-            TotalLicenses = $enabled
-            AssignedLicenses = $consumed
-            UnusedLicenses = $unused
-            PercentUnused = $percentUnused
-            EstimatedMonthlyCost = if ($monthlyCost -gt 0) { $monthlyCost } else { "N/A" }
-            EstimatedWaste = if ($estimatedWaste -gt 0) { [math]::Round($estimatedWaste, 2) } else { "N/A" }
-            SkuId = $sku.SkuId
-            Status = if ($percentUnused -gt 50) { "High Waste" } elseif ($percentUnused -gt 25) { "Moderate Waste" } else { "Low Waste" }
-        }
-    }
+    $report = Get-M365UnusedLicense -ShowCostEstimates:$ShowCostEstimates -MinimumUnused $MinimumUnused
 }
 catch {
     Write-Host "Error: $_" -ForegroundColor Red
@@ -189,11 +90,14 @@ catch {
     Stop-M365Script -Message "Error: $_" -Quiet -ErrorRecord $_
 }
 
+$totalUnused = $report.Summary.TotalUnused
+$totalWaste = $report.Summary.TotalWaste
+
 # Export
-if ($script:Results.Count -gt 0) {
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "License Utilization Summary:" -ForegroundColor Green
-    Write-Host "  Total License SKUs: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total License SKUs: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Total Unused Licenses: $totalUnused" -ForegroundColor Yellow
     
     if ($ShowCostEstimates -and $totalWaste -gt 0) {
@@ -203,7 +107,7 @@ if ($script:Results.Count -gt 0) {
     
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
-    $script:Results | Sort-Object UnusedLicenses -Descending | Select-Object -First 10 | Format-Table LicenseName, TotalLicenses, AssignedLicenses, UnusedLicenses, PercentUnused -AutoSize
+    $report.Rows | Sort-Object UnusedLicenses -Descending | Select-Object -First 10 | Format-Table LicenseName, TotalLicenses, AssignedLicenses, UnusedLicenses, PercentUnused -AutoSize
     
     $unusedCols = @(
         @{ Name = 'LicenseName';          Label = 'Lisans' },
@@ -217,18 +121,18 @@ if ($script:Results.Count -gt 0) {
         @{ Name = 'Status';               Label = 'Durum' }
     )
     $unusedSummary = @(
-        @{ Label = 'Lisans türü (SKU)'; Value = $script:Results.Count },
+        @{ Label = 'Lisans türü (SKU)'; Value = $report.Rows.Count },
         @{ Label = 'Boşta lisans';      Value = $totalUnused; Tone = $(if ($totalUnused -gt 0) { 'warn' } else { 'ok' }) }
     )
     if ($ShowCostEstimates -and $totalWaste -gt 0) {
         $unusedSummary += @{ Label = 'Tahmini aylık israf'; Value = [math]::Round($totalWaste, 2); Tone = 'bad' }
         $unusedSummary += @{ Label = 'Tahmini yıllık israf'; Value = [math]::Round($totalWaste * 12, 2); Tone = 'bad' }
     }
-    $null = Export-M365Report -Data @($script:Results | Sort-Object UnusedLicenses -Descending) `
+    $null = Export-M365Report -Data @($report.Rows | Sort-Object UnusedLicenses -Descending) `
         -Title 'Microsoft 365 Kullanılmayan Lisanslar Raporu' `
         -Subtitle 'Satın alınmış ama kullanıcıya atanmamış lisanslar' `
         -BaseName 'M365_Kullanilmayan_Lisanslar' `
-        -Columns $unusedCols -Summary $unusedSummary `
+        -Columns $unusedCols -Summary $unusedSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ Status = @{ 'High Waste' = 'bad'; 'Moderate Waste' = 'warn'; 'Low Waste' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 
@@ -240,13 +144,13 @@ else {
 Close-M365Session -Disconnect:$Disconnect
 
 # Comprehensive cleanup and summary
-$script:EndTime = Get-Date
-$script:Duration = $script:EndTime - $script:StartTime
+$EndTime = Get-Date
+$Duration = $EndTime - $StartTime
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Execution Summary:" -ForegroundColor Green
-Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
-Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
+Write-Host "  Duration: $($Duration.TotalSeconds) seconds" -ForegroundColor White
+Write-Host "  Results: $($report.Rows.Count) items" -ForegroundColor White
 Write-Host "  Errors: $(@(Get-M365ReadError).Count)" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Completed.`n" -ForegroundColor Green

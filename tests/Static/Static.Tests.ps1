@@ -137,7 +137,7 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
             '^03-.*ruleReadError'                  # satirda "Okunamadı", ozet karti var
             '^07-.*unreadSites'                    # dongu sonunda Add-M365ReadError
             '^10-.*\$ctx = \$null'                 # baglam yoksa ileride acik hata
-            '^11-.*firstReadError'                 # dongu sonunda Add-M365ReadError
+            '^Get-M365MfaStatus.*firstReadError'    # dongu sonunda Add-M365ReadError
         )
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
         $bad = foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CatchClauseAst] }, $true)) {
@@ -272,8 +272,7 @@ Describe 'Graph izinleri (IP-12)' -Tag 'Static' {
         @($extra) | Should -BeNullOrEmpty
     }
     It '34 oturum acma kaydinda SDK''daki AppliedConditionalAccessPolicies alanini okur' {
-        $p = Get-ChildItem -LiteralPath $script:Root -Filter '34-*.ps1' | Select-Object -First 1
-        $text = [IO.File]::ReadAllText($p.FullName)
+        $text = [IO.File]::ReadAllText((Join-Path $script:Root 'src\M365Reports\Collectors\Entra\Get-M365ConditionalAccessSignIn.ps1'))
         $text | Should -Match "'AppliedConditionalAccessPolicies'"
         $text | Should -Not -Match '\$signIn\.ConditionalAccessPolicies'
         [IO.File]::ReadAllText((Join-Path $script:Root '_Common\dev\mocks.ps1')) | Should -Not -Match '(?m)^\s*ConditionalAccessPolicies\s*='
@@ -297,7 +296,7 @@ Describe 'Graph SDK cmdlet varligi (Faz 5.2b)' -Tag 'Static' {
         }
     }
     It '40 SDK''da olmayan Get-MgPolicyExternalIdentitiesPolicy''yi cagirmaz, mock da tanimlamaz' {
-        Get-TestMgName (Join-Path $script:Root '40-Get-AzureADB2BCollaborationReport.ps1') | Should -Not -Contain 'Get-MgPolicyExternalIdentitiesPolicy'
+        Get-TestMgName (Join-Path $script:Root 'src\M365Reports\Collectors\Entra\Get-M365ExternalCollaboration.ps1') | Should -Not -Contain 'Get-MgPolicyExternalIdentitiesPolicy'
         Get-TestMgName (Join-Path $script:Root '_Common\dev\mocks.ps1') -Definitions | Should -Not -Contain 'Get-MgPolicyExternalIdentitiesPolicy'
     }
     It 'rapor scriptlerindeki ve mock''lardaki her *-Mg* komutu Graph SDK''da vardir (Find-MgGraphCommand)' -Skip:(-not $script:HasGraphSdk) {
@@ -458,7 +457,32 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
         $script:Manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $script:ModRoot 'M365Reports.psd1')
     }
     It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
-        @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @('Close-M365Session', 'Connect-M365GraphService', 'Export-M365Report', 'Get-M365GuestUser', 'Get-M365RiskySignIn')
+        @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
+            'Close-M365Session',
+            'Connect-M365GraphService',
+            'Export-M365Report',
+            'Get-M365AccessPackage',
+            'Get-M365AccessReview',
+            'Get-M365AppRegistration',
+            'Get-M365AuthenticationRegistration',
+            'Get-M365ConditionalAccessPolicy',
+            'Get-M365ConditionalAccessSignIn',
+            'Get-M365ExternalCollaboration',
+            'Get-M365GroupExpiration',
+            'Get-M365GroupMembership',
+            'Get-M365GuestUser',
+            'Get-M365HybridIdentity',
+            'Get-M365IdentityRisk',
+            'Get-M365InactiveUser',
+            'Get-M365LicenseUsage',
+            'Get-M365MfaStatus',
+            'Get-M365PimAssignment',
+            'Get-M365PrivilegedRoleAssignment',
+            'Get-M365RiskySignIn',
+            'Get-M365ServicePrincipalPermission',
+            'Get-M365UnusedLicense',
+            'Get-M365UserLicense'
+        )
     }
     It 'RequiredModules yok: her rapor yalnizca kendi modullerini denetler' {
         $script:Manifest.ContainsKey('RequiredModules') | Should -BeFalse
@@ -472,6 +496,30 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
         @($ast.EndBlock.Statements | ForEach-Object { $_.Name }) | Should -Be @($Function)
         $script:Manifest.FunctionsToExport | Should -Contain $Function
         @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }) | Should -Contain 'New-M365ReportResult'
+    }
+    It '<Name> her parametresini kullanir ve numarali script hepsini iletir' -ForEach $script:Collectors {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $pb = $ast.EndBlock.Statements[0].Body.ParamBlock
+        $declared = @($pb.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        $used = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) |
+                Where-Object { $_.Extent.StartOffset -gt $pb.Extent.EndOffset } | ForEach-Object { $_.VariablePath.UserPath })
+        @($declared | Where-Object { $_ -notin $used }) | Should -BeNullOrEmpty -Because 'etkisiz parametre'
+
+        $root = Join-Path $script:ModRoot '..\..'
+        $callers = @(Get-ChildItem -LiteralPath $root -Filter '*.ps1' | Where-Object { [IO.File]::ReadAllText($_.FullName) -match "\b$Function\b" })
+        $callers.Count | Should -Be 1 -Because 'her collector bir numarali rapora aittir'
+        $cAst = [System.Management.Automation.Language.Parser]::ParseFile($callers[0].FullName, [ref]$null, [ref]$null)
+        $call = $cAst.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $Function }, $true)
+        $passed = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
+        @($declared | Where-Object { $_ -notin $passed }) | Should -BeNullOrEmpty -Because 'iletilmeyen parametre scriptte sessizce etkisiz kalir'
+        # Script artik kendisi veri okumaz; yardimda yazan izinler scriptin istedigi izinlerdir.
+        @($cAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } |
+            Where-Object { $_ -match '-Mg[A-Z]|^Get-M365GraphAll$|^Invoke-M365Read$' }) | Should -BeNullOrEmpty
+        $scopeLine = [regex]::Match([IO.File]::ReadAllText($Path), '(?m)Connect-M365GraphService -Scopes (.+)$').Groups[1].Value
+        $scopes = @([regex]::Matches($scopeLine, '[A-Za-z]+(\.[A-Za-z]+)+') | ForEach-Object { $_.Value })
+        $scopes.Count | Should -BeGreaterThan 0
+        $callerText = [IO.File]::ReadAllText($callers[0].FullName)
+        @($scopes | Where-Object { $callerText -notmatch [regex]::Escape($_) }) | Should -BeNullOrEmpty
     }
     It '<Name> cagiranin oturumunu kapatmaz, soru sormaz, baglanmaz, dosya yazmaz' -ForEach $script:Collectors {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)

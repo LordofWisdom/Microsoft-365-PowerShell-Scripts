@@ -53,6 +53,31 @@ Describe 'M365Reports modulu (Faz 6.1)' -Tag 'Contract' {
     }
 }
 
+Describe 'Entra collectorlari modulden (Faz 6.2)' -Tag 'Contract' {
+    BeforeAll {
+        $q = $script:Root.Replace("'", "''")
+        $script:Entra = Invoke-TestChild -Name 'entra' -Body @(
+            "Set-Location -LiteralPath '$q'"
+            '. .\_Common\dev\mocks.ps1'
+            '$ErrorActionPreference = ''Stop'''
+            'Import-Module .\src\M365Reports\M365Reports.psd1'
+            '$null = Connect-M365GraphService -Scopes ''User.Read.All'''
+            'foreach ($f in Get-ChildItem .\src\M365Reports\Collectors\Entra\*.ps1) {'
+            '    try {'
+            '        $r = & $f.BaseName 6>$null 3>$null'
+            '        "R|$($f.BaseName)|$(@($r).Count)|$($r.PSObject.TypeNames[0])|$($r.Rows.Count)|$($r.Summary.Count)|$($r.ReadErrors.Count)"'
+            '    } catch { "R|$($f.BaseName)|HATA|$($_.Exception.Message)" }'
+            '}'
+        )
+        $script:EntraNames = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src\M365Reports\Collectors\Entra') -Filter '*.ps1' | ForEach-Object { $_.BaseName })
+    }
+    It 'her collector tek bir sonuc nesnesi, satir ve ozet dondurur; okunamayan kaynak yok' {
+        $lines = @($script:Entra.Text -split "`r?`n" | Where-Object { $_ -like 'R|*' })
+        $lines.Count | Should -Be $script:EntraNames.Count
+        @($lines | Where-Object { $_ -notmatch '^R\|[\w-]+\|1\|M365Reports\.ReportResult\|[1-9]\d*\|[1-9]\d*\|0$' }) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Uyumluluk katmani (Faz 6.1)' -Tag 'Contract' {
     It 'src klasoru kopyalanmamissa script acik bir mesajla 1 ile durur' {
         $dst = Join-Path $TestDrive 'kopya'

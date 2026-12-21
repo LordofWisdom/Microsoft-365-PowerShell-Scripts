@@ -64,66 +64,9 @@ catch {
 }
 
 Write-Host "Retrieving role definitions and PIM assignments..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $roles = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions')
-    $roleMap = @{}
-    foreach ($r in $roles) {
-        $roleId = [string](Get-M365PropValue $r 'id')
-        if ($roleId) { $roleMap[$roleId] = [string](Get-M365PropValue $r 'displayName') }
-    }
-
-    # v1.0 schedule instance'lari 'principal' iliskisini ancak $expand ile dondurur (Learn: $expand destekli).
-    $active = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?$expand=principal')
-    $eligible = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances?$expand=principal')
-
-    Write-Host "Found $($active.Count) active, $($eligible.Count) eligible assignment(s).`n" -ForegroundColor Green
-
-    $all = @()
-    foreach ($a in $active) {
-        $all += [PSCustomObject]@{ Item = $a; Type = 'Active' }
-    }
-    foreach ($e in $eligible) {
-        $all += [PSCustomObject]@{ Item = $e; Type = 'Eligible' }
-    }
-
-    $progressCounter = 0
-    foreach ($entry in $all) {
-        $progressCounter++
-        if ($all.Count -gt 0) {
-            Write-Progress -Activity "Processing Assignments" -Status "Assignment $progressCounter of $($all.Count)" -PercentComplete (($progressCounter / $all.Count) * 100)
-        }
-
-        if ($AssignmentType -ne "All" -and $entry.Type -ne $AssignmentType) { continue }
-
-        $item = $entry.Item
-        $roleDefId = [string](Get-M365PropValue $item 'roleDefinitionId')
-        $roleName = if ($roleDefId -and $roleMap.ContainsKey($roleDefId)) { $roleMap[$roleDefId] } else { $roleDefId }
-
-        $principal = Get-M365PropValue $item 'principal'
-        $principalName = [string](Get-M365PropValue $principal 'displayName')
-        if (-not $principalName) { $principalName = [string](Get-M365PropValue $item 'principalId') }
-        $principalType = [string](Get-M365PropValue $principal '@odata.type')
-
-        $script:Results += [PSCustomObject]@{
-            PrincipalName = $principalName
-            PrincipalUPN = Get-M365PropValue $principal 'userPrincipalName'
-            PrincipalType = ($principalType -replace '^#microsoft\.graph\.', '')
-            RoleName = $roleName
-            AssignmentType = $entry.Type
-            MemberType = Get-M365PropValue $item 'memberType'
-            # Yalnizca aktif atamalarda: Assigned (dogrudan) / Activated (uygunluktan etkinlestirilmis).
-            # v1.0 schedule instance'larinda 'status' alani yoktur (Learn: unifiedRoleAssignmentScheduleInstance).
-            ActivationType = Get-M365PropValue $item 'assignmentType'
-            StartDateTime = Get-M365PropValue $item 'startDateTime'
-            EndDateTime = Get-M365PropValue $item 'endDateTime'
-            DirectoryScopeId = Get-M365PropValue $item 'directoryScopeId'
-            AssignmentId = Get-M365PropValue $item 'id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Assignments" -Completed
+    $report = Get-M365PimAssignment -AssignmentType $AssignmentType
 }
 catch {
     Write-Host "Error retrieving PIM data: $($_.Exception.Message)" -ForegroundColor Red
@@ -131,14 +74,14 @@ catch {
     Stop-M365Script -Message "Error retrieving PIM data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $activeCount = @($script:Results | Where-Object { $_.AssignmentType -eq 'Active' }).Count
-    $eligibleCount = @($script:Results | Where-Object { $_.AssignmentType -eq 'Eligible' }).Count
-    $permanent = @($script:Results | Where-Object { -not $_.EndDateTime }).Count
+$activeCount = $report.Summary.ActiveCount
+$eligibleCount = $report.Summary.EligibleCount
+$permanent = $report.Summary.Permanent
 
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "PIM Summary:" -ForegroundColor Green
-    Write-Host "  Total assignments: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total assignments: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Active: $activeCount" -ForegroundColor White
     Write-Host "  Eligible: $eligibleCount" -ForegroundColor White
     Write-Host "  Kalıcı (bitiş yok): $permanent" -ForegroundColor Yellow
@@ -157,22 +100,17 @@ if ($script:Results.Count -gt 0) {
         @{ Name='AssignmentId'; Label='Atama kimliği' }
     )
     $pimSummary = @(
-        @{ Label='Atama'; Value=$script:Results.Count },
+        @{ Label='Atama'; Value=$report.Rows.Count },
         @{ Label='Aktif'; Value=$activeCount; Tone='info' },
         @{ Label='Uygun (eligible)'; Value=$eligibleCount; Tone='ok' },
         @{ Label='Kalıcı'; Value=$permanent; Tone=$(if ($permanent -gt 0) { 'warn' } else { 'ok' }) }
     )
-    $pimNotes = @(
-        'Ayrıcalıklı roller için kalıcı (bitişsiz) atamalar yerine onaylı, süreli PIM atamalarını tercih edin.',
-        'Eligible atamaları düzenli gözden geçirin; kullanılmayan uygunlukları kaldırın.',
-        '"Aktif atama türü": Assigned = doğrudan atanmış, Activated = uygun atamadan PIM ile etkinleştirilmiş (yalnızca aktif atamalarda dolu). Veri Graph v1.0 roleAssignmentScheduleInstances / roleEligibilityScheduleInstances kaynağındandır.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Entra ID PIM Rol Atamaları Raporu' `
         -Subtitle 'Aktif ve uygun (eligible) ayrıcalıklı rol atamaları' `
         -BaseName 'Entra_PIM_Atamalari' `
-        -Columns $pimCols -Summary $pimSummary -Notes $pimNotes `
+        -Columns $pimCols -Summary $pimSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{
             AssignmentType = @{ 'Active' = 'info'; 'Eligible' = 'ok' }
             ActivationType = @{ 'Assigned' = 'info'; 'Activated' = 'warn' }

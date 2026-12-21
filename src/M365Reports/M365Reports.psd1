@@ -13,11 +13,30 @@
 
     # Genel API. Degisiklik statik testte de guncellenmelidir.
     FunctionsToExport    = @(
-        'Connect-M365GraphService'
         'Close-M365Session'
+        'Connect-M365GraphService'
         'Export-M365Report'
+        'Get-M365AccessPackage'
+        'Get-M365AccessReview'
+        'Get-M365AppRegistration'
+        'Get-M365AuthenticationRegistration'
+        'Get-M365ConditionalAccessPolicy'
+        'Get-M365ConditionalAccessSignIn'
+        'Get-M365ExternalCollaboration'
+        'Get-M365GroupExpiration'
+        'Get-M365GroupMembership'
         'Get-M365GuestUser'
+        'Get-M365HybridIdentity'
+        'Get-M365IdentityRisk'
+        'Get-M365InactiveUser'
+        'Get-M365LicenseUsage'
+        'Get-M365MfaStatus'
+        'Get-M365PimAssignment'
+        'Get-M365PrivilegedRoleAssignment'
         'Get-M365RiskySignIn'
+        'Get-M365ServicePrincipalPermission'
+        'Get-M365UnusedLicense'
+        'Get-M365UserLicense'
     )
     CmdletsToExport      = @()
     VariablesToExport    = @()
