@@ -118,8 +118,29 @@ function Assert-MockItemRead([string]$Name) {
     if (@(([string]$env:M365_MOCK_ITEM_READ_FAIL) -split ',') -contains $Name) { throw "Mock: $Name icin yetki yok (Forbidden)." }
 }
 
+# Gercek Graph, istenmeyen ($select / -Property) alanlari $null dondurur. Mock hepsini dolu verirse
+# eksik -Property hatasi testlerde gorunmez (40 ve 54'te boyle oldu, D-033).
+function Select-MockGraphProperty {
+    param($InputObject, [string[]]$Property, [string[]]$Default)
+    $wanted = @(if ($Property) { $Property } else { $Default })
+    foreach ($item in @($InputObject)) {
+        if ($null -eq $item) { continue }
+        $copy = [ordered]@{}
+        foreach ($p in $item.PSObject.Properties) {
+            $copy[$p.Name] = $null
+            if ($wanted -contains $p.Name) { $copy[$p.Name] = $p.Value }   # "= if (...)" tek elemanli diziyi acardi
+        }
+        [pscustomobject]$copy
+    }
+}
+# Learn user-list: $select verilmezse donen alanlar.
 function Get-MgUser {
-    param($UserId, $Filter, $ConsistencyLevel, $CountVariable, [switch]$All, $Property, $Top, $ErrorAction)
+    param($UserId, $Filter, $ConsistencyLevel, $CountVariable, [switch]$All, [string[]]$Property, $Top, $ErrorAction)
+    $found = Get-MockUserData -UserId $UserId -Filter $Filter
+    Select-MockGraphProperty -InputObject $found -Property $Property -Default @('BusinessPhones', 'DisplayName', 'GivenName', 'Id', 'JobTitle', 'Mail', 'MobilePhone', 'OfficeLocation', 'PreferredLanguage', 'Surname', 'UserPrincipalName')
+}
+function Get-MockUserData {
+    param($UserId, $Filter)
     if ($UserId) { Assert-MockItemRead 'Get-MgUser' }
     Assert-MockFilterSyntax $Filter
     $allUsers = @(
@@ -151,6 +172,15 @@ function Get-MgUser {
         return @($allUsers | Where-Object { $_.Id -eq $UserId -or $_.UserPrincipalName -eq $UserId })
     }
     if ($Filter -match "userType eq 'Guest'") { return @($allUsers | Where-Object { $_.UserType -eq 'Guest' }) }
+    if ($Filter -match 'onPremisesSyncEnabled eq true') {
+        $synced = @($allUsers | Where-Object { $_.PSObject.Properties['OnPremisesSyncEnabled'] -and $_.OnPremisesSyncEnabled })
+        # M365_MOCK_EDGE_CASES=1: 60 gun once eslenmis bir kullanicida cakisma hatasi (Learn: onPremisesProvisioningError)
+        if ($env:M365_MOCK_EDGE_CASES -eq '1') {
+            $synced[2].OnPremisesLastSyncDateTime = (Get-Date).AddDays(-60)
+            $synced[2].OnPremisesProvisioningErrors = @([pscustomobject]@{ Category = 'PropertyConflict'; OccurredDateTime = (Get-Date).AddDays(-60); PropertyCausingError = 'ProxyAddresses'; Value = 'SMTP:zeynep@contoso.com' })
+        }
+        return $synced
+    }
     return $allUsers
 }
 
@@ -162,7 +192,19 @@ function Get-MgGroup {
         [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); ExpirationDateTime = (Get-Date).AddDays(20); Visibility = 'Private' },
         [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
     )
-    if ($GroupId) { return @($allGroups | Where-Object { $_.Id -eq $GroupId }) }
+    if ($GroupId) { $allGroups = @($allGroups | Where-Object { $_.Id -eq $GroupId }) }
+    if ($Filter -match 'onPremisesSyncEnabled eq true') {
+        Assert-MockItemRead 'Get-MgGroup'
+        foreach ($g in $allGroups) {
+            $failed = $g.Id -eq 'g2' -and $env:M365_MOCK_EDGE_CASES -eq '1'
+            $g | Add-Member -NotePropertyMembers @{
+                OnPremisesSyncEnabled = $true; OnPremisesLastSyncDateTime = (Get-Date).AddHours(-2); OnPremisesDomainName = 'contoso.local'
+                OnPremisesSamAccountName = $g.Id; OnPremisesSecurityIdentifier = "S-1-5-21-$($g.Id)"
+                OnPremisesProvisioningErrors = @(if ($failed) { [pscustomobject]@{ Category = 'PropertyConflict'; PropertyCausingError = 'ProxyAddresses'; Value = 'SMTP:bt@contoso.com' } })
+            }
+        }
+    }
+    if ($Property) { return @(Select-MockGraphProperty -InputObject $allGroups -Property $Property) }
     return $allGroups
 }
 
@@ -332,27 +374,36 @@ function Get-MgAuditLogSignIn {
 
 # --- Kosullu erisim ilkeleri ----------------------------------------------------
 function New-MockCaPolicy {
-    param($Id, $Name, $State, $Roles = @())
+    # Gercek SDK'da ic ice nesneler $null olmaz; ayarlanmamis denetim bos (IsEnabled = $null) nesnedir (D-033).
+    param($Id, $Name, $State, $Roles = @(), $BuiltIn = @('mfa'), $Strength = $null, $Terms = @(), $GuestTypes = $null, [switch]$WithSession)
+    $on = if ($WithSession) { $true } else { $null }
     [pscustomobject]@{
         Id = $Id; DisplayName = $Name; State = $State
         CreatedDateTime = (Get-Date).AddDays(-200); ModifiedDateTime = (Get-Date).AddDays(-10)
         Conditions = [pscustomobject]@{
-            Users = [pscustomobject]@{ IncludeUsers = @('All'); ExcludeUsers = @(); IncludeGroups = @(); ExcludeGroups = @(); IncludeRoles = $Roles; ExcludeRoles = @() }
-            Applications = [pscustomobject]@{ IncludeApplications = @('All'); ExcludeApplications = @() }
+            Users = [pscustomobject]@{ IncludeUsers = @('All'); ExcludeUsers = @(); IncludeGroups = @(); ExcludeGroups = @(); IncludeRoles = $Roles; ExcludeRoles = @()
+                IncludeGuestsOrExternalUsers = [pscustomobject]@{ GuestOrExternalUserTypes = $GuestTypes }; ExcludeGuestsOrExternalUsers = [pscustomobject]@{ GuestOrExternalUserTypes = $null } }
+            Applications = [pscustomobject]@{ IncludeApplications = @('All'); ExcludeApplications = @(); IncludeUserActions = @(); IncludeAuthenticationContextClassReferences = @() }
             Platforms = [pscustomobject]@{ IncludePlatforms = @('all'); ExcludePlatforms = @() }
             Locations = [pscustomobject]@{ IncludeLocations = @('All'); ExcludeLocations = @() }
             ClientAppTypes = @('all'); SignInRiskLevels = @(); UserRiskLevels = @()
         }
-        GrantControls = [pscustomobject]@{ BuiltInControls = @('mfa'); CustomAuthenticationFactors = @(); Operator = 'OR' }
-        SessionControls = [pscustomobject]@{ SignInFrequency = $null; PersistentBrowser = $null; CloudAppSecurity = $null; ApplicationEnforcedRestrictions = $null }
+        GrantControls = [pscustomobject]@{ BuiltInControls = $BuiltIn; CustomAuthenticationFactors = @(); Operator = 'OR'; TermsOfUse = $Terms; AuthenticationStrength = [pscustomobject]@{ DisplayName = $Strength } }
+        SessionControls = [pscustomobject]@{
+            SignInFrequency = [pscustomobject]@{ IsEnabled = $on; Type = $(if ($on) { 'hours' }); Value = $(if ($on) { 4 }); FrequencyInterval = $(if ($on) { 'timeBased' }) }
+            PersistentBrowser = [pscustomobject]@{ IsEnabled = $on; Mode = $(if ($on) { 'never' }) }
+            CloudAppSecurity = [pscustomobject]@{ IsEnabled = $null; CloudAppSecurityType = $null }
+            ApplicationEnforcedRestrictions = [pscustomobject]@{ IsEnabled = $null }
+            DisableResilienceDefaults = $null
+        }
     }
 }
 function Get-MgIdentityConditionalAccessPolicy {
     param($PolicyId, [switch]$All, $Property, $ErrorAction)
     @(
         New-MockCaPolicy -Id 'p1' -Name 'Yöneticiler için MFA' -State 'enabled' -Roles @('Rol-1')
-        New-MockCaPolicy -Id 'p2' -Name 'Eski ilke' -State 'disabled'
-        New-MockCaPolicy -Id 'p3' -Name 'Rapor modu ilkesi' -State 'enabledForReportingButNotEnforced'
+        New-MockCaPolicy -Id 'p2' -Name 'Eski ilke' -State 'disabled' -BuiltIn @() -Strength 'Phishing-resistant MFA' -Terms @('tou-1')
+        New-MockCaPolicy -Id 'p3' -Name 'Rapor modu ilkesi' -State 'enabledForReportingButNotEnforced' -BuiltIn @() -GuestTypes 'b2bCollaborationGuest' -WithSession
     )
 }
 

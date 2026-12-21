@@ -72,6 +72,8 @@ catch {
 $script:Results = @()
 $syncErrorCount = 0
 $syncSuccessCount = 0
+$usersFailed = $false
+$groupsFailed = $false
 $directorySyncEnabled = $false
 $lastDirSyncTime = $null
 
@@ -81,7 +83,17 @@ function Get-M365SyncErrorText {
     param($Object)
     $errors = @(Get-M365PropValue $Object 'OnPremisesProvisioningErrors' | Where-Object { $null -ne $_ })
     if ($errors.Count -eq 0) { return "" }
-    return (@($errors | ForEach-Object { Get-M365PropValue $_ 'ErrorDetail' }) | Where-Object { $_ }) -join "; "
+    # Learn onPremisesProvisioningError: category, occurredDateTime, propertyCausingError, value.
+    # Bilinmeyen bir hata da "hatasiz" sayilmasin diye bos alanlar yerine genel bir metin yazilir.
+    return (@($errors | ForEach-Object {
+        $category = Get-M365PropValue $_ 'Category'
+        $property = Get-M365PropValue $_ 'PropertyCausingError'
+        $value = Get-M365PropValue $_ 'Value'
+        $text = if ($category) { [string]$category } else { 'Bilinmeyen eşitleme hatası' }
+        if ($property) { $text += " - $property" }
+        if ($value) { $text += ": $value" }
+        $text
+    })) -join "; "
 }
 
 try {
@@ -101,8 +113,10 @@ try {
             # Get on-premises synced objects
             Write-Host "Retrieving synced objects..." -ForegroundColor Cyan
 
-            $syncedUsers = @(Invoke-M365Read -Source 'Eşitlenen kullanıcılar (onPremisesSyncEnabled)' -ScriptBlock { Get-MgUser -Filter "onPremisesSyncEnabled eq true" -All })
-            $syncedGroups = @(Invoke-M365Read -Source 'Eşitlenen gruplar (onPremisesSyncEnabled)' -ScriptBlock { Get-MgGroup -Filter "onPremisesSyncEnabled eq true" -All })
+            # Graph $select verilmezse kullanicida onPremises* alanlarini dondurmez (Learn: user-list).
+            $userProperties = @('Id', 'DisplayName', 'UserPrincipalName', 'OnPremisesSyncEnabled', 'OnPremisesLastSyncDateTime', 'OnPremisesProvisioningErrors', 'OnPremisesDomainName', 'OnPremisesSamAccountName', 'OnPremisesDistinguishedName', 'OnPremisesImmutableId')
+            $syncedUsers = @(Invoke-M365Read -Source 'Eşitlenen kullanıcılar (onPremisesSyncEnabled)' -Failed ([ref]$usersFailed) -ScriptBlock { Get-MgUser -Filter "onPremisesSyncEnabled eq true" -All -Property $userProperties })
+            $syncedGroups = @(Invoke-M365Read -Source 'Eşitlenen gruplar (onPremisesSyncEnabled)' -Failed ([ref]$groupsFailed) -ScriptBlock { Get-MgGroup -Filter "onPremisesSyncEnabled eq true" -All })
             $userTotal = $syncedUsers.Count
 
             Write-Host "Found $userTotal synced users" -ForegroundColor White
@@ -129,7 +143,8 @@ try {
                 }
 
                 $lastSyncTime = Get-M365PropValue $user 'OnPremisesLastSyncDateTime'
-                if ($lastSyncTime -and $lastSyncTime -lt $startDate) {
+                # Hatali nesne -DaysBack disinda kalsa da listelenir; yoksa kartta sayilir ama satiri gorunmez.
+                if (-not $hasSyncError -and $lastSyncTime -and $lastSyncTime -lt $startDate) {
                     continue
                 }
 
@@ -150,8 +165,8 @@ try {
 
             Write-Progress -Activity "Processing Synced Users" -Completed
 
-            # Process synced groups if requested
-            if ($IncludeSyncDetails) {
+            # Hatali gruplar her zaman, hatasiz gruplar yalnizca -IncludeSyncDetails ile listelenir.
+            if ($syncedGroups.Count -gt 0) {
                 Write-Host "Processing synced groups..." -ForegroundColor Cyan
 
                 foreach ($group in $syncedGroups) {
@@ -159,7 +174,7 @@ try {
                     $hasSyncError = -not [string]::IsNullOrWhiteSpace($syncErrors)
                     if ($hasSyncError) { $syncErrorCount++ } else { $syncSuccessCount++ }
 
-                    if ($ErrorsOnly -and -not $hasSyncError) {
+                    if (-not $hasSyncError -and ($ErrorsOnly -or -not $IncludeSyncDetails)) {
                         continue
                     }
 
@@ -233,11 +248,12 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Eşitleme etkin'; Value=$directorySyncEnabled; Tone=$(if ($directorySyncEnabled) { 'ok' } else { 'warn' }) },
         @{ Label='Son eşitleme'; Value=$(if ($lastDirSyncTime) { ([datetime]$lastDirSyncTime).ToString('dd.MM.yyyy HH:mm') } else { 'N/A' }); Tone='info' },
         @{ Label='Nesne'; Value=$script:Results.Count },
-        @{ Label='Hatalı'; Value=$syncErrorCount; Tone=$(if ($syncErrorCount -gt 0) { 'bad' } else { 'ok' }) }
+        @{ Label='Hatalı'; Value=$(if ($syncErrorCount -eq 0 -and ($usersFailed -or $groupsFailed)) { 'Okunamadı' } else { $syncErrorCount }); Tone=$(if ($syncErrorCount -gt 0) { 'bad' } elseif ($usersFailed -or $groupsFailed) { 'warn' } else { 'ok' }) }
     )
     $hybridNotes = @(
         'Eşitleme hatalarını Entra Connect Health ve Synchronization Service Manager üzerinden inceleyin.',
-        "Son $DaysBack gün içinde eşitlenmiş nesneler listelenmiştir (filtre kaldırmak için -DaysBack değerini artırın)."
+        "Hatasız kullanıcılardan yalnızca son $DaysBack gün içinde eşitlenenler listelenir (-DaysBack ile artırılabilir). Eşitleme hatası olan kullanıcı ve gruplar her zaman listelenir.",
+        'Hatasız gruplar yalnızca -IncludeSyncDetails ile listelenir.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -249,7 +265,7 @@ if ($script:Results.Count -gt 0) {
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Host "No synced objects found." -ForegroundColor Yellow
+    Write-Host "No objects match the selected criteria (use -DaysBack to widen the window)." -ForegroundColor Yellow
 }
 
 Close-M365Session -Disconnect:$Disconnect

@@ -79,6 +79,13 @@ $enabledCount = 0
 $disabledCount = 0
 $reportOnlyCount = 0
 
+# Graph SDK ic ice nesneleri hic $null dondurmez; ayarlanmamis bir denetim de "var" gorunur.
+# Bu yuzden nesnenin varligina degil IsEnabled degerine bakilir (D-033).
+function Test-M365ControlEnabled {
+    param($Control)
+    return ($null -ne $Control -and (Get-M365PropValue $Control 'IsEnabled') -eq $true)
+}
+
 try {
     $policies = Get-MgIdentityConditionalAccessPolicy -All
     
@@ -111,15 +118,25 @@ try {
         }
         
         # Parse conditions
-        $includedUsers = if ($policy.Conditions.Users.IncludeUsers) { $policy.Conditions.Users.IncludeUsers -join "; " } else { "None" }
-        $excludedUsers = if ($policy.Conditions.Users.ExcludeUsers) { $policy.Conditions.Users.ExcludeUsers -join "; " } else { "None" }
+        # Konuk/dis kullanici turleri ayri bir alandadir; gosterilmezse ilke kimseye uygulanmiyor gibi gorunur.
+        $includedUserList = @($policy.Conditions.Users.IncludeUsers | Where-Object { $_ })
+        $guestTypes = Get-M365PropPath $policy 'Conditions.Users.IncludeGuestsOrExternalUsers.GuestOrExternalUserTypes'
+        if ($guestTypes) { $includedUserList += "Guests/external: $guestTypes" }
+        $excludedUserList = @($policy.Conditions.Users.ExcludeUsers | Where-Object { $_ })
+        $guestTypes = Get-M365PropPath $policy 'Conditions.Users.ExcludeGuestsOrExternalUsers.GuestOrExternalUserTypes'
+        if ($guestTypes) { $excludedUserList += "Guests/external: $guestTypes" }
+        $includedUsers = if ($includedUserList.Count -gt 0) { $includedUserList -join "; " } else { "None" }
+        $excludedUsers = if ($excludedUserList.Count -gt 0) { $excludedUserList -join "; " } else { "None" }
         $includedGroups = if ($policy.Conditions.Users.IncludeGroups) { $policy.Conditions.Users.IncludeGroups -join "; " } else { "None" }
         $excludedGroups = if ($policy.Conditions.Users.ExcludeGroups) { $policy.Conditions.Users.ExcludeGroups -join "; " } else { "None" }
         $includedRoles = if ($policy.Conditions.Users.IncludeRoles) { $policy.Conditions.Users.IncludeRoles -join "; " } else { "None" }
         $excludedRoles = if ($policy.Conditions.Users.ExcludeRoles) { $policy.Conditions.Users.ExcludeRoles -join "; " } else { "None" }
         
         # Applications
-        $includedApps = if ($policy.Conditions.Applications.IncludeApplications) { $policy.Conditions.Applications.IncludeApplications -join "; " } else { "None" }
+        $includedAppList = @($policy.Conditions.Applications.IncludeApplications | Where-Object { $_ })
+        $includedAppList += @(Get-M365PropPath $policy 'Conditions.Applications.IncludeUserActions' | Where-Object { $_ } | ForEach-Object { "User action: $_" })
+        $includedAppList += @(Get-M365PropPath $policy 'Conditions.Applications.IncludeAuthenticationContextClassReferences' | Where-Object { $_ } | ForEach-Object { "Authentication context: $_" })
+        $includedApps = if ($includedAppList.Count -gt 0) { $includedAppList -join "; " } else { "None" }
         $excludedApps = if ($policy.Conditions.Applications.ExcludeApplications) { $policy.Conditions.Applications.ExcludeApplications -join "; " } else { "None" }
         
         # Platforms
@@ -147,24 +164,35 @@ try {
             if ($policy.GrantControls.CustomAuthenticationFactors) {
                 $controls += $policy.GrantControls.CustomAuthenticationFactors
             }
-            $grantControls = $controls -join "; "
-            $grantOperator = $policy.GrantControls.Operator
+            $strength = Get-M365PropPath $policy 'GrantControls.AuthenticationStrength.DisplayName'
+            if ($strength) { $controls += "Authentication strength: $strength" }
+            $controls += @(Get-M365PropPath $policy 'GrantControls.TermsOfUse' | Where-Object { $_ } | ForEach-Object { "Terms of use: $_" })
+            if ($controls.Count -gt 0) { $grantControls = $controls -join "; " }
         }
         
         # Session controls
         $sessionControls = @()
         if ($policy.SessionControls) {
-            if ($policy.SessionControls.ApplicationEnforcedRestrictions) {
+            $session = $policy.SessionControls
+            if (Test-M365ControlEnabled $session.ApplicationEnforcedRestrictions) {
                 $sessionControls += "App Enforced Restrictions"
             }
-            if ($policy.SessionControls.CloudAppSecurity) {
-                $sessionControls += "Cloud App Security"
+            if (Test-M365ControlEnabled $session.CloudAppSecurity) {
+                $mode = Get-M365PropValue $session.CloudAppSecurity 'CloudAppSecurityType'
+                $sessionControls += if ($mode) { "Cloud App Security ($mode)" } else { "Cloud App Security" }
             }
-            if ($policy.SessionControls.PersistentBrowser) {
-                $sessionControls += "Persistent Browser"
+            if (Test-M365ControlEnabled $session.PersistentBrowser) {
+                $mode = Get-M365PropValue $session.PersistentBrowser 'Mode'
+                $sessionControls += if ($mode) { "Persistent Browser ($mode)" } else { "Persistent Browser" }
             }
-            if ($policy.SessionControls.SignInFrequency) {
-                $sessionControls += "Sign-in Frequency"
+            if (Test-M365ControlEnabled $session.SignInFrequency) {
+                $value = Get-M365PropValue $session.SignInFrequency 'Value'
+                if ((Get-M365PropValue $session.SignInFrequency 'FrequencyInterval') -eq 'everyTime') { $sessionControls += "Sign-in Frequency (every time)" }
+                elseif ($value) { $sessionControls += "Sign-in Frequency ($value $(Get-M365PropValue $session.SignInFrequency 'Type'))" }
+                else { $sessionControls += "Sign-in Frequency" }
+            }
+            if ((Get-M365PropValue $session 'DisableResilienceDefaults') -eq $true) {
+                $sessionControls += "Resilience Defaults Disabled"
             }
         }
         $sessionControlsStr = if ($sessionControls.Count -gt 0) { $sessionControls -join "; " } else { "None" }
@@ -190,7 +218,7 @@ try {
             SignInRiskLevels = $signInRiskLevels
             UserRiskLevels = $userRiskLevels
             GrantControls = $grantControls
-            GrantOperator = if ($policy.GrantControls) { $policy.GrantControls.Operator } else { "N/A" }
+            GrantOperator = if ($grantControls -ne 'None' -and $policy.GrantControls.Operator) { $policy.GrantControls.Operator } else { "N/A" }
             SessionControls = $sessionControlsStr
             PolicyId = $policy.Id
         }
@@ -230,6 +258,9 @@ if ($results.Count -gt 0) {
         @{ Name='IncludedApplications'; Label='Dahil uygulamalar' },
         @{ Name='ExcludedApplications'; Label='Hariç uygulamalar' },
         @{ Name='IncludedPlatforms'; Label='Dahil platformlar' },
+        @{ Name='ExcludedPlatforms'; Label='Hariç platformlar' },
+        @{ Name='IncludedLocations'; Label='Dahil konumlar' },
+        @{ Name='ExcludedLocations'; Label='Hariç konumlar' },
         @{ Name='ClientAppTypes'; Label='İstemci uygulama türleri' },
         @{ Name='SignInRiskLevels'; Label='Oturum risk düzeyleri' },
         @{ Name='UserRiskLevels'; Label='Kullanıcı risk düzeyleri' },
