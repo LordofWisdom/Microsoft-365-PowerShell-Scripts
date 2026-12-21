@@ -5,7 +5,7 @@ kullanıcı kimliğiyle çalıştırılsa bile) okunabilir **HTML** ve **Excel (
 (Enter = Masaüstü), ileride NAS / başka klasör seçilebilsin.
 
 ## Durum
-- Ortak katman hazır: `_Common/M365-ReportOutput.ps1` (harici modül gerektirmez; PS 5.1 ve 7+).
+- Ortak katman hazır: `src/M365Reports/Core/ReportOutput.ps1`, `_Common/M365-ReportOutput.ps1` onu yükler (Faz 6.1; harici modül gerektirmez; PS 5.1 ve 7+).
 - Bağlanan scriptler: **01–75** (aşağıdaki tabloda ✅) — hepsi ortak yardımcılara geçirildi; yalnızca `00-Install-M365Modules` yardımcı betiği tablo dışı.
 - **Windows PowerShell 5.1 üzerinde uçtan uca test edildi (2026-12-08):** masaüstü tespiti, HTML+XLSX üretimi,
   Türkçe karakterler, rozet/özet. Mock Graph/Exchange verisiyle **9 scriptin tamamı** rapor üretti

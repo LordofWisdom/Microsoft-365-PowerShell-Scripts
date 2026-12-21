@@ -11,6 +11,11 @@ BeforeDiscovery {
     $script:ReportScripts = foreach ($f in Get-ChildItem -LiteralPath $root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' }) {
         @{ Path = $f.FullName; Name = $f.Name }
     }
+    # Collector'lar (Faz 6): rapor kodu buraya tasindikca icerik kurallari onlari da kapsar.
+    $script:Collectors = foreach ($f in Get-ChildItem -LiteralPath (Join-Path $root 'src\M365Reports\Collectors') -Recurse -File -Filter '*.ps1') {
+        @{ Path = $f.FullName; Name = $f.Name; Function = $f.BaseName }
+    }
+    $script:ReportCode = @($script:ReportScripts) + @($script:Collectors)
     $script:HasPssa = [bool](Get-Module -ListAvailable -Name PSScriptAnalyzer)
     $script:HasGraphSdk = [bool](Get-Module -ListAvailable -Name Microsoft.Graph.Authentication)
 }
@@ -33,7 +38,7 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $text | Should -Match '\[CmdletBinding\('
         $text | Should -Match 'Set-StrictMode\s+-Version'
     }
-    It '<Name> var olmayan Get-MgRiskySignIn cmdlet''ini cagirmaz' -ForEach $script:ReportScripts {
+    It '<Name> var olmayan Get-MgRiskySignIn cmdlet''ini cagirmaz' -ForEach $script:ReportCode {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)
         $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
@@ -47,22 +52,22 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $bad = for ($i = $dot + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '\bexit\s+1\b' -or $lines[$i] -match '^\s*exit\s*$') { "$($i + 1): $($lines[$i].Trim())" } }
         @($bad) | Should -BeNullOrEmpty
     }
-    It '<Name> veri okumalarinda -ErrorAction SilentlyContinue kullanmaz (Faz 3.5; Invoke-M365Read)' -ForEach $script:ReportScripts {
+    It '<Name> veri okumalarinda -ErrorAction SilentlyContinue kullanmaz (Faz 3.5; Invoke-M365Read)' -ForEach $script:ReportCode {
         # Izin verilenler: oturum kapatma, komut varligi yoklamasi, baglam/modul yoklamasi (veri degil).
         $allowed = 'Disconnect-|Get-Command|Get-MgContext|Get-Module'
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match 'SilentlyContinue' -and $_ -notmatch $allowed })
         $bad | Should -BeNullOrEmpty
     }
-    It '<Name> OData tarih filtresinde yerel saati "Z" ile etiketlemez (Faz 4, TA-15)' -ForEach $script:ReportScripts {
+    It '<Name> OData tarih filtresinde yerel saati "Z" ile etiketlemez (Faz 4, TA-15)' -ForEach $script:ReportCode {
         # 'Z' bicim dizgesinde saati UTC'ye cevirmez; once ToUniversalTime() gerekir.
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -match "\.ToString\(['""]yyyy-MM-ddTHH:mm:ssZ['""]\)" -and $_ -notmatch 'ToUniversalTime\(\)\.ToString' })
         $bad | Should -BeNullOrEmpty
     }
-    It '<Name> kullanimdan kalkan Get-MessageTrace ve is olusturan Start-HistoricalSearch kullanmaz (Faz 4.3)' -ForEach $script:ReportScripts {
+    It '<Name> kullanimdan kalkan Get-MessageTrace ve is olusturan Start-HistoricalSearch kullanmaz (Faz 4.3)' -ForEach $script:ReportCode {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '\bGet-MessageTrace\b(?!V2|Detail)' -or $_ -match '\bStart-HistoricalSearch\b') })
         $bad | Should -BeNullOrEmpty
     }
-    It '<Name> Graph beta ucu kullanmaz; yalnizca 55 (-Experimental, v1.0 karsiligi yok) haric (Faz 4.4, IP-10)' -ForEach @($script:ReportScripts | Where-Object { $_.Name -notlike '55-*' }) {
+    It '<Name> Graph beta ucu kullanmaz; yalnizca 55 (-Experimental, v1.0 karsiligi yok) haric (Faz 4.4, IP-10)' -ForEach @($script:ReportCode | Where-Object { $_.Name -notlike '55-*' }) {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match 'graph\.microsoft\.com/beta/' })
         $bad | Should -BeNullOrEmpty
     }
@@ -80,15 +85,15 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
                 ForEach-Object { [regex]::Matches($_.Extent.Text, '(?m)^\s*(\w+)\s*=') | ForEach-Object { $_.Groups[1].Value } })
         @($declared | Where-Object { $_ -notin $used -and $_ -notin $registered }) | Should -BeNullOrEmpty
     }
-    It '<Name> Search-UnifiedAuditLog u yalnizca ortak sayfalama yardimcisiyla cagirir (Faz 4.3)' -ForEach $script:ReportScripts {
+    It '<Name> Search-UnifiedAuditLog u yalnizca ortak sayfalama yardimcisiyla cagirir (Faz 4.3)' -ForEach $script:ReportCode {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '\bSearch-UnifiedAuditLog\b' })
         $bad | Should -BeNullOrEmpty
     }
-    It '<Name> ham denetim JSON''unu (AuditData) rapor nesnesine koymaz (Faz 5.1b, SA-09)' -ForEach $script:ReportScripts {
+    It '<Name> ham denetim JSON''unu (AuditData) rapor nesnesine koymaz (Faz 5.1b, SA-09)' -ForEach $script:ReportCode {
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and ($_ -match '=\s*\$\w+\.AuditData\s*;?\s*$' -or $_ -match '\bAuditDataJson\b') })
         $bad | Should -BeNullOrEmpty
     }
-    It '<Name> filtre metnine degiskeni kacissiz koymaz (Faz 5.3, SA-11)' -ForEach $script:ReportScripts {
+    It '<Name> filtre metnine degiskeni kacissiz koymaz (Faz 5.3, SA-11)' -ForEach $script:ReportCode {
         # OData/OPATH karsilastirmasinda tirnak icinde degisken yasak; ConvertTo-M365ODataLiteral / ConvertTo-M365OPathLiteral kullanin.
         $bad = @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^\s*#' -and $_ -match "(?i)\s-?(eq|ne|like|notlike)\s+'\$" })
         $bad | Should -BeNullOrEmpty
@@ -241,6 +246,7 @@ Describe 'Graph SDK cmdlet varligi (Faz 5.2b)' -Tag 'Static' {
         Import-Module Microsoft.Graph.Authentication -ErrorAction Stop
         $auth = @(Get-Command -Module Microsoft.Graph.Authentication | ForEach-Object { $_.Name })
         $names = @(Get-ChildItem -LiteralPath $script:Root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' } | ForEach-Object { Get-TestMgName $_.FullName })
+        $names += @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src\M365Reports\Collectors') -Recurse -File -Filter '*.ps1' | ForEach-Object { Get-TestMgName $_.FullName })
         $names += Get-TestMgName (Join-Path $script:Root '_Common\dev\mocks.ps1') -Definitions
         $missing = foreach ($n in ($names | Sort-Object -Unique)) {
             if ($auth -contains $n) { continue }
@@ -315,8 +321,14 @@ Describe 'Guvenlik politikasi (SECURITY.md, Faz 5.5)' -Tag 'Static' {
 Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
     BeforeAll {
         $script:DepRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-        $script:PinPath = Join-Path $script:DepRoot 'requirements.psd1'
+        $script:PinPath = Join-Path $script:DepRoot 'src\M365Reports\requirements.psd1'
         $script:Pins = if (Test-Path -LiteralPath $script:PinPath) { (Import-PowerShellDataFile -LiteralPath $script:PinPath).Modules } else { @{} }
+        # Collector adi -> cagirdigi *-Mg* komutlari; ince scriptin modul denetimine eklenir (Faz 6).
+        $script:CollectorCalls = @{}
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $script:DepRoot 'src\M365Reports\Collectors') -Recurse -File -Filter '*.ps1') {
+            $cAst = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+            $script:CollectorCalls[$f.BaseName] = @($cAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-Mg[A-Za-z]+$' })
+        }
         # Script -> bildirdigi moduller (Assert-M365Modules cagrisi ve $requiredModules atamalari) ve cagirdigi *-Mg* komutlari.
         $script:Declared = @{}; $script:MgCalls = @{}
         foreach ($f in Get-ChildItem -LiteralPath $script:DepRoot -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' -and $_.Name -notlike '00-*' }) {
@@ -327,7 +339,9 @@ Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
             $src += @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$requiredModules' }, $true))
             $id = $f.Name.Substring(0, 2)
             $script:Declared[$id] = @($src | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.StringConstantType -ne 'BareWord' }, $true) } | ForEach-Object { $_.Value } | Sort-Object -Unique)
-            $script:MgCalls[$id] = @($cmds | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Za-z]+-Mg[A-Za-z]+$' } | Sort-Object -Unique)
+            $called = @($cmds | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            $called += @($called | Where-Object { $script:CollectorCalls.ContainsKey($_) } | ForEach-Object { $script:CollectorCalls[$_] })
+            $script:MgCalls[$id] = @($called | Where-Object { $_ -match '^[A-Za-z]+-Mg[A-Za-z]+$' } | Sort-Object -Unique)
         }
         $script:AllDeclared = @($script:Declared.Values | ForEach-Object { $_ } | Sort-Object -Unique)
     }
@@ -348,7 +362,7 @@ Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
         $names | Should -Be @($script:Pins.Keys | Sort-Object)
     }
     It 'Import-PowerShellDataFile kullanilmaz (PS 7''den baslatilan 5.1 surecinde bulunamiyor)' {
-        $bad = foreach ($f in @(Get-ChildItem -LiteralPath $script:DepRoot -Filter '*.ps1') + @(Get-Item -LiteralPath (Join-Path $script:DepRoot '_Common\M365-ReportOutput.ps1'))) {
+        $bad = foreach ($f in @(Get-ChildItem -LiteralPath $script:DepRoot -Filter '*.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $script:DepRoot 'src') -Recurse -File -Filter '*.ps*1')) {
             $tokens = $null; $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
             foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-PowerShellDataFile' }, $true)) { "$($f.Name):$($c.Extent.StartLineNumber)" }
@@ -356,7 +370,7 @@ Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
         @($bad) | Should -BeNullOrEmpty
     }
     It 'Install-Module cagrilari -RequiredVersion kullanir, -AllowClobber kullanmaz; Update-Module yok' {
-        $bad = foreach ($p in '00-Install-M365Modules.ps1', '_Common\M365-ReportOutput.ps1') {
+        $bad = foreach ($p in '00-Install-M365Modules.ps1', 'src\M365Reports\Core\ReportOutput.ps1') {
             $tokens = $null; $errors = $null
             $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:DepRoot $p), [ref]$tokens, [ref]$errors)
             foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -in 'Install-Module', 'Update-Module' }, $true)) {
@@ -377,5 +391,34 @@ Describe 'Modul bagimliliklari (IP-11 / SA-05)' -Tag 'Static' {
             foreach ($n in $script:MgCalls[$id]) { if ($map.ContainsKey($n) -and $script:Declared[$id] -notcontains $map[$n]) { "${id}: $n -> $($map[$n])" } }
         }
         @($bad) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
+    BeforeAll {
+        $script:ModRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\src\M365Reports')).Path
+        $script:Manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $script:ModRoot 'M365Reports.psd1')
+    }
+    It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
+        @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @('Close-M365Session', 'Connect-M365GraphService', 'Export-M365Report', 'Get-M365GuestUser', 'Get-M365RiskySignIn')
+    }
+    It 'RequiredModules yok: her rapor yalnizca kendi modullerini denetler' {
+        $script:Manifest.ContainsKey('RequiredModules') | Should -BeFalse
+    }
+    It 'uyumluluk katmani fonksiyon tanimlamaz' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:ModRoot '..\..\_Common\M365-ReportOutput.ps1'), [ref]$null, [ref]$null)
+        @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) | Should -BeNullOrEmpty
+    }
+    It '<Name> dosya adiyla ayni tek fonksiyonu tanimlar, disa acilir ve sonuc nesnesi dondurur' -ForEach $script:Collectors {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        @($ast.EndBlock.Statements | ForEach-Object { $_.Name }) | Should -Be @($Function)
+        $script:Manifest.FunctionsToExport | Should -Contain $Function
+        @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() }) | Should -Contain 'New-M365ReportResult'
+    }
+    It '<Name> cagiranin oturumunu kapatmaz, soru sormaz, baglanmaz, dosya yazmaz' -ForEach $script:Collectors {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)) | Should -BeNullOrEmpty
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+        @($calls | Where-Object { $_ -match '^(Stop-M365Script|Assert-M365|Read-Host$|Connect-|Disconnect-|Close-M365|Export-)' }) | Should -BeNullOrEmpty
     }
 }

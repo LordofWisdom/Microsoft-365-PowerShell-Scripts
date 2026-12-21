@@ -17,6 +17,7 @@ if (-not $Root) { $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path 
 
 $targets = New-Object System.Collections.ArrayList
 $null = $targets.Add((Join-Path $Root '_Common\M365-ReportOutput.ps1'))
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root 'src') -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' }) { $null = $targets.Add($f.FullName) }
 foreach ($f in Get-ChildItem -LiteralPath $Root -Filter '*.ps1' -File) { $null = $targets.Add($f.FullName) }
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Root '_Common\dev') -Filter '*.ps1' -File) { $null = $targets.Add($f.FullName) }
 

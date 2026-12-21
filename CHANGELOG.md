@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- `src/M365Reports` modülü (Faz 6.1, IP-16, ön sürüm): `Get-M365GuestUser` ve `Get-M365RiskySignIn` dosya yazmadan nesne döndürür (`Rows`, `Summary`, `Notes`, `ReadErrors`). `Export-M365Report` yeni `-ReadErrors` parametresini alır.
 - `requirements.psd1` (IP-11, SA-05): gerekli 14 modülün sabit sürümleri. Statik testler listenin scriptlerin bildirdiği modüllerle ve `00` ile aynı olduğunu, tüm Graph modüllerinin aynı sürümde olduğunu denetler.
 - `SECURITY.md` (Faz 5.5, IP-26): güvenlik açıkları GitHub gizli bildirim ("Report a vulnerability") ile bildirilir; destek yalnızca `main`'in son hali; 7 gün içinde alındı yanıtı, düzeltme için en iyi çaba; Microsoft hizmet ve modül açıkları MSRC'ye. README katkı bölümü bu belgeye yönlendirir; "Bilinen Sınırlamalar"a kod imzalamanın henüz olmadığı eklendi. Statik test belgenin bölümlerini, bağlantılarını ve e-posta adresi içermediğini denetler.
 - Ayar dosyası kullanıcı profilinde (Faz 5.4, IP-22, SA-06): son kullanılan klasör ve NAS yolu artık `%APPDATA%\M365Reports\ayarlar.json` dosyasında. Standart kullanıcıların önceden oluşturabildiği eski `%ProgramData%\M365Reports\ayarlar.json` okunmaz (menü bir kez bildirir; değerler bir kez yeniden seçilmeli). Okunan yollar biçim denetiminden geçer. İsteğe bağlı `M365_REPORT_ALLOWED_UNC_HOSTS`: ayarlanırsa listede olmayan UNC sunucusuna bağlantı açılmaz, rapor Masaüstüne yazılır.
@@ -33,6 +34,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Değişenler
+- **Kurulum etkisi (Faz 6.1):** ortak kod `src/M365Reports/Core` altına taşındı; `_Common/M365-ReportOutput.ps1` onu yükler. Tek bir scripti kopyalayanlar `_Common` ile birlikte `src` klasörünü de kopyalamalı. `requirements.psd1` de `src/M365Reports` altında.
+- 12 ve 13 ince sarmalayıcı oldu; parametreler, çıkış kodları, konsol metni ve rapor içeriği aynı.
 - **Davranış değişikliği (IP-11, SA-05):** rapor scriptleri eksik modülü artık kendiliğinden kurmaz, 1 ile durur. Eski davranış için `M365_AUTO_INSTALL_MODULES=1` (yalnızca sabit sürüm). Farklı sürüm kuruluysa uyarı yazılır.
 - 00: sabit sürümleri kurar (`-UpdateExisting` artık son sürümü değil sabit sürümü kurar ve başarısız olursa 1 döner); `-AllowClobber` kaldırıldı; kullanılmayan beş modül çıktı, `Microsoft.Graph.Applications` eklendi.
 - Graph izinleri daraltıldı (Faz 5.2, IP-12, Learn'e göre): 01, 02, 22, 72 `Directory.Read.All` / `Organization.Read.All` yerine `LicenseAssignment.Read.All`; 15, 32, 40, 52, 63'ten `Directory.Read.All` kaldırıldı. 11, 13, 14, 49, 54, 60, 69 gerekçesiyle `Directory.Read.All` istemeye devam ediyor (bkz. `docs/permissions.md`). Yeni izinler için yönetici onayı yeniden istenebilir.

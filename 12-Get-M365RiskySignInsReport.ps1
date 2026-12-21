@@ -113,7 +113,7 @@ Write-Host "`n==================================================================
 Write-Host "Risky Sign-Ins and Identity Protection Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
-# Module validation (eksikse otomatik kurulur)
+# Module validation (eksikse durur)
 try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Reports")
 }
@@ -138,71 +138,8 @@ catch {
 Write-Host "Retrieving risky sign-ins from the Entra ID sign-in log..." -ForegroundColor Cyan
 Write-Host "Date Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Yellow
 
-$results = New-Object System.Collections.Generic.List[object]
-$highRiskCount = 0
-$mediumRiskCount = 0
-$lowRiskCount = 0
-
 try {
-    # Graph createdDateTime degerlerini UTC olarak bekler; yerel saat once UTC'ye cevrilir.
-    $startUtc = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $endUtc = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $baseFilter = "createdDateTime ge $startUtc and createdDateTime le $endUtc"
-
-    if ($UserPrincipalName) {
-        # Giris gunlugu UPN'leri kucuk harfle saklar.
-        $baseFilter += " and userPrincipalName eq $(ConvertTo-M365ODataLiteral $UserPrincipalName.ToLowerInvariant())"
-    }
-
-    # Lisans kontrolu: Entra ID P2 olmayan kiracilarda risk alanlari 'hidden' doner.
-    # Bu durumda "riskli giris yok" demek yaniltici olur; acik hata verilir.
-    $probe = @(Get-MgAuditLogSignIn -Filter $baseFilter -Top 1 -ErrorAction Stop)
-    if ($probe.Count -gt 0 -and [string](Get-M365PropValue $probe[0] 'RiskLevelDuringSignIn') -eq 'hidden') {
-        throw "Risk data is hidden for this tenant (riskLevelDuringSignIn = 'hidden'). Microsoft Entra ID P2 is required; risky sign-ins cannot be reported."
-    }
-
-    # riskLevelDuringSignIn yalnizca 'eq' filtresini destekler; her duzey ayri sorgulanir.
-    $levels = if ($RiskLevel -eq 'All') { @('high', 'medium', 'low') } else { @($RiskLevel.ToLowerInvariant()) }
-
-    foreach ($level in $levels) {
-        Write-Host "  Querying risk level '$level'..." -ForegroundColor Gray
-        $signIns = @(Get-MgAuditLogSignIn -Filter "$baseFilter and riskLevelDuringSignIn eq $(ConvertTo-M365ODataLiteral $level)" -All -ErrorAction Stop)
-
-        foreach ($signIn in $signIns) {
-            switch ($level) {
-                'high'   { $highRiskCount++ }
-                'medium' { $mediumRiskCount++ }
-                'low'    { $lowRiskCount++ }
-            }
-
-            $loc = Get-M365PropValue $signIn 'Location'
-            $city = [string](Get-M365PropValue $loc 'City')
-            $country = [string](Get-M365PropValue $loc 'CountryOrRegion')
-            $location = (@($city, $country) | Where-Object { $_ }) -join ', '
-
-            $eventTypes = @(Get-M365PropValue $signIn 'RiskEventTypesV2')
-            if (@($eventTypes | Where-Object { $_ }).Count -eq 0) { $eventTypes = @(Get-M365PropValue $signIn 'RiskEventTypes') }
-
-            $results.Add([PSCustomObject]@{
-                UserPrincipalName   = Get-M365PropValue $signIn 'UserPrincipalName'
-                UserDisplayName     = Get-M365PropValue $signIn 'UserDisplayName'
-                RiskLevel           = Get-M365PropValue $signIn 'RiskLevelDuringSignIn'
-                RiskLevelAggregated = Get-M365PropValue $signIn 'RiskLevelAggregated'
-                RiskState           = Get-M365PropValue $signIn 'RiskState'
-                RiskDetail          = Get-M365PropValue $signIn 'RiskDetail'
-                RiskEventTypes      = (@($eventTypes | Where-Object { $_ }) -join ', ')
-                CreatedDateTime     = Get-M365PropValue $signIn 'CreatedDateTime'
-                AppDisplayName      = Get-M365PropValue $signIn 'AppDisplayName'
-                IPAddress           = Get-M365PropValue $signIn 'IPAddress'
-                Location            = $location
-                IsInteractive       = Get-M365PropValue $signIn 'IsInteractive'
-                CorrelationId       = Get-M365PropValue $signIn 'CorrelationId'
-                UserId              = Get-M365PropValue $signIn 'UserId'
-            })
-        }
-    }
-
-    $results = @($results | Sort-Object CreatedDateTime -Descending)
+    $report = Get-M365RiskySignIn -StartDate $StartDate -EndDate $EndDate -RiskLevel $RiskLevel -UserPrincipalName $UserPrincipalName
 }
 catch {
     Write-Host "Error retrieving risky sign-ins: $($_.Exception.Message)" -ForegroundColor Red
@@ -212,6 +149,10 @@ catch {
 }
 
 # Export and display results
+$results = $report.Rows
+$highRiskCount = $report.Summary.High
+$mediumRiskCount = $report.Summary.Medium
+$lowRiskCount = $report.Summary.Low
 if ($results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Risky Sign-Ins Report Summary:" -ForegroundColor Green
@@ -256,17 +197,12 @@ if ($results.Count -gt 0) {
         @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Düşük risk'; Value=$lowRiskCount; Tone='info' }
     )
-    $riskNotes = @(
-        'Yüksek riskli girişleri hemen inceleyin; ele geçirilmiş hesapları araştırın.',
-        'Kaynak: Entra ID oturum açma günlüğü (v1.0, yalnızca etkileşimli kullanıcı girişleri). Saklama süresi lisansa bağlıdır.'
-    )
-    if ($highRiskCount -gt 0) { $riskNotes += "Bu raporda $highRiskCount yüksek riskli giriş var." }
 
     $null = Export-M365Report -Data $results `
         -Title 'Microsoft 365 Riskli Oturum Açmalar Raporu' `
         -Subtitle "Entra ID Identity Protection — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Riskli_Girisler' `
-        -Columns $riskCols -Summary $riskSummary -Notes $riskNotes `
+        -Columns $riskCols -Summary $riskSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ RiskLevel = @{ 'high' = 'bad'; 'medium' = 'warn'; 'low' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

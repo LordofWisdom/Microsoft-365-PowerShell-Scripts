@@ -35,7 +35,7 @@ Bildirime şunları ekleyin:
 
 ## Kapsam
 
-Bu depodaki kod kapsamdadır: numaralı scriptler (`00`–`75`), ortak katman (`_Common/M365-ReportOutput.ps1`), testler ve CI iş akışı. Örnek konular:
+Bu depodaki kod kapsamdadır: numaralı scriptler (`00`–`75`), ortak katman ve modül (`src/M365Reports`, `_Common/M365-ReportOutput.ps1`), testler ve CI iş akışı. Örnek konular:
 
 - Rapor veya ayar dosyasının yanlış kişiye açık bir konuma yazılması, kimlik bilgisinin (ör. NTLM) istenmeden bir sunucuya gönderilmesi.
 - Kullanıcı girdisinin bir sorgu filtresinin kapsamını değiştirebilmesi.
