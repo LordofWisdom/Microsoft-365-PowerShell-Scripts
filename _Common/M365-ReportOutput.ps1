@@ -21,6 +21,8 @@ OZELLIKLER:
   * Rapor koruma (IP-15): HTML/XLSX basliginda siniflandirma (env: M365_REPORT_CLASSIFICATION);
     C:\IT-Raporlar yeni olusturulursa yalnizca calistiran hesap + Administrators + SYSTEM erisir;
     rapor OneDrive ile esitlenen veya genis erisimli bir klasore yazilirsa konsolda ve raporda uyari.
+  * Ayarlar (son klasor, NAS yolu) calistiran hesabin %APPDATA%\M365Reports\ayarlar.json dosyasinda (IP-22).
+    env: M365_REPORT_ALLOWED_UNC_HOSTS ayarlanirsa yalnizca listedeki UNC sunucularina yazilir.
 ====================================================================================
 #>
 
@@ -29,28 +31,78 @@ OZELLIKLER:
 try { Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem -ErrorAction Stop } catch { Write-Verbose "(dosya yukleme): yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
 $script:M365InvariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
-$script:M365SettingsDir  = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'M365Reports'
-$script:M365SettingsFile = Join-Path $script:M365SettingsDir 'ayarlar.json'
+# Faz 5.4 (IP-22 / SA-06): ayarlar calistiran hesabin %APPDATA% klasorunde tutulur.
+# Eski makine geneli %ProgramData%\M365Reports\ayarlar.json dosyasini standart kullanicilar onceden
+# olusturabildigi icin (yol zehirleme, NTLM sizintisi) artik HIC okunmaz; yalnizca varligi bildirilir.
+$script:M365SettingsDir  = $null
+$script:M365SettingsFile = $null
+if ([Environment]::GetFolderPath('ApplicationData')) {
+    $script:M365SettingsDir  = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'M365Reports'
+    $script:M365SettingsFile = Join-Path $script:M365SettingsDir 'ayarlar.json'
+}
+$script:M365LegacySettingsFile = $null
+if ([Environment]::GetFolderPath('CommonApplicationData')) {
+    $script:M365LegacySettingsFile = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'M365Reports\ayarlar.json'
+}
 
 # --------------------------------------------------------------------------------
 # Ayarlar (son kullanılan klasör, kayitli NAS yolu)
 # --------------------------------------------------------------------------------
+function Test-M365SettingPathFormat {
+    # Ayar dosyasindan okunan yol: NAS icin \\sunucu\paylasim, digerleri icin X:\... ya da UNC.
+    param([string]$Path, [switch]$UncOnly)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    if ($Path.IndexOfAny([System.IO.Path]::GetInvalidPathChars()) -ge 0) { return $false }
+    $isUnc = $Path -match '^\\\\[^\\/?.][^\\/]*\\[^\\/]+'
+    if ($UncOnly) { return $isUnc }
+    return ($isUnc -or ($Path -match '^[A-Za-z]:\\'))
+}
+
 function Get-M365ReportSettings {
     $s = @{ LastDirectory = ''; NasPath = '' }
+    if (-not $script:M365SettingsFile) { return $s }
     try {
         if (Test-Path -LiteralPath $script:M365SettingsFile) {
             $j = Get-Content -LiteralPath $script:M365SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($k in @('LastDirectory', 'NasPath')) {
                 $p = $j.PSObject.Properties[$k]
-                if ($p -and $p.Value) { $s[$k] = [string]$p.Value }
+                if (-not ($p -and $p.Value)) { continue }
+                $v = [string]$p.Value
+                if (Test-M365SettingPathFormat -Path $v -UncOnly:($k -eq 'NasPath')) { $s[$k] = $v }
+                else { Write-Host "  Uyarı: ayar dosyasındaki '$k' değeri geçersiz biçimde, yok sayıldı ($($script:M365SettingsFile))." -ForegroundColor Yellow }
             }
         }
     } catch { Write-Verbose "Get-M365ReportSettings: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     return $s
 }
 
+# UNC hedefinin sunucu adi (\\sunucu\..., //sunucu/..., \\?\UNC\sunucu\...). Yerel yolda $null.
+function Get-M365UncHost {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $p = $Path.Trim().Replace('/', '\')
+    if ($p -match '^\\\\[?.]\\UNC\\([^\\]+)') { return $Matches[1] }
+    if ($p -match '^\\\\[?.]\\[A-Za-z]:') { return $null }
+    if ($p -match '^\\\\[?.]\\([^\\]+)') { return $Matches[1] }
+    if ($p -match '^\\\\([^\\]+)') { return $Matches[1] }
+    return $null
+}
+
+# env M365_REPORT_ALLOWED_UNC_HOSTS (virgul / noktali virgul / bosluk ile ayrilmis sunucu adlari)
+# ayarlanmissa yalnizca listedeki sunuculara yazilir; ayarlanmamissa davranis degismez.
+function Test-M365UncHostAllowed {
+    param([string]$Path)
+    $h = Get-M365UncHost $Path
+    if (-not $h) { return $true }
+    $raw = $env:M365_REPORT_ALLOWED_UNC_HOSTS
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $true }
+    $allowed = @($raw -split '[,;\s]+' | ForEach-Object { $_.Trim().TrimStart('\', '/').ToLowerInvariant() } | Where-Object { $_ })
+    return ($allowed -contains $h.ToLowerInvariant())
+}
+
 function Save-M365ReportSettings {
     param([hashtable]$Settings)
+    if (-not $script:M365SettingsFile) { return }
     try {
         if (-not (Test-Path -LiteralPath $script:M365SettingsDir)) {
             $null = New-Item -ItemType Directory -Path $script:M365SettingsDir -Force
@@ -514,6 +566,10 @@ function Resolve-M365OutputDirectory {
     $explicit = if ($OutputDirectory) { $OutputDirectory } elseif ($env:M365_REPORT_DIR) { $env:M365_REPORT_DIR } else { '' }
     if ($explicit) {
         $explicit = [Environment]::ExpandEnvironmentVariables($explicit)
+        if (-not (Test-M365UncHostAllowed $explicit)) {
+            Write-Host "  Uyarı: '$explicit' sunucusu M365_REPORT_ALLOWED_UNC_HOSTS listesinde değil; bağlantı açılmadı. Masaüstü kullanılacak." -ForegroundColor Yellow
+            return [pscustomobject]@{ Path = $desktop; User = $user }
+        }
         Initialize-M365ReportDirectory -Path $explicit
         if (Test-M365WritableDirectory $explicit) { return [pscustomobject]@{ Path = $explicit; User = $user } }
         Write-Host "  Uyarı: '$explicit' konumuna yazılamadı. Masaüstü kullanılacak." -ForegroundColor Yellow
@@ -522,6 +578,12 @@ function Resolve-M365OutputDirectory {
 
     $interactive = [Environment]::UserInteractive -and -not $NoPrompt
     if (-not $interactive) { return [pscustomobject]@{ Path = $desktop; User = $user } }
+
+    # Faz 5.4 (SA-06): eski ortak ayar dosyasi artik okunmuyor; yeni dosya olusana kadar bir kez bildir.
+    if ($script:M365LegacySettingsFile -and (Test-Path -LiteralPath $script:M365LegacySettingsFile) -and
+        -not ($script:M365SettingsFile -and (Test-Path -LiteralPath $script:M365SettingsFile))) {
+        Write-Host "  Not: Eski ortak ayar dosyası ($($script:M365LegacySettingsFile)) güvenlik nedeniyle artık okunmuyor; son kullanılan klasör ve NAS yolu bir kez yeniden seçilmeli. Eski dosyayı elle silebilirsiniz." -ForegroundColor Yellow
+    }
 
     $items = New-Object System.Collections.ArrayList
     $null = $items.Add(@{ Key = '1'; Label = "Masaüstü  ($($user.Name))  [varsayılan]"; Path = $desktop })
@@ -550,6 +612,7 @@ function Resolve-M365OutputDirectory {
     if (-not $pick) { Write-Host '  Geçersiz seçim, Masaüstü kullanılacak.' -ForegroundColor Yellow; $pick = $items[0] }
 
     $target = $pick.Path
+    $savedNasPath = $settings.NasPath
     if ($pick.ContainsKey('User') -and $pick.User) { $user = $pick.User }
     if ($target -eq 'NAS') {
         if ($settings.NasPath) {
@@ -565,6 +628,11 @@ function Resolve-M365OutputDirectory {
     }
 
     if ($target) { $target = [Environment]::ExpandEnvironmentVariables($target) }
+    if (-not (Test-M365UncHostAllowed $target)) {
+        Write-Host "  Uyarı: '$target' sunucusu M365_REPORT_ALLOWED_UNC_HOSTS listesinde değil; bağlantı açılmadı. Masaüstü kullanılacak." -ForegroundColor Yellow
+        $settings.NasPath = $savedNasPath
+        $target = $desktop
+    }
     Initialize-M365ReportDirectory -Path $target
     if (-not (Test-M365WritableDirectory $target)) {
         Write-Host "  Uyarı: '$target' konumuna yazılamadı (yol/izin kontrol edin). Masaüstü kullanılacak." -ForegroundColor Yellow

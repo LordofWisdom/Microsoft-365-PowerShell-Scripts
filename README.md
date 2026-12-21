@@ -116,7 +116,7 @@ Dosya adları Türkçe karakter içermeyecek biçimde üretilir (örneğin `M365
 
 Kayıt konumu şu sırayla belirlenir: `-OutputDirectory` parametresi, `M365_REPORT_DIR` ortam değişkeni, `-NoPrompt` verilmişse Masaüstü, aksi halde etkileşimli menü. Masaüstü yolu **scripti çalıştıran hesabın** profilinden çözümlenir; OneDrive'a taşınmış Masaüstü klasörleri de desteklenir. Script "farklı kullanıcı olarak çalıştır" ile başka bir kimlikle başlatıldıysa, aynı Windows oturumundaki kullanıcının Masaüstü etkileşimli menüde ayrı bir seçenek olarak sunulur. Etkileşimsiz kullanımda bu davranış yalnızca `M365_REPORT_DIR` ya da `M365_DELIVER_TO_INTERACTIVE_USER=1` ortam değişkeniyle açıkça seçilebilir. Raporlar hassas kiracı verisi içerdiği için başka Windows oturumlarındaki kullanıcıların (RDS, konsol) profillerine hiçbir durumda yazılmaz.
 
-Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür. Son kullanılan klasör `%ProgramData%\M365Reports\ayarlar.json` dosyasında saklanır.
+Yazılamayan bir konum seçilirse uyarı verilir ve Masaüstüne dönülür. Son kullanılan klasör ve NAS yolu, scripti çalıştıran hesabın `%APPDATA%\M365Reports\ayarlar.json` dosyasında saklanır (başka kullanıcılar okuyamaz, değiştiremez). Eski sürümlerin kullandığı ortak `%ProgramData%\M365Reports\ayarlar.json` dosyası güvenlik nedeniyle artık okunmaz; menü bunu bir kez bildirir, dosyayı elle silebilirsiniz. Kurum yalnızca belirli dosya sunucularına yazılmasını istiyorsa `M365_REPORT_ALLOWED_UNC_HOSTS` ortam değişkenine sunucu adlarını virgülle ayırarak yazın (ör. `nas01,nas02.contoso.com`): listede olmayan bir `\\sunucu\paylaşım` hedefine bağlantı açılmaz, rapor Masaüstüne yazılır. Değişken ayarlanmamışsa her UNC yolu kullanılabilir. Eşlenmiş ağ sürücüleri (`Z:`) bu denetimin dışındadır.
 
 ### Raporlar hassastır
 
@@ -421,6 +421,12 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 03, 04, 06, 12, 23, 34 | `-UserPrincipalName` biçimi denetlenmiyordu. | `kullanici@alan.adi` biçiminde değilse script bağlanmadan 1 ile durur. Kesme işareti ve `#EXT#` gibi geçerli karakterler kabul edilir. |
 | 06 | `-UserPrincipalName` ile SharePoint'e `Owner` ve `Template` birlikte gönderiliyordu; Learn'e göre `Template` yalnızca tek başına kullanılabilir. | Sunucuya yalnızca `Template` gider, sahip PowerShell'de eşleştirilir. Tek kullanıcı için de tüm OneDrive listesi okunur (büyük kiracıda daha yavaş). |
 | 06, 13, 20, 32, 51, 52, 53, 54, 56, 69 | Gün parametrelerinde (`-InactiveDays`, `-DaysBack`, `-ExpiringInDays`) 0 veya negatif değer sessizce boş ya da yanlış rapor üretiyordu. | Geçerli aralık 1–3650 (`-ExpiringInDays` için 0–3650; 0 yalnızca süresi dolmuşları gösterir). Aralık dışı değer çalıştırma başında reddedilir. |
+
+**Faz 5, ayar dosyası (IP-22, SA-06):**
+
+| Konum | Sorun | Durum |
+|---|---|---|
+| Ortak katman | Son kullanılan klasör ve NAS yolu makine genelindeki `%ProgramData%\M365Reports\ayarlar.json` dosyasındaydı. Windows varsayılanında standart kullanıcılar bu klasörü yöneticiden önce oluşturup değerleri kendi sunucularına (`\\saldirgan\pay`) yönlendirebilir; menüde Enter'a basan yöneticinin NTLM kimlik bilgisi bu sunucuya gidebilir, rapor oraya yazılabilirdi. | Ayarlar çalıştıran hesabın `%APPDATA%\M365Reports` klasöründe. Eski dosya okunmaz. Okunan değerler biçim denetiminden geçer (NAS yolu `\\sunucu\paylaşım` olmalı). İsteğe bağlı `M365_REPORT_ALLOWED_UNC_HOSTS` listesi. Bir kerelik etki: son kullanılan klasör ve NAS yolu yeniden seçilmeli. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

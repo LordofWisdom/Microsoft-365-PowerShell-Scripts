@@ -37,7 +37,7 @@ kullanıcı kimliğiyle çalıştırılsa bile) okunabilir **HTML** ve **Excel (
 | `Close-M365Session` | Varsayılan olarak bağlı **bırakır**; yalnızca `-Disconnect` ile kapatır (Graph, Exchange, Power Platform, Power BI). |
 | `Resolve-M365OutputDirectory` | Öncelik: `-OutputDirectory` → env `M365_REPORT_DIR` → (`-NoPrompt`/etkileşimsiz ise Masaüstü) → menü. |
 | Menü kısayolları | 1 Masaüstü (varsayılan) · 2 Belgeler · 3 İndirilenler · 4 `C:\IT-Raporlar` · 5 NAS/UNC (kaydedilir) · 6 Özel yol · 7 Son kullanılan |
-| Ayar dosyası | `%ProgramData%\M365Reports\ayarlar.json` (son klasör, NAS yolu) |
+| Ayar dosyası | `%APPDATA%\M365Reports\ayarlar.json` (son klasör, NAS yolu; çalıştıran hesaba özel). Eski `%ProgramData%` dosyası okunmaz (IP-22). env `M365_REPORT_ALLOWED_UNC_HOSTS`: izinli UNC sunucuları. |
 
 Yazılamayan konumda uyarı verir ve Masaüstüne düşer.
 
