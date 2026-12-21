@@ -98,7 +98,9 @@ try {
         if ($IssueType -ne "All" -and $issueClassification -ne $IssueType) { continue }
 
         $issueStatus = [string](Get-M365PropValue $issue 'status')
-        $isResolved = ($issueStatus -in @('serviceRestored','resolved','falsePositive'))
+        # Learn serviceHealthIssue: isResolved. Alan yoksa durumdan cikarilir.
+        $resolvedRaw = Get-M365PropValue $issue 'isResolved'
+        $isResolved = if ($null -ne $resolvedRaw) { [bool]$resolvedRaw } else { $issueStatus -in @('serviceRestored','postIncidentReviewPublished','resolved','falsePositive') }
         if ($Status -eq "Active" -and $isResolved) { continue }
         if ($Status -eq "Resolved" -and -not $isResolved) { continue }
 

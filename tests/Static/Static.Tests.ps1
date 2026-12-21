@@ -151,6 +151,23 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         }
         @($bad) | Should -BeNullOrEmpty
     }
+    It '<Name> yalnizca Graph v1.0''da var olan uclari cagirir (D-034)' -ForEach @($script:ReportCode | Where-Object { [System.IO.File]::ReadAllText($_.Path) -match 'graph\.microsoft\.com/v1\.0/' }) {
+        if (-not (Get-Command Find-MgGraphCommand -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because 'Microsoft.Graph.Authentication kurulu degil'; return }
+        # SDK metadata'sinda bu yolla bulunmayan, Learn v1.0 belgesinde olan uclar
+        $documented = @('/communications/callRecords', '/oauth2PermissionGrants', '/reports/getOneDriveUsageStorage')
+        $text = [System.IO.File]::ReadAllText($Path)
+        $uris = foreach ($m in [regex]::Matches($text, 'graph\.microsoft\.com/v1\.0(/[^"''?\s]+)')) { $m.Groups[1].Value -replace '\$\([^)]*\)', '{id}' -replace '\$\w+', '{id}' -replace '\(period=.*$', '' }
+        # 33: $graphBase/$Kind
+        $uris = @($uris) + @([regex]::Matches($text, "-Kind '(\w+)'") | ForEach-Object { "/deviceAppManagement/$($_.Groups[1].Value)" })
+        $bad = foreach ($u in ($uris | Sort-Object -Unique)) {
+            if ($documented -contains $u) { continue }
+            $found = $null
+            try { $found = @(Find-MgGraphCommand -Uri $u -ApiVersion v1.0 -ErrorAction Stop) } catch { $found = $null }
+            if (-not $found) { try { $found = @(Find-MgGraphCommand -Uri "$u(period='{period}')" -ApiVersion v1.0 -ErrorAction Stop) } catch { $found = $null } }
+            if (-not $found) { $u }
+        }
+        @($bad) | Should -BeNullOrEmpty
+    }
     It '<Name> Get-MgUser icin -Property verir (D-033)' -ForEach @($script:ReportCode | Where-Object { [System.IO.File]::ReadAllText($_.Path) -match 'Get-MgUser\b' }) {
         # Learn user-list: $select yoksa AccountEnabled, onPremises*, CreatedDateTime vb. bos doner.
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
