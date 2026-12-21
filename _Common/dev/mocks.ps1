@@ -1044,9 +1044,9 @@ function Disconnect-MicrosoftTeams { param($ErrorAction) }
 function Get-Team {
     param($DisplayName, $User, $Visibility, $Archived, $ErrorAction)
     @(
-        [pscustomobject]@{ GroupId = 'team-1'; DisplayName = 'Satış Ekibi'; Description = 'Satış ekibi iş birliği'; Visibility = 'Private'; Archived = $false; MailNickName = 'satis'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-300) },
-        [pscustomobject]@{ GroupId = 'team-2'; DisplayName = 'Arşiv Proje'; Description = 'Tamamlanmış proje'; Visibility = 'Private'; Archived = $true; MailNickName = 'arsiv'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-500) },
-        [pscustomobject]@{ GroupId = 'team-3'; DisplayName = 'Sahipsiz Ekip'; Description = 'Sahibi ayrılmış'; Visibility = 'Public'; Archived = $false; MailNickName = 'sahipsiz'; Classification = $null; CreatedDateTime = (Get-Date).AddDays(-200) }
+        [pscustomobject]@{ GroupId = 'team-1'; DisplayName = 'Satış Ekibi'; Description = 'Satış ekibi iş birliği'; Visibility = 'Private'; Archived = $false; MailNickName = 'satis'; Classification = $null },
+        [pscustomobject]@{ GroupId = 'team-2'; DisplayName = 'Arşiv Proje'; Description = 'Tamamlanmış proje'; Visibility = 'Private'; Archived = $true; MailNickName = 'arsiv'; Classification = $null },
+        [pscustomobject]@{ GroupId = 'team-3'; DisplayName = 'Sahipsiz Ekip'; Description = 'Sahibi ayrılmış'; Visibility = 'Public'; Archived = $false; MailNickName = 'sahipsiz'; Classification = $null }
     )
 }
 function Get-TeamChannel {
@@ -1103,9 +1103,9 @@ function Get-CsTeamsCallingPolicy {
 function Get-TeamsApp {
     param($Id, $ExternalId, $ErrorAction)
     @(
-        [pscustomobject]@{ Id = 'app-t1'; ExternalId = 'ext-org-1'; DisplayName = 'Kurumsal İntranet'; DistributionMethod = 'organization'; Version = '2.1.0'; CreatedBy = 'admin@contoso.com'; AppDefinitions = @([pscustomobject]@{ Description = 'Şirket içi portal uygulaması'; Version = '2.1.0' }) },
-        [pscustomobject]@{ Id = 'app-t2'; ExternalId = 'ext-store-1'; DisplayName = 'Proje Yönetimi'; DistributionMethod = 'store'; Version = '4.0.2'; CreatedBy = 'Microsoft'; AppDefinitions = @([pscustomobject]@{ Description = 'Üçüncü taraf mağaza uygulaması'; Version = '4.0.2' }) },
-        [pscustomobject]@{ Id = 'app-t3'; ExternalId = 'ext-side-1'; DisplayName = 'Deneme Botu'; DistributionMethod = 'sideloaded'; Version = '0.9.0'; CreatedBy = 'gelistirici@contoso.com'; AppDefinitions = @([pscustomobject]@{ Description = 'Test amaçlı yandan yüklenen uygulama'; Version = '0.9.0' }) }
+        [pscustomobject]@{ Id = 'app-t1'; DisplayName = 'Kurumsal İntranet'; DistributionMethod = 'organization' },
+        [pscustomobject]@{ Id = 'app-t2'; DisplayName = 'Proje Yönetimi'; DistributionMethod = 'global' },
+        [pscustomobject]@{ Id = 'app-t3'; DisplayName = 'Deneme Botu'; DistributionMethod = 'sideloaded' }
     )
 }
 function Get-CsOnlineUser {
@@ -1113,24 +1113,24 @@ function Get-CsOnlineUser {
     @(
         [pscustomobject]@{
             UserPrincipalName = 'ayse@contoso.com'; DisplayName = 'Ayşe Yılmaz'; Department = 'Satış'
-            EnterpriseVoiceEnabled = $true; HostedVoiceMail = $true; LineURI = 'tel:+901234567890'
-            TelephoneNumber = '+90 123 456 78 90'; OnlineVoiceRoutingPolicy = 'Global'
-            TeamsCallingPolicy = 'Global'; DialPlan = 'TR-DialPlan'; TenantDialPlan = $null
-            ObjectId = '11111111-2222-3333-4444-555555555551'
+            EnterpriseVoiceEnabled = $true; LineURI = 'tel:+901234567890'
+            TelephoneNumbers = @([pscustomobject]@{ TelephoneNumber = '+901234567890'; AssignmentCategory = 'Primary' })
+            OnlineVoiceRoutingPolicy = [pscustomobject]@{ Name = 'TR-Yonlendirme'; Authority = 'Tenant' }; TeamsCallingPolicy = $null; TenantDialPlan = [pscustomobject]@{ Name = 'TR-DialPlan'; Authority = 'Tenant' }
+            Identity = '11111111-2222-3333-4444-555555555551'
         },
         [pscustomobject]@{
             UserPrincipalName = 'mehmet@contoso.com'; DisplayName = 'Mehmet Demir'; Department = 'BT'
-            EnterpriseVoiceEnabled = $false; HostedVoiceMail = $true; LineURI = ''
-            TelephoneNumber = ''; OnlineVoiceRoutingPolicy = $null
-            TeamsCallingPolicy = 'Tag:SadeceToplanti'; DialPlan = $null; TenantDialPlan = $null
-            ObjectId = '11111111-2222-3333-4444-555555555552'
+            EnterpriseVoiceEnabled = $false; LineURI = ''
+            TelephoneNumbers = @([pscustomobject]@{ TelephoneNumber = '+902120000000'; AssignmentCategory = 'Private' })
+            OnlineVoiceRoutingPolicy = $null; TeamsCallingPolicy = [pscustomobject]@{ Name = 'SadeceToplanti'; Authority = 'Tenant' }; TenantDialPlan = $null
+            Identity = '11111111-2222-3333-4444-555555555552'
         },
         [pscustomobject]@{
             UserPrincipalName = 'admin@contoso.com'; DisplayName = 'Admin'; Department = 'BT'
-            EnterpriseVoiceEnabled = $false; HostedVoiceMail = $false; LineURI = ''
-            TelephoneNumber = ''; OnlineVoiceRoutingPolicy = $null
-            TeamsCallingPolicy = 'Global'; DialPlan = $null; TenantDialPlan = $null
-            ObjectId = '11111111-2222-3333-4444-555555555553'
+            EnterpriseVoiceEnabled = $false; LineURI = ''
+            TelephoneNumbers = @(); OnlineVoiceRoutingPolicy = $null
+            TeamsCallingPolicy = $null; TenantDialPlan = $null
+            Identity = '11111111-2222-3333-4444-555555555553'
         }
     )
 }

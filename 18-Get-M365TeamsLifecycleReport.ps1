@@ -133,14 +133,6 @@ try {
             # Get channel count
             $channelCount = if ($channelsFailed) { $null } else { $teamChannels.Count }
 
-            # Calculate team age
-            $createdRaw = Get-M365PropValue $team 'CreatedDateTime'
-            $teamAgeDays = if ($createdRaw) {
-                (New-TimeSpan -Start $createdRaw -End (Get-Date)).Days
-            } else {
-                "Unknown"
-            }
-
             $results += [PSCustomObject]@{
                 TeamName = Get-M365PropValue $team 'DisplayName'
                 Description = Get-M365PropValue $team 'Description'
@@ -152,8 +144,6 @@ try {
                 GuestCount = $guestCount
                 TotalUsers = $totalUsers
                 ChannelCount = $channelCount
-                CreatedDateTime = $createdRaw
-                TeamAgeDays = $teamAgeDays
                 MailNickName = Get-M365PropValue $team 'MailNickName'
                 Classification = Get-M365PropValue $team 'Classification'
                 GroupId = $groupId
@@ -176,8 +166,6 @@ catch {
 # Export and display results
 if ($results.Count -gt 0) {
     $avgSize = [math]::Round((($results | Measure-Object -Property TotalUsers -Average).Average), 2)
-    $ageValues = @($results | Where-Object { $_.TeamAgeDays -ne 'Unknown' } | ForEach-Object { [double]$_.TeamAgeDays })
-    $avgAge = if ($ageValues.Count -gt 0) { [math]::Round(($ageValues | Measure-Object -Average).Average, 0) } else { 0 }
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Teams Lifecycle Summary:" -ForegroundColor Green
@@ -186,7 +174,6 @@ if ($results.Count -gt 0) {
     Write-Host "  Archived Teams: $archivedCount" -ForegroundColor Yellow
     Write-Host "  Orphaned Teams (No Owners): $orphanedCount" -ForegroundColor Red
     Write-Host "  Average Team Size: $avgSize users" -ForegroundColor White
-    Write-Host "  Average Team Age: $avgAge days" -ForegroundColor White
 
     if ($orphanedCount -gt 0) {
         Write-Host "`nWARNING: $orphanedCount orphaned team(s) detected without owners!" -ForegroundColor Red
@@ -203,8 +190,6 @@ if ($results.Count -gt 0) {
         @{ Name='GuestCount'; Label='Konuk sayısı' },
         @{ Name='TotalUsers'; Label='Toplam kullanıcı' },
         @{ Name='ChannelCount'; Label='Kanal sayısı' },
-        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
-        @{ Name='TeamAgeDays'; Label='Ekip yaşı (gün)' },
         @{ Name='MailNickName'; Label='Posta takma adı' },
         @{ Name='Classification'; Label='Sınıflandırma' },
         @{ Name='GroupId'; Label='Grup kimliği' },
@@ -218,7 +203,7 @@ if ($results.Count -gt 0) {
     )
     $teamNotes = @(
         'Sahipsiz ekiplere en kısa sürede sahip atayın; arşivlenmiş ekipleri kullanım durumuna göre gözden geçirin.',
-        'Ekip yaşı yalnızca oluşturulma tarihi erişilebilen ekipler için hesaplanır.'
+        'Get-Team oluşturulma tarihini döndürmez; ekiplerin oluşturulma tarihi 05 (grup raporu) çıktısındadır.'
     )
 
     $null = Export-M365Report -Data $results `
