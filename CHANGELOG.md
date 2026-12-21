@@ -5,6 +5,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ## [Yayımlanmadı]
 
 ### Eklenenler
+- `requirements.psd1` (IP-11, SA-05): gerekli 14 modülün sabit sürümleri. Statik testler listenin scriptlerin bildirdiği modüllerle ve `00` ile aynı olduğunu, tüm Graph modüllerinin aynı sürümde olduğunu denetler.
 - `SECURITY.md` (Faz 5.5, IP-26): güvenlik açıkları GitHub gizli bildirim ("Report a vulnerability") ile bildirilir; destek yalnızca `main`'in son hali; 7 gün içinde alındı yanıtı, düzeltme için en iyi çaba; Microsoft hizmet ve modül açıkları MSRC'ye. README katkı bölümü bu belgeye yönlendirir; "Bilinen Sınırlamalar"a kod imzalamanın henüz olmadığı eklendi. Statik test belgenin bölümlerini, bağlantılarını ve e-posta adresi içermediğini denetler.
 - Ayar dosyası kullanıcı profilinde (Faz 5.4, IP-22, SA-06): son kullanılan klasör ve NAS yolu artık `%APPDATA%\M365Reports\ayarlar.json` dosyasında. Standart kullanıcıların önceden oluşturabildiği eski `%ProgramData%\M365Reports\ayarlar.json` okunmaz (menü bir kez bildirir; değerler bir kez yeniden seçilmeli). Okunan yollar biçim denetiminden geçer. İsteğe bağlı `M365_REPORT_ALLOWED_UNC_HOSTS`: ayarlanırsa listede olmayan UNC sunucusuna bağlantı açılmaz, rapor Masaüstüne yazılır.
 - Girdi doğrulama ve filtre kaçışı (Faz 5.3, IP-21, SA-11): ortak katmana `ConvertTo-M365ODataLiteral`, `ConvertTo-M365OPathLiteral` ve `Assert-M365UserPrincipalName`. 02, 03, 04, 05, 09, 12, 14, 23 ve 34 filtre değerlerini kaçışlı yazar; 03, 04, 06, 12, 23 ve 34 `-UserPrincipalName` biçimini denetler. 06 OneDrive sahibini istemcide eşleştirir (Learn: `Template` filtresi başka özellikle birleştirilemez). 10 scriptteki gün parametrelerine `ValidateRange` eklendi (0 ve negatif değerler artık reddedilir). Statik test filtre metninde kaçışsız değişkeni yasaklar.
@@ -32,6 +33,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katmandaki 27 boş `catch` bloğu `Write-Verbose` ile neyin yoksayıldığını yazar (davranış aynı).
 
 ### Değişenler
+- **Davranış değişikliği (IP-11, SA-05):** rapor scriptleri eksik modülü artık kendiliğinden kurmaz, 1 ile durur. Eski davranış için `M365_AUTO_INSTALL_MODULES=1` (yalnızca sabit sürüm). Farklı sürüm kuruluysa uyarı yazılır.
+- 00: sabit sürümleri kurar (`-UpdateExisting` artık son sürümü değil sabit sürümü kurar ve başarısız olursa 1 döner); `-AllowClobber` kaldırıldı; kullanılmayan beş modül çıktı, `Microsoft.Graph.Applications` eklendi.
 - Graph izinleri daraltıldı (Faz 5.2, IP-12, Learn'e göre): 01, 02, 22, 72 `Directory.Read.All` / `Organization.Read.All` yerine `LicenseAssignment.Read.All`; 15, 32, 40, 52, 63'ten `Directory.Read.All` kaldırıldı. 11, 13, 14, 49, 54, 60, 69 gerekçesiyle `Directory.Read.All` istemeye devam ediyor (bkz. `docs/permissions.md`). Yeni izinler için yönetici onayı yeniden istenebilir.
 - 75: sonuçlar döngüde `+=` yerine tek geçişte toplanır (büyük kiracıda O(n²) yavaşlık, TA-08). Rapor notları 36 saatlik gecikmeyi ve devre dışı / geçici silinmiş hesapların listelenmediğini belirtir.
 - 09 `-ReportDays`, 18 `-InactiveDays`, 55 `-Status` / `-DetailedOutput`, 56 `-DetailedAnalytics` / `-TopUsers`, 57 `-DetailedBreakdown`: hiçbir zaman etkileri yoktu; artık verilirse uyarı ve rapor notu çıkar. Parametreler kaldırılmadı.
@@ -43,6 +46,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Ortak katman: `Get-M365GraphAll -Headers` (ör. `Prefer: include-unknown-enum-members`).
 
 ### Düzeltilenler
+- 14: kullandığı `Microsoft.Graph.Groups` modülünü denetlemiyordu.
+- 00: beklenmeyen bir hata olduğunda "All modules installed successfully" yazıp 0 dönüyordu; artık 1 döner.
 - README içindekiler tablosundaki "Kimlik Doğrulama ve İzinler" bağlantısı GitHub'da çalışmıyordu. GitHub `İ` harfini çapada `i` + birleşen nokta (U+0307) olarak yazar; bağlantı buna göre düzeltildi. Statik test README'deki tüm iç bağlantıları denetler.
 - 08 (Faz 5.2d): `-RecordType` değerleri Learn'deki kayıt türü adlarına eşleniyor; `Exchange` (`ExchangeAdmin`, `ExchangeItem`, `ExchangeItemGroup`), `Skype` (`SkypeForBusinessCmdlets`, `…PSTNUsage`, `…UsersBlocked`) ve `SecurityComplianceCenter` (`SecurityComplianceCenterEOPCmdlet`) önceden geçersiz ad olarak gönderiliyor, arama hata veriyordu. Birden çok türe denk gelen değerde her tür ayrı aranıp birleştiriliyor. `Yammer` için cmdlet'in kabul ettiği ad doğrulanamadığından açık bir hatayla duruluyor. Parametre değerleri değişmedi.
 - 25 (Faz 5.2c): yönetici işlem listesi Learn'deki Entra adlarını kullanıyor ("Update user.", "Add user.", "Delete user.", "Reset user password.", "Remove member from role." vb.); önceki `Set-MsolUser` hiçbir denetim kaydıyla eşleşmezdi. `-Workload Exchange` / `Teams` artık geçerli kayıt türleriyle (`ExchangeAdmin`, `MicrosoftTeams`) arıyor; önceden geçersiz `RecordType` gönderildiği için arama hata verirdi. Yönetici kaydı `UserType = 2` ile tanınıyor; önceki `"Admin"` metin karşılaştırması hiçbir kayıtta tutmuyordu. Sahte veri gerçek biçime (sayısal `UserType`) çevrildi ve geçersiz `RecordType`'ı reddediyor.

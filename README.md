@@ -44,7 +44,9 @@ Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya be
   - **Microsoft Teams** (`MicrosoftTeams`), **SharePoint Online** (`Microsoft.Online.SharePoint.PowerShell`), **Power BI** (`MicrosoftPowerBIMgmt`), **Power Platform** (`Microsoft.PowerApps.Administration.PowerShell`) ve Intune modülleri: ilgili hizmetleri hedefleyen scriptler.
 - Uygun Microsoft 365 yönetici rolleri. Identity Protection, Privileged Identity Management ve benzeri veri kümeleri için ek Entra ID lisansı gerekebilir.
 
-Eksik modüller script çalışırken `Assert-M365Modules` tarafından tespit edilir ve varsayılan olarak `CurrentUser` kapsamına kurulur. Kurulumu tek seferde yapmak isteyenler `00-Install-M365Modules.ps1` scriptini kullanabilir.
+Modülleri baştan `00-Install-M365Modules.ps1` ile kurun. Bu script, [requirements.psd1](requirements.psd1) dosyasındaki **sabit sürümleri** `CurrentUser` kapsamına kurar. Farklı bir sürüm zaten kuruluysa dokunmaz; `-UpdateExisting` verilirse sabit sürümü yanına kurar, hiçbir sürümü kaldırmaz.
+
+Rapor scriptleri eksik modülü kendiliğinden **kurmaz**: bağlanmadan 1 ile durur ve eksik modülleri yazar. Kurulu sürüm sabit sürümden farklıysa yalnızca uyarır. Eski davranış gerekiyorsa (ör. zamanlanmış görev) `M365_AUTO_INSTALL_MODULES=1` ortam değişkenini ayarlayın; bu durumda da yalnızca sabit sürüm kurulur.
 
 ## Kimlik Doğrulama ve İzinler
 
@@ -248,6 +250,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 │   ├── Unit/  Contract/  Static/
 ├── .github/workflows/ci.yml    # GitHub Actions (Windows, PS 5.1 + 7)
 ├── PSScriptAnalyzerSettings.psd1
+├── requirements.psd1           # Gerekli modüller ve sabit sürümleri
 ├── docs/permissions.md         # Graph izin matrisi
 ├── CHANGELOG.md
 ├── HANDOVER.md
@@ -297,7 +300,7 @@ catch { Write-Warning "Rapor alınamadı: $($_.Exception.Message)" }
 - **Canlı kiracı doğrulaması:** Scriptler yalnızca sahte veriyle test edilmiştir. Gerçek kiracıda izin, lisans ve beta API davranışları doğrulanmalıdır.
 - **Masaüstü senaryoları:** Normal kullanıcı senaryosu Windows PowerShell 5.1 üzerinde doğrulanmıştır. "Yönetici olarak çalıştır", "farklı kullanıcı olarak çalıştır", OneDrive'a taşınmış Masaüstü ve Entra ID'ye katılmış cihaz senaryoları elle denenmelidir.
 - **NAS/UNC:** Kimlik doğrulaması gerektiren paylaşımlar için kimlik bilgisi desteği (`net use`) henüz yoktur.
-- **Otomatik modül kurulumu:** Gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir.
+- **Modül kurulumu:** `00` ve `M365_AUTO_INSTALL_MODULES=1` yolu gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir. Komut adı başka bir modülle çakışırsa kurulum bilerek hatayla durur (`-AllowClobber` kullanılmaz).
 - **Yardım metinleri:** Yorum tabanlı yardım henüz tüm scriptlerde mevcut değildir. Kullanmadan önce script kaynağını inceleyin.
 - **Kod imzalama:** Scriptler henüz dijital olarak imzalı değildir; `AllSigned` yürütme ilkesinde çalışmaz. İmzalama için sertifika gerekir (planlanıyor).
 - **Üretim kullanımı:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
@@ -431,11 +434,18 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 |---|---|---|
 | Ortak katman | Son kullanılan klasör ve NAS yolu makine genelindeki `%ProgramData%\M365Reports\ayarlar.json` dosyasındaydı. Windows varsayılanında standart kullanıcılar bu klasörü yöneticiden önce oluşturup değerleri kendi sunucularına (`\\saldirgan\pay`) yönlendirebilir; menüde Enter'a basan yöneticinin NTLM kimlik bilgisi bu sunucuya gidebilir, rapor oraya yazılabilirdi. | Ayarlar çalıştıran hesabın `%APPDATA%\M365Reports` klasöründe. Eski dosya okunmaz. Okunan değerler biçim denetiminden geçer (NAS yolu `\\sunucu\paylaşım` olmalı). İsteğe bağlı `M365_REPORT_ALLOWED_UNC_HOSTS` listesi. Bir kerelik etki: son kullanılan klasör ve NAS yolu yeniden seçilmeli. |
 
+**Modül bağımlılıkları (IP-11, SA-05):**
+
+| Konum | Sorun | Durum |
+|---|---|---|
+| Ortak katman | Eksik modül, rapor çalışırken sormadan ve sürüm sabitlenmeden PSGallery'den kuruluyordu; ele geçirilmiş bir sürüm yönetici oturumunda çalışabilirdi. | Script durur ve `00`'a yönlendirir. `M365_AUTO_INSTALL_MODULES=1` ile isteğe bağlı, yalnızca sabit sürüm. |
+| 00 | Her zaman son sürümü kuruyordu; hiçbir raporun kullanmadığı beş modülü kuruyor, 52'nin istediği `Microsoft.Graph.Applications`'ı kurmuyordu. | `requirements.psd1`'deki sürümler. `PnP.PowerShell`, `Microsoft.PowerApps.PowerShell`, `Microsoft.Graph.Compliance`, `Microsoft.Graph.Security` ve `Microsoft.Graph.DeviceManagement.Enrolment` listeden çıktı (kurulu olanlar kaldırılmaz). |
+| 14 | `Microsoft.Graph.Groups` komutu kullanıyor ama modülü denetlemiyordu. | Modül denetleniyor. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.
 - Okunamayan veri: veri okuyan tüm `-ErrorAction SilentlyContinue` çağrıları `Invoke-M365Read`'e taşındı; okunamayan kaynak raporda "Okunamayan kaynak" kartı ve notu olarak görünür. Satır düzeyinde işaretleme yalnızca 07 ve 11'de var; diğer scriptlerde eksik satır yalnızca rapor notundan anlaşılır.
-- Eksik modüller çalışma anında sürüm sabitlenmeden otomatik kurulur.
 
 ## Katkıda Bulunma
 

@@ -13,7 +13,14 @@ $ErrorActionPreference = 'Stop'
 
 function Get-Module {
     param($Name, [switch]$ListAvailable)
+    # M365_MOCK_MODULE_MISSING='A,B': bu moduller kurulu degilmis gibi davranir (IP-11 testleri).
+    if ("$env:M365_MOCK_MODULE_MISSING" -split ',' -contains $Name) { return }
     [pscustomobject]@{ Name = $Name; Version = [version]'9.9.9' }
+}
+# Gercek galeriden ASLA kurulum yapilmaz; cagri hata akisina yazilir (IP-11 testleri).
+function Install-Module {
+    param($Name, $RequiredVersion, $Scope, $Repository, [switch]$Force, [switch]$AllowClobber, $ErrorAction)
+    [Console]::Error.WriteLine("MOCK-INSTALL $Name $RequiredVersion $Scope $Repository clobber=$AllowClobber")
 }
 # Son Connect-MgGraph cagrisinin parametreleri $global:M365MockGraphConnect'e yazilir (IP-12 testleri).
 function Connect-MgGraph {
