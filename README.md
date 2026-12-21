@@ -14,7 +14,7 @@ Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan
 
 - [Genel Bakış](#genel-bakış)
 - [Ön Koşullar](#ön-koşullar)
-- [Kimlik Doğrulama ve İzinler](#kimlik-doğrulama-ve-izinler)
+- [Kimlik Doğrulama ve İzinler](#kimlik-doğrulama-ve-i̇zinler)
 - [Kurulum](#kurulum)
 - [Kullanım](#kullanım)
 - [Rapor Çıktısı](#rapor-çıktısı)
@@ -248,9 +248,11 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 │   ├── Unit/  Contract/  Static/
 ├── .github/workflows/ci.yml    # GitHub Actions (Windows, PS 5.1 + 7)
 ├── PSScriptAnalyzerSettings.psd1
+├── docs/permissions.md         # Graph izin matrisi
 ├── CHANGELOG.md
 ├── HANDOVER.md
 ├── README.md
+├── SECURITY.md                 # Güvenlik açığı bildirme politikası
 └── LICENSE
 ```
 
@@ -297,6 +299,7 @@ catch { Write-Warning "Rapor alınamadı: $($_.Exception.Message)" }
 - **NAS/UNC:** Kimlik doğrulaması gerektiren paylaşımlar için kimlik bilgisi desteği (`net use`) henüz yoktur.
 - **Otomatik modül kurulumu:** Gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir.
 - **Yardım metinleri:** Yorum tabanlı yardım henüz tüm scriptlerde mevcut değildir. Kullanmadan önce script kaynağını inceleyin.
+- **Kod imzalama:** Scriptler henüz dijital olarak imzalı değildir; `AllSigned` yürütme ilkesinde çalışmaz. İmzalama için sertifika gerekir (planlanıyor).
 - **Üretim kullanımı:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
 
 ## Bilinen Sorunlar
@@ -436,7 +439,9 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 
 ## Katkıda Bulunma
 
-Hata bildirimi, script talebi ve iyileştirme önerileri için **issue** açabilirsiniz. Bildirime script adını ve varsa hata çıktısını ekleyin.
+Hata bildirimi, script talebi ve iyileştirme önerileri için **issue** açabilirsiniz. Bildirime script adını ve varsa hata çıktısını ekleyin; gerçek kiracı verisi paylaşmayın.
+
+**Güvenlik açıklarını issue olarak açmayın.** Gizli bildirim yolu ve kapsam [SECURITY.md](SECURITY.md) belgesindedir.
 
 Düzeltme veya geliştirme için **pull request** gönderebilirsiniz. Değişiklikleri tek bir konuyla sınırlı tutun; scriptin gerektirdiği yeni izinleri açıklamaya ekleyin.
 
