@@ -29,7 +29,7 @@ Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan
 
 ## Genel Bakış
 
-Depo iki katmandan oluşur. Üst katmanda, her biri tek bir raporu üreten bağımsız scriptler yer alır; alt katmanda ise bu scriptlerin ortak kullandığı çıktı modülü (`_Common/M365-ReportOutput.ps1`) bulunur. Rapor scriptleri veriyi Microsoft Graph, Exchange Online, SharePoint, Teams, Power BI veya Power Platform üzerinden toplar; biçimlendirme, dosya üretimi ve kayıt konumu işlerini ortak katmana bırakır.
+Depo iki katmandan oluşur. Üst katmanda, her biri tek bir raporu üreten bağımsız scriptler yer alır; alt katmanda ise ortak kod (`src/M365Reports`) bulunur; scriptler onu `_Common/M365-ReportOutput.ps1` üzerinden yükler. **Bir scripti başka yere kopyalarken `_Common` ile birlikte `src` klasörünü de kopyalayın.** Rapor scriptleri veriyi Microsoft Graph, Exchange Online, SharePoint, Teams, Power BI veya Power Platform üzerinden toplar; biçimlendirme, dosya üretimi ve kayıt konumu işlerini ortak katmana bırakır.
 
 Bu yaklaşımın pratik sonucu şudur: her script aynı görünümde, aynı özet kartlarıyla ve aynı arama/sıralama davranışıyla rapor üretir. Yeni bir script eklerken yalnızca veri toplama ve sütun tanımları yazılır; HTML/Excel üretimi tekrar tekrar kodlanmaz.
 
@@ -44,7 +44,7 @@ Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya be
   - **Microsoft Teams** (`MicrosoftTeams`), **SharePoint Online** (`Microsoft.Online.SharePoint.PowerShell`), **Power BI** (`MicrosoftPowerBIMgmt`), **Power Platform** (`Microsoft.PowerApps.Administration.PowerShell`) ve Intune modülleri: ilgili hizmetleri hedefleyen scriptler.
 - Uygun Microsoft 365 yönetici rolleri. Identity Protection, Privileged Identity Management ve benzeri veri kümeleri için ek Entra ID lisansı gerekebilir.
 
-Modülleri baştan `00-Install-M365Modules.ps1` ile kurun. Bu script, [requirements.psd1](requirements.psd1) dosyasındaki **sabit sürümleri** `CurrentUser` kapsamına kurar. Farklı bir sürüm zaten kuruluysa dokunmaz; `-UpdateExisting` verilirse sabit sürümü yanına kurar, hiçbir sürümü kaldırmaz.
+Modülleri baştan `00-Install-M365Modules.ps1` ile kurun. Bu script, [requirements.psd1](src/M365Reports/requirements.psd1) dosyasındaki **sabit sürümleri** `CurrentUser` kapsamına kurar. Farklı bir sürüm zaten kuruluysa dokunmaz; `-UpdateExisting` verilirse sabit sürümü yanına kurar, hiçbir sürümü kaldırmaz.
 
 Rapor scriptleri eksik modülü kendiliğinden **kurmaz**: bağlanmadan 1 ile durur ve eksik modülleri yazar. Kurulu sürüm sabit sürümden farklıysa yalnızca uyarır. Eski davranış gerekiyorsa (ör. zamanlanmış görev) `M365_AUTO_INSTALL_MODULES=1` ortam değişkenini ayarlayın; bu durumda da yalnızca sabit sürüm kurulur.
 
@@ -238,25 +238,38 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 ├── 00-Install-M365Modules.ps1
 ├── 01-...ps1  ...  75-...ps1
 ├── _Common/
-│   ├── M365-ReportOutput.ps1
+│   ├── M365-ReportOutput.ps1   # İnce yükleyici (kod src/ altında)
 │   └── dev/
 │       ├── mocks.ps1
 │       ├── parse-check.ps1
 │       ├── smoke-test.ps1
 │       └── patch_helper.py
+├── src/M365Reports/            # PowerShell modülü (ön sürüm)
+│   ├── M365Reports.psd1  .psm1
+│   ├── requirements.psd1       # Gerekli modüller ve sabit sürümleri
+│   ├── Core/                   # Bağlantı, okuma, HTML/XLSX üretimi
+│   └── Collectors/             # Nesne döndüren veri toplama fonksiyonları
 ├── tests/                      # Pester 5.5+ testleri (gerçek kiracıya bağlanmaz)
 │   ├── Invoke-Tests.ps1
 │   ├── TestHelpers.psm1
 │   ├── Unit/  Contract/  Static/
 ├── .github/workflows/ci.yml    # GitHub Actions (Windows, PS 5.1 + 7)
 ├── PSScriptAnalyzerSettings.psd1
-├── requirements.psd1           # Gerekli modüller ve sabit sürümleri
 ├── docs/permissions.md         # Graph izin matrisi
 ├── CHANGELOG.md
 ├── HANDOVER.md
 ├── README.md
 ├── SECURITY.md                 # Güvenlik açığı bildirme politikası
 └── LICENSE
+```
+
+**Modül olarak kullanım (ön sürüm).** Raporlar adım adım `src/M365Reports` modülüne taşınıyor; şu an yalnızca 13 ve 12 taşındı. Numaralı scriptler aynı parametrelerle çalışmaya devam eder. Fonksiyonlar dosya yazmak yerine nesne döndürür: `Rows` (satırlar), `Summary` (sayılar), `Notes` ve `ReadErrors` (okunamayan kaynaklar; boş değilse `Rows` eksiktir).
+
+```powershell
+Import-Module .\src\M365Reports\M365Reports.psd1
+Connect-M365GraphService -Scopes 'User.Read.All','AuditLog.Read.All','Directory.Read.All'
+$konuklar = Get-M365GuestUser -InactiveDays 180 -InactiveOnly
+$konuklar.Rows | Select-Object UserPrincipalName, DaysSinceSignIn
 ```
 
 `_Common/dev` altındaki araçlar geliştirme içindir: `mocks.ps1` sahte Graph/Exchange cmdlet'lerini tanımlar, `parse-check.ps1` tüm scriptlerin sözdizimini denetler, `smoke-test.ps1` ortak katmanı sınar. Üretim kullanımı için gerekli değildirler.

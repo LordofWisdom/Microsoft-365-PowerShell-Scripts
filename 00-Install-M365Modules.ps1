@@ -60,13 +60,13 @@ Write-Host "Installing dependencies for M365 script collection" -ForegroundColor
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
 # Sabit surumler (IP-11 / SA-05): tam olarak requirements.psd1'deki surumler kurulur.
-$requirementsPath = Join-Path $PSScriptRoot 'requirements.psd1'
+$requirementsPath = Join-Path $PSScriptRoot 'src\M365Reports\requirements.psd1'
 if (-not (Test-Path -LiteralPath $requirementsPath)) {
     Write-Host "ERROR: requirements.psd1 not found: $requirementsPath" -ForegroundColor Red
     exit 1
 }
 # Import-PowerShellDataFile kullanmayin: PS 7'den baslatilan 5.1 surecinde bulunamiyor.
-$pinnedVersions = (Import-LocalizedData -BaseDirectory $PSScriptRoot -FileName 'requirements.psd1').Modules
+$pinnedVersions = (Import-LocalizedData -BaseDirectory (Split-Path -Parent $requirementsPath) -FileName 'requirements.psd1').Modules
 
 # Define all required modules organized by category
 $moduleCategories = @{

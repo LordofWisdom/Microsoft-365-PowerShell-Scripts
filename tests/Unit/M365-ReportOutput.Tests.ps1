@@ -724,7 +724,7 @@ Describe 'Eski rapor temizligi (IP-15, Faz 5.1b)' -Tag 'Unit' {
     Context 'Remove-M365ReportFile' {
         It 'kalici silme yolu yoktur: Geri Donusum Kutusu''nu (SendToRecycleBin) kullanir' {
             # Mock'lu oldugu icin kaynak dosyadan okunur.
-            $src = [regex]::Match([IO.File]::ReadAllText($script:Common), '(?s)function Remove-M365ReportFile \{.*?\r?\n\}').Value
+            $src = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\src\M365Reports\Core\ReportOutput.ps1')), '(?s)function Remove-M365ReportFile \{.*?\r?\n\}').Value
             $src | Should -Not -BeNullOrEmpty
             $src | Should -Match 'SendToRecycleBin'
             $src | Should -Not -Match 'Remove-Item|\.Delete\(|DeletePermanently'

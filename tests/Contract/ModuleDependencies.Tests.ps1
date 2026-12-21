@@ -10,7 +10,7 @@ BeforeAll {
         @{ Id = '14'; Script = '14'; MockEnv = @{ M365_MOCK_MODULE_MISSING = 'Microsoft.Graph.Groups'; M365_THROW_ON_ERROR = '1' } }
     )
     $root = Get-M365RepoRoot
-    $script:Pins = if (Test-Path -LiteralPath (Join-Path $root 'requirements.psd1')) { (Import-PowerShellDataFile -LiteralPath (Join-Path $root 'requirements.psd1')).Modules } else { @{} }
+    $script:Pins = if (Test-Path -LiteralPath (Join-Path $root 'src\M365Reports\requirements.psd1')) { (Import-PowerShellDataFile -LiteralPath (Join-Path $root 'src\M365Reports\requirements.psd1')).Modules } else { @{} }
 
     # 00'i ayri surecte, sahte Get-Module / Install-Module / Update-Module ile calistirir.
     function Invoke-TestInstaller([string]$ArgText, [string]$Installed = '', [string]$FailOn = '') {
