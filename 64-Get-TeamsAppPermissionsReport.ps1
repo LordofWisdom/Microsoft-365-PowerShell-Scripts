@@ -78,16 +78,14 @@ try {
         }
 
         $dist = [string](Get-M365PropValue $app 'DistributionMethod')
+        # Learn magaza uygulamalari icin 'global' adini da kullanir.
+        if ($dist -eq 'global') { $dist = 'store' }
         if ($DistributionMethod -ne "All" -and $dist -ne $DistributionMethod) { continue }
 
         $script:Results += [PSCustomObject]@{
             DisplayName = Get-M365PropValue $app 'DisplayName'
             DistributionMethod = $dist
-            Version = Get-M365PropValue $app 'Version'
-            ExternalId = Get-M365PropValue $app 'ExternalId'
             AppId = Get-M365PropValue $app 'Id'
-            CreatedBy = Get-M365PropValue $app 'CreatedBy'
-            Description = Get-M365PropPath $app 'AppDefinitions.0.Description'
         }
     }
 
@@ -115,10 +113,6 @@ if ($script:Results.Count -gt 0) {
     $appCols = @(
         @{ Name='DisplayName'; Label='Uygulama adı' },
         @{ Name='DistributionMethod'; Label='Dağıtım' },
-        @{ Name='Version'; Label='Sürüm' },
-        @{ Name='CreatedBy'; Label='Ekleyen' },
-        @{ Name='Description'; Label='Açıklama' },
-        @{ Name='ExternalId'; Label='Harici kimlik' },
         @{ Name='AppId'; Label='Uygulama kimliği' }
     )
     $appSummary = @(
@@ -129,7 +123,8 @@ if ($script:Results.Count -gt 0) {
     )
     $appNotes = @(
         'Sideloaded uygulamalar güvenlik incelemesinden geçmemiş olabilir; kurum içi uygulamaları gözden geçirin.',
-        'Uygulama izinlerini ve üçüncü taraf erişimini düzenli olarak denetleyin.'
+        'Uygulama izinlerini ve üçüncü taraf erişimini düzenli olarak denetleyin.',
+        'Get-TeamsApp yalnızca ad, dağıtım yöntemi ve kimlik döndürür; sürüm, ekleyen ve açıklama bu kaynakta yoktur.'
     )
 
     $null = Export-M365Report -Data $script:Results `

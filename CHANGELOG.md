@@ -12,6 +12,12 @@ Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.Po
 - 62: her ilke "kiracı düzeyi" ve "0 kural" görünüyordu. Kapsam ortam filtresinden okunur; "Kural sayısı", "Ortam türü" ve "Açıklama" yerine kapsam, ortamlar, iş / iş dışı / engellenen bağlayıcı sayıları ve değiştiren.
 - 27: `Get-DlpDetailReport` Microsoft tarafından kullanımdan kaldırıldı; cmdlet yoksa rapor bunu ve yerine `Export-ActivityExplorerData` önerisini yazar. Varsa olay alanları Learn'deki adlarla okunur.
 
+### Teams raporları (D-035)
+MicrosoftTeams 8.1.0 türlerine ve Learn'e göre düzeltildi. Canlı kiracıda denenmedi.
+- 43: modülden kaldırılan `HostedVoiceMail`, `ObjectId`, `DialPlan` ve hiç var olmayan `TelephoneNumber` yerine `TelephoneNumbers` ("Atanan numaralar") ve `Identity` okunur; "Sesli mesaj" ve "Arama planı" sütunları kaldırıldı. İlke adları nesnenin `Name` alanından yazılır. Yalnızca atanmış numarası olan kullanıcılar da listelenir.
+- 64: her zaman boş olan "Sürüm", "Ekleyen", "Açıklama" ve "Harici kimlik" sütunları kaldırıldı; `global` dağıtım yöntemi mağaza sayılır.
+- 18: `Get-Team` oluşturulma tarihi döndürmediği için "Oluşturulma" ve "Ekip yaşı" sütunları ile "0 gün" yazan ortalama kaldırıldı.
+
 ### Eklenenler
 - `src/M365Reports` modülü (Faz 6.1, IP-16, ön sürüm): `Get-M365GuestUser` ve `Get-M365RiskySignIn` dosya yazmadan nesne döndürür (`Rows`, `Summary`, `Notes`, `ReadErrors`). `Export-M365Report` yeni `-ReadErrors` parametresini alır.
 - `requirements.psd1` (IP-11, SA-05): gerekli 14 modülün sabit sürümleri. Statik testler listenin scriptlerin bildirdiği modüllerle ve `00` ile aynı olduğunu, tüm Graph modüllerinin aynı sürümde olduğunu denetler.

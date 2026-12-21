@@ -65,6 +65,15 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
+# Ilke alanlari metin degil, Name / Authority tasiyan nesnedir. Bos deger = dogrudan atama yok.
+function Get-TeamsPolicyName {
+    param($Policy)
+    if ($null -eq $Policy) { return '' }
+    $name = [string](Get-M365PropValue $Policy 'Name')
+    if ($name) { return $name }
+    return [string]$Policy
+}
+
 Write-Host "Retrieving voice-enabled users..." -ForegroundColor Cyan
 $script:Results = @()
 
@@ -81,11 +90,17 @@ try {
 
         $voiceEnabled = [bool](Get-M365PropValue $u 'EnterpriseVoiceEnabled')
         $lineUri = [string](Get-M365PropValue $u 'LineURI')
-        $hostedVoiceMail = [bool](Get-M365PropValue $u 'HostedVoiceMail')
+
+        # TelephoneNumbers: numara ve atama kategorisi (Primary / Private / Alternate) nesneleri.
+        $numbers = @(Get-M365PropValue $u 'TelephoneNumbers' | Where-Object { $null -ne $_ } | ForEach-Object {
+            $number = [string](Get-M365PropValue $_ 'TelephoneNumber')
+            $category = [string](Get-M365PropValue $_ 'AssignmentCategory')
+            if ($number -and $category) { "$number ($category)" } elseif ($number) { $number }
+        })
 
         if ($EnterpriseVoiceOnly -and -not $voiceEnabled) { continue }
         # Varsayılan: sesle ilgili en az bir alan dolu olanları getir
-        if (-not $EnterpriseVoiceOnly -and -not $voiceEnabled -and -not $lineUri -and -not $hostedVoiceMail) { continue }
+        if (-not $EnterpriseVoiceOnly -and -not $voiceEnabled -and -not $lineUri -and $numbers.Count -eq 0) { continue }
 
         $dept = [string](Get-M365PropValue $u 'Department')
         if ($Department -and $dept -notlike "*$Department*") { continue }
@@ -95,14 +110,12 @@ try {
             DisplayName = Get-M365PropValue $u 'DisplayName'
             Department = $dept
             EnterpriseVoiceEnabled = $voiceEnabled
-            HostedVoiceMail = $hostedVoiceMail
             LineURI = $lineUri
-            PhoneNumber = Get-M365PropValue $u 'TelephoneNumber'
-            OnlineVoiceRoutingPolicy = Get-M365PropValue $u 'OnlineVoiceRoutingPolicy'
-            TeamsCallingPolicy = Get-M365PropValue $u 'TeamsCallingPolicy'
-            DialPlan = Get-M365PropValue $u 'DialPlan'
-            TenantDialPlan = Get-M365PropValue $u 'TenantDialPlan'
-            ObjectId = Get-M365PropValue $u 'ObjectId'
+            PhoneNumber = $numbers -join '; '
+            OnlineVoiceRoutingPolicy = Get-TeamsPolicyName (Get-M365PropValue $u 'OnlineVoiceRoutingPolicy')
+            TeamsCallingPolicy = Get-TeamsPolicyName (Get-M365PropValue $u 'TeamsCallingPolicy')
+            TenantDialPlan = Get-TeamsPolicyName (Get-M365PropValue $u 'TenantDialPlan')
+            ObjectId = Get-M365PropValue $u 'Identity'
         }
     }
 
@@ -116,14 +129,12 @@ catch {
 
 if ($script:Results.Count -gt 0) {
     $evCount = @($script:Results | Where-Object { $_.EnterpriseVoiceEnabled }).Count
-    $vmCount = @($script:Results | Where-Object { $_.HostedVoiceMail }).Count
     $lineCount = @($script:Results | Where-Object { $_.LineURI }).Count
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Teams Voice Calling Summary:" -ForegroundColor Green
     Write-Host "  Voice-enabled users: $($script:Results.Count)" -ForegroundColor White
     Write-Host "  Enterprise Voice: $evCount" -ForegroundColor White
-    Write-Host "  Hosted Voice Mail: $vmCount" -ForegroundColor White
     Write-Host "  With Line URI: $lineCount" -ForegroundColor White
 
     $vcCols = @(
@@ -131,24 +142,22 @@ if ($script:Results.Count -gt 0) {
         @{ Name='UserPrincipalName'; Label='Kullanıcı adı (UPN)' },
         @{ Name='Department'; Label='Departman' },
         @{ Name='EnterpriseVoiceEnabled'; Label='Kurumsal ses' },
-        @{ Name='HostedVoiceMail'; Label='Sesli mesaj' },
         @{ Name='LineURI'; Label='Hat URI' },
-        @{ Name='PhoneNumber'; Label='Telefon' },
+        @{ Name='PhoneNumber'; Label='Atanan numaralar' },
         @{ Name='OnlineVoiceRoutingPolicy'; Label='Ses yönlendirme ilkesi' },
         @{ Name='TeamsCallingPolicy'; Label='Arama ilkesi' },
-        @{ Name='DialPlan'; Label='Arama planı' },
         @{ Name='TenantDialPlan'; Label='Kiracı arama planı' },
         @{ Name='ObjectId'; Label='Nesne kimliği' }
     )
     $vcSummary = @(
         @{ Label='Sesli kullanıcı'; Value=$script:Results.Count },
         @{ Label='Kurumsal ses'; Value=$evCount; Tone='info' },
-        @{ Label='Sesli mesaj'; Value=$vmCount; Tone='info' },
         @{ Label='Hat URI'; Value=$lineCount; Tone='ok' }
     )
     $vcNotes = @(
         'Enterprise Voice kullanıcıları için arama ilkesi, yönlendirme ilkesi ve arama planı atamalarını düzenli kontrol edin.',
-        'Hat URI atanmamış kurumsal ses kullanıcıları arama yapamayabilir; atamaları gözden geçirin.'
+        'Hat URI atanmamış kurumsal ses kullanıcıları arama yapamayabilir; atamaları gözden geçirin.',
+        'Boş ilke alanı, kullanıcıya doğrudan ilke atanmadığını (kurum varsayılanının geçerli olduğunu) gösterir. Sesli mesaj durumu Get-CsOnlineUser çıktısından kaldırıldığı için raporda yoktur.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -158,7 +167,6 @@ if ($script:Results.Count -gt 0) {
         -Columns $vcCols -Summary $vcSummary -Notes $vcNotes `
         -BadgeRules @{
             EnterpriseVoiceEnabled = @{ 'True' = 'ok'; 'False' = '' }
-            HostedVoiceMail = @{ 'True' = 'info'; 'False' = '' }
         } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
