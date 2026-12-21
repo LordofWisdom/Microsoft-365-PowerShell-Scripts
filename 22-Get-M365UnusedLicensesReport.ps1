@@ -47,7 +47,6 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 $ErrorActionPreference = "Stop"
 $script:StartTime = Get-Date
 $script:Results = @()
-$script:ErrorCount = 0
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -244,10 +243,10 @@ Close-M365Session -Disconnect:$Disconnect
 $script:EndTime = Get-Date
 $script:Duration = $script:EndTime - $script:StartTime
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Execution Summary:" -ForegroundColor Green
 Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
 Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "  Errors: $(@(Get-M365ReadError).Count)" -ForegroundColor White
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Completed.`n" -ForegroundColor Green

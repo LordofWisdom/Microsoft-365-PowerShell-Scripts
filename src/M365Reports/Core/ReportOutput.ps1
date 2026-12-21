@@ -733,6 +733,20 @@ function Get-M365PropValue {
 
 # Noktali yoldan guvenli ozellik okuma: 'Internal.properties.creator.displayName'
 # Eksik ara nesne / dizi indeksi StrictMode'da hata vermez, $null doner.
+# Grup turu (Learn: groups-overview). Yalnizca mailEnabled/securityEnabled'a bakmak yetmez:
+# dagitim listesi de mailEnabled=true, securityEnabled=false'tur; Microsoft 365 grubunu
+# groupTypes icindeki 'Unified' ayirir (D-034).
+function Get-M365GroupKind {
+    param($Group)
+    $mail = (Get-M365PropValue $Group 'MailEnabled') -eq $true
+    $security = (Get-M365PropValue $Group 'SecurityEnabled') -eq $true
+    if (@(Get-M365PropValue $Group 'GroupTypes') -contains 'Unified') { return 'Microsoft 365' }
+    if ($mail -and $security) { return 'Mail-Enabled Security' }
+    if ($security) { return 'Security' }
+    if ($mail) { return 'Distribution' }
+    return 'Unknown'
+}
+
 function Get-M365PropPath {
     param($Row, [string]$Path)
     $cur = $Row

@@ -189,10 +189,16 @@ function Get-MgGroup {
     param($GroupId, $Filter, [switch]$All, $Property, $ErrorAction)
     Assert-MockFilterSyntax $Filter
     $allGroups = @(
-        [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); ExpirationDateTime = (Get-Date).AddDays(20); Visibility = 'Private' },
-        [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
+        [pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; Mail = 'satis@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; GroupTypes = @('Unified'); Description = 'Satış grubu'; CreatedDateTime = (Get-Date).AddDays(-300); ExpirationDateTime = (Get-Date).AddDays(20); Visibility = 'Private' },
+        [pscustomobject]@{ Id = 'g2'; DisplayName = 'BT Güvenlik'; Mail = $null; MailEnabled = $false; SecurityEnabled = $true; GroupTypes = @(); Description = ''; CreatedDateTime = (Get-Date).AddDays(-100); Visibility = 'Public' }
     )
+    # M365_MOCK_EDGE_CASES=1: dagitim listesi ve guvenlik ozellikli Microsoft 365 grubu (Learn: groups-overview)
+    if ($env:M365_MOCK_EDGE_CASES -eq '1') {
+        $allGroups += [pscustomobject]@{ Id = 'g3'; DisplayName = 'Duyuru Listesi'; Mail = 'duyuru@contoso.com'; MailEnabled = $true; SecurityEnabled = $false; GroupTypes = @(); Description = ''; CreatedDateTime = (Get-Date).AddDays(-50); Visibility = $null }
+        $allGroups += [pscustomobject]@{ Id = 'g4'; DisplayName = 'Proje Ekibi'; Mail = 'proje@contoso.com'; MailEnabled = $true; SecurityEnabled = $true; GroupTypes = @('Unified', 'DynamicMembership'); Description = ''; CreatedDateTime = (Get-Date).AddDays(-50); Visibility = 'Private' }
+    }
     if ($GroupId) { $allGroups = @($allGroups | Where-Object { $_.Id -eq $GroupId }) }
+    if ($Filter -match "groupTypes/any\(c:c eq 'Unified'\)") { $allGroups = @($allGroups | Where-Object { $_.GroupTypes -contains 'Unified' }) }
     if ($Filter -match 'onPremisesSyncEnabled eq true') {
         Assert-MockItemRead 'Get-MgGroup'
         foreach ($g in $allGroups) {
@@ -343,7 +349,7 @@ function Get-MgAuditLogSignIn {
             AppDisplayName = 'Exchange Online'; ClientAppUsed = 'Mobile Apps and Desktop clients'
             DeviceDetail = $null; Location = $null; IpAddress = '198.51.100.7'
             Status = [pscustomobject]@{ ErrorCode = 50126; FailureReason = 'Invalid username or password' }
-            AppliedConditionalAccessPolicies = @()
+            AppliedConditionalAccessPolicies = @([pscustomobject]@{ DisplayName = 'Rapor modu ilkesi'; Result = 'notApplied' })
             IsInteractive = $false; RiskLevelDuringSignIn = 'medium'; RiskLevelAggregated = 'medium'; RiskState = 'atRisk'; RiskDetail = 'none'
             RiskEventTypesV2 = @('anonymizedIPAddress'); CorrelationId = 'c2'
         },
