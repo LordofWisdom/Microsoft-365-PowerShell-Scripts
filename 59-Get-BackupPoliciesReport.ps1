@@ -62,63 +62,16 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving backup protection policies..." -ForegroundColor Cyan
-$script:Results = @()
-
-# v1.0: tum ilkeler tek koleksiyonda; is yuku @odata.type ile ayrilir (Learn: backuprestoreroot-list-protectionpolicies).
-$workloadByType = @{
-    '#microsoft.graph.exchangeProtectionPolicy' = 'Exchange Online'
-    '#microsoft.graph.sharePointProtectionPolicy' = 'SharePoint Online'
-    '#microsoft.graph.oneDriveForBusinessProtectionPolicy' = 'OneDrive for Business'
-}
 
 try {
-    $policies = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/solutions/backupRestore/protectionPolicies')
-
-    foreach ($p in $policies) {
-        $odataType = [string](Get-M365PropValue $p '@odata.type')
-        $workload = if ($workloadByType.ContainsKey($odataType)) { $workloadByType[$odataType] } elseif ($odataType) { $odataType -replace '^#microsoft\.graph\.', '' } else { 'Bilinmiyor' }
-
-        # protectionPolicyStatus: inactive, activeWithErrors, updating, active
-        $status = [string](Get-M365PropValue $p 'status')
-        if ($EnabledOnly -and $status -notin @('active','activeWithErrors')) { continue }
-
-        # retentionSettings: { interval (ISO 8601 yineleme), period (ISO 8601 sure) } koleksiyonu
-        $retention = @(Get-M365PropValue $p 'retentionSettings' | Where-Object { $null -ne $_ } | ForEach-Object {
-            $interval = [string](Get-M365PropValue $_ 'interval')
-            $period = [string](Get-M365PropValue $_ 'period')
-            if ($interval) { "$interval -> $period" } else { $period }
-        }) -join '; '
-
-        $createdBy = [string](Get-M365PropPath $p 'createdBy.user.displayName')
-        if (-not $createdBy) { $createdBy = [string](Get-M365PropPath $p 'createdBy.application.displayName') }
-        $modifiedBy = [string](Get-M365PropPath $p 'lastModifiedBy.user.displayName')
-        if (-not $modifiedBy) { $modifiedBy = [string](Get-M365PropPath $p 'lastModifiedBy.application.displayName') }
-
-        $script:Results += [PSCustomObject]@{
-            Workload = $workload
-            PolicyName = Get-M365PropValue $p 'displayName'
-            Status = $status
-            CreatedBy = $createdBy
-            CreatedDateTime = Get-M365PropValue $p 'createdDateTime'
-            LastModifiedBy = $modifiedBy
-            LastModifiedDateTime = Get-M365PropValue $p 'lastModifiedDateTime'
-            PolicyId = Get-M365PropValue $p 'id'
-            RetentionDescription = $retention
-        }
-    }
-
-    foreach ($wl in @('Exchange Online','SharePoint Online','OneDrive for Business')) {
-        $n = @($script:Results | Where-Object { $_.Workload -eq $wl }).Count
-        Write-Host "  ${wl}: $n policy(ies)" -ForegroundColor White
-    }
-    Write-Host ""
+    $report = Get-M365BackupPolicy -EnabledOnly:$EnabledOnly
 }
 catch {
     Write-Host "Error retrieving backup policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving backup policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     # activeWithErrors: bazi birimler korunuyor, bazilari korunmuyor (Learn: protectionPolicyStatus)
@@ -163,6 +116,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'M365_Yedekleme_Ilkeleri' `
         -Columns $bpCols -Summary $bpSummary -Notes $bpNotes `
         -BadgeRules @{ Status = @{ 'active' = 'ok'; 'activeWithErrors' = 'warn'; 'updating' = 'info'; 'inactive' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

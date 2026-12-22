@@ -77,88 +77,18 @@ catch {
     Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Retrieve devices
-Write-Host "Retrieving Intune managed devices..." -ForegroundColor Cyan
-$script:Results = @()
-$compliantCount = 0
-$nonCompliantCount = 0
-$gracePeriodCount = 0
 
 try {
-    $devices = @(Get-MgDeviceManagementManagedDevice -All)
-    $deviceTotal = $devices.Count
-
-    Write-Host "Found $deviceTotal device(s). Checking compliance...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($device in $devices) {
-        $progressCounter++
-        if ($deviceTotal -gt 0) {
-            Write-Progress -Activity "Processing Devices" -Status "Device $progressCounter of $deviceTotal" -PercentComplete (($progressCounter / $deviceTotal) * 100)
-        }
-
-        $deviceCompliance = [string](Get-M365PropValue $device 'ComplianceState')
-        # Ad -DeviceOS parametresiyle ayni olmamali: degisken adlari buyuk/kucuk harf duyarsizdir.
-        $osName = [string](Get-M365PropValue $device 'OperatingSystem')
-
-        # Count by compliance state
-        switch ($deviceCompliance) {
-            "compliant" { $compliantCount++ }
-            "noncompliant" { $nonCompliantCount++ }
-            "inGracePeriod" { $gracePeriodCount++ }
-        }
-
-        # Filter by compliance state
-        if ($ComplianceState -ne "All") {
-            if ($ComplianceState -eq "Compliant" -and $deviceCompliance -ne "compliant") { continue }
-            if ($ComplianceState -eq "NonCompliant" -and $deviceCompliance -ne "noncompliant") { continue }
-            if ($ComplianceState -eq "InGracePeriod" -and $deviceCompliance -ne "inGracePeriod") { continue }
-        }
-
-        if ($NonCompliantOnly -and $deviceCompliance -eq "compliant") { continue }
-
-        # Filter by OS
-        if ($DeviceOS -ne "All" -and $osName -ne $DeviceOS) { continue }
-
-        # Calculate days since last sync
-        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
-        $daysSinceSync = if ($lastSync) {
-            (New-TimeSpan -Start $lastSync -End (Get-Date)).Days
-        } else {
-            $null
-        }
-
-        $isInactive = ($null -eq $daysSinceSync -or $daysSinceSync -gt $InactiveDays)
-
-        $obj = [PSCustomObject]@{
-            DeviceName = Get-M365PropValue $device 'DeviceName'
-            UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
-            ComplianceState = $deviceCompliance
-            OperatingSystem = $osName
-            OSVersion = Get-M365PropValue $device 'OsVersion'
-            Model = Get-M365PropValue $device 'Model'
-            Manufacturer = Get-M365PropValue $device 'Manufacturer'
-            SerialNumber = Get-M365PropValue $device 'SerialNumber'
-            LastSyncDateTime = $lastSync
-            DaysSinceSync = $daysSinceSync
-            IsInactive = $isInactive
-            EnrollmentDate = Get-M365PropValue $device 'EnrolledDateTime'
-            ManagementAgent = Get-M365PropValue $device 'ManagementAgent'
-            IsEncrypted = Get-M365PropValue $device 'IsEncrypted'
-            IsSupervised = Get-M365PropValue $device 'IsSupervised'
-            JailBroken = Get-M365PropValue $device 'JailBroken'
-            DeviceId = Get-M365PropValue $device 'Id'
-        }
-
-        $script:Results += $obj
-    }
-
-    Write-Progress -Activity "Processing Devices" -Completed
+    $report = Get-M365DeviceCompliance -ComplianceState $ComplianceState -DeviceOS $DeviceOS `
+        -NonCompliantOnly:$NonCompliantOnly -InactiveDays $InactiveDays
 }
 catch {
     Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
+$script:Results = $report.Rows
+$compliantCount = $report.Summary.CompliantCount
+$nonCompliantCount = $report.Summary.NonCompliantCount
+$gracePeriodCount = $report.Summary.GracePeriodCount
 
 # Export
 if ($script:Results.Count -gt 0) {
@@ -214,6 +144,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'Intune_Cihaz_Uyumluluk' `
         -Columns $devCols -Summary $devSummary -Notes $devNotes `
         -BadgeRules @{ ComplianceState = @{ 'compliant' = 'ok'; 'noncompliant' = 'bad'; 'inGracePeriod' = 'warn'; 'unknown' = 'info'; 'error' = 'bad' }; IsInactive = @{ 'True' = 'warn'; 'False' = 'ok' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

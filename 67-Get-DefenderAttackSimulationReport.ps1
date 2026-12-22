@@ -64,52 +64,16 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving attack simulation campaigns..." -ForegroundColor Cyan
-$script:Results = @()
-
-$statusFilter = if ($Status -eq 'cancelled') { 'canceled' } else { $Status }
 
 try {
-    # Prefer basligi: attackTechnique 'oAuthConsentGrant' sentinel sonrasi uyedir (Learn: simulation).
-    $sims = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/security/attackSimulation/simulations' -Headers @{ Prefer = 'include-unknown-enum-members' })
-    Write-Host "Found $($sims.Count) simulation(s).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($s in $sims) {
-        $progressCounter++
-        if ($sims.Count -gt 0) {
-            Write-Progress -Activity "Processing Simulations" -Status "Simulation $progressCounter of $($sims.Count)" -PercentComplete (($progressCounter / $sims.Count) * 100)
-        }
-
-        $simStatus = [string](Get-M365PropValue $s 'status')
-        if ($statusFilter -ne "All" -and $simStatus -ne $statusFilter) { continue }
-
-        $script:Results += [PSCustomObject]@{
-            DisplayName = Get-M365PropValue $s 'displayName'
-            Status = $simStatus
-            AttackType = Get-M365PropValue $s 'attackType'
-            AttackTechnique = Get-M365PropValue $s 'attackTechnique'
-            LaunchDateTime = Get-M365PropValue $s 'launchDateTime'
-            CompletionDateTime = Get-M365PropValue $s 'completionDateTime'
-            CreatedDateTime = Get-M365PropValue $s 'createdDateTime'
-            LastModifiedDateTime = Get-M365PropValue $s 'lastModifiedDateTime'
-            # v1.0 createdBy bir emailIdentity'dir: displayName / email / id
-            CreatedBy = $(
-                $cb = [string](Get-M365PropPath $s 'createdBy.displayName')
-                if ($cb) { $cb } else { Get-M365PropPath $s 'createdBy.email' }
-            )
-            IsAutomated = Get-M365PropValue $s 'isAutomated'
-            SimulationId = Get-M365PropValue $s 'id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Simulations" -Completed
+    $report = Get-M365AttackSimulation -Status $Status
 }
 catch {
     Write-Host "Error retrieving simulations: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving simulations: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $running = @($script:Results | Where-Object { $_.Status -eq 'running' }).Count
@@ -156,6 +120,7 @@ if ($script:Results.Count -gt 0) {
             Status = @{ 'succeeded' = 'ok'; 'running' = 'info'; 'scheduled' = 'warn'; 'draft' = 'warn'; 'failed' = 'bad'; 'canceled' = '' }
             AttackTechnique = @{ 'credentialHarvesting' = 'bad'; 'attachmentMalware' = 'bad'; 'linkToMalwareFile' = 'bad'; 'linkInAttachment' = 'warn'; 'driveByUrl' = 'warn'; 'oAuthConsentGrant' = 'bad' }
         } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

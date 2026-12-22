@@ -55,80 +55,9 @@ Write-Host "`n==================================================================
 Write-Host "Microsoft 365 Network Connectivity Report" -ForegroundColor Green
 Write-Host "====================================================================================`n" -ForegroundColor Cyan
 
-$script:Results = @()
-$progressCounter = 0
 
-Write-Host "Testing $($Endpoints.Count) endpoint(s)...`n" -ForegroundColor Cyan
-
-foreach ($endpoint in $Endpoints) {
-    $progressCounter++
-    if ($Endpoints.Count -gt 0) {
-        Write-Progress -Activity "Testing Endpoints" -Status "Endpoint $progressCounter of $($Endpoints.Count): $endpoint" -PercentComplete (($progressCounter / $Endpoints.Count) * 100)
-    }
-
-    $hostName = $endpoint
-    $port = 443
-    if ($endpoint -match '^(.+):(\d+)$') {
-        $hostName = $Matches[1]
-        $port = [int]$Matches[2]
-    }
-
-    $dnsOk = $false
-    $ipAddress = ''
-    $tcpOk = $false
-    $latencyMs = $null
-    $errorText = ''
-
-    try {
-        $resolved = [System.Net.Dns]::GetHostAddresses($hostName)
-        $ipv4 = @($resolved | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork })
-        if ($ipv4.Count -eq 0) { $ipv4 = @($resolved) }
-        if ($ipv4.Count -gt 0) { $dnsOk = $true; $ipAddress = $ipv4[0].ToString() }
-    }
-    catch {
-        $errorText = "DNS: $($_.Exception.Message)"
-    }
-
-    if ($dnsOk) {
-        $client = New-Object System.Net.Sockets.TcpClient
-        try {
-            $watch = [System.Diagnostics.Stopwatch]::StartNew()
-            $connectTask = $client.ConnectAsync($hostName, $port)
-            if ($connectTask.Wait($TimeoutMs)) {
-                $watch.Stop()
-                $tcpOk = $client.Connected
-                $latencyMs = [math]::Round($watch.Elapsed.TotalMilliseconds, 0)
-            }
-            else {
-                $watch.Stop()
-                $tcpOk = $false
-                $errorText = "TCP: zaman aşımı (${TimeoutMs} ms)"
-            }
-        }
-        catch {
-            $errorText = "TCP: $($_.Exception.Message)"
-        }
-        finally {
-            $client.Close()
-        }
-    }
-
-    $result = if ($tcpOk) { 'Başarılı' } elseif ($dnsOk) { 'Bağlantı başarısız' } else { 'DNS hatası' }
-
-    $script:Results += [PSCustomObject]@{
-        Endpoint = $endpoint
-        Host = $hostName
-        Port = $port
-        IpAddress = $ipAddress
-        DnsResolved = $dnsOk
-        TcpConnected = $tcpOk
-        LatencyMs = $latencyMs
-        Result = $result
-        Error = $errorText
-    }
-}
-
-Write-Progress -Activity "Testing Endpoints" -Completed
+$report = Get-M365NetworkConnectivity -Endpoints $Endpoints -TimeoutMs $TimeoutMs
+$script:Results = $report.Rows
 
 $okCount = @($script:Results | Where-Object { $_.TcpConnected }).Count
 $failCount = $script:Results.Count - $okCount
@@ -170,6 +99,7 @@ $null = Export-M365Report -Data $script:Results `
         DnsResolved = @{ 'True' = 'ok'; 'False' = 'bad' }
         Result = @{ 'Başarılı' = 'ok'; 'Bağlantı başarısız' = 'warn'; 'DNS hatası' = 'bad' }
     } `
+    -ReadErrors $report.ReadErrors `
     -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 
 Write-Host "Completed.`n" -ForegroundColor Green

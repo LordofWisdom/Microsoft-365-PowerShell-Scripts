@@ -69,7 +69,9 @@ Describe 'Collectorlar modulden: <Service>' -Tag 'Contract' -ForEach $script:Ser
             'Import-Module .\src\M365Reports\M365Reports.psd1'
             "foreach (`$f in Get-ChildItem '.\src\M365Reports\Collectors\$Service\*.ps1') {"
             '    try {'
-            '        $r = & $f.BaseName 6>$null 3>$null'
+            # 58'in collector'i gercek ag baglantisi dener; testte yalnizca bu makinenin kapali bir portu sinanir
+            '        $a = if ($f.BaseName -eq ''Get-M365NetworkConnectivity'') { @{ Endpoints = ''localhost:1''; TimeoutMs = 500 } } else { @{} }'
+            '        $r = & $f.BaseName @a 6>$null 3>$null'
             '        "R|$($f.BaseName)|$(@($r).Count)|$($r.PSObject.TypeNames[0])|$($r.Rows.Count)|$($r.Summary.GetType().Name)|$($r.ReadErrors.Count)"'
             '    } catch { "R|$($f.BaseName)|HATA|$($_.Exception.Message)" }'
             '}'

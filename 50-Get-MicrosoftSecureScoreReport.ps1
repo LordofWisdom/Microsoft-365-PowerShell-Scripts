@@ -59,68 +59,9 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-$currentScore = $null
-$maxScore = $null
-$percentage = $null
-
-Write-Host "Retrieving Microsoft Secure Score..." -ForegroundColor Cyan
 
 try {
-    $scores = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/security/secureScores')
-    if ($scores.Count -eq 0) {
-        throw "Secure Score verisi bulunamadı."
-    }
-
-    # Latest score entry
-    $latest = $scores[0]
-    $currentScore = Get-M365PropValue $latest 'currentScore'
-    $maxScore = Get-M365PropValue $latest 'maxScore'
-
-    if ($null -ne $currentScore -and $null -ne $maxScore -and [double]$maxScore -gt 0) {
-        $percentage = [math]::Round((([double]$currentScore / [double]$maxScore) * 100), 1)
-    }
-
-    Write-Host "Current Secure Score: $currentScore / $maxScore" -ForegroundColor Green
-
-    $controlScores = @(Get-M365PropValue $latest 'controlScores' | Where-Object { $null -ne $_ })
-
-    if ($controlScores.Count -gt 0) {
-        Write-Host "Found $($controlScores.Count) control score(s). Processing...`n" -ForegroundColor Green
-
-        foreach ($control in $controlScores) {
-            $controlScore = Get-M365PropValue $control 'score'
-            $controlMax = Get-M365PropValue $control 'maxScore'
-            $controlPercent = if ($null -ne $controlScore -and $null -ne $controlMax -and [double]$controlMax -gt 0) {
-                [math]::Round((([double]$controlScore / [double]$controlMax) * 100), 1)
-            } else { $null }
-
-            $script:Results += [PSCustomObject]@{
-                ControlName = Get-M365PropValue $control 'controlName'
-                ControlCategory = Get-M365PropValue $control 'controlCategory'
-                Score = $controlScore
-                MaxScore = $controlMax
-                Percentage = if ($null -ne $controlPercent) { "$controlPercent%" } else { "N/A" }
-                Description = Get-M365PropValue $control 'description'
-                ScoreDate = Get-M365PropValue $latest 'createdDateTime'
-                ActiveUserCount = Get-M365PropValue $latest 'activeUserCount'
-                LicensedUserCount = Get-M365PropValue $latest 'licensedUserCount'
-            }
-        }
-    }
-    else {
-        $script:Results += [PSCustomObject]@{
-            ControlName = "Genel Secure Score"
-            ControlCategory = "Overall"
-            Score = $currentScore
-            MaxScore = $maxScore
-            Percentage = if ($null -ne $percentage) { "$percentage%" } else { "N/A" }
-            Description = "Kontrol bazında puan verisi dönmedi."
-            ScoreDate = Get-M365PropValue $latest 'createdDateTime'
-            ActiveUserCount = Get-M365PropValue $latest 'activeUserCount'
-            LicensedUserCount = Get-M365PropValue $latest 'licensedUserCount'
-        }
-    }
+    $report = Get-M365SecureScore
 }
 catch {
     Write-Host "Error retrieving Secure Score: $($_.Exception.Message)" -ForegroundColor Red
@@ -128,6 +69,10 @@ catch {
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving Secure Score: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
+$currentScore = $report.Summary.CurrentScore
+$maxScore = $report.Summary.MaxScore
+$percentage = $report.Summary.Percentage
 
 if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -166,6 +111,7 @@ if ($script:Results.Count -gt 0) {
         -Subtitle 'Güvenlik puanı ve kontrol bazında puan dağılımı' `
         -BaseName 'Microsoft_Secure_Score' `
         -Columns $ssCols -Summary $ssSummary -Notes $ssNotes `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
