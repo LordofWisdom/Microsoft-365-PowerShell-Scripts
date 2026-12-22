@@ -1777,6 +1777,36 @@ function Invoke-M365Read {
 }
 
 # --------------------------------------------------------------------------------
+# Exchange tehdit ilkesi -> kural eslemesi
+#   Learn: oncelik ve alici kapsami ilkede degil, ona bagli kuraldadir (New-SafeLinksRule -SafeLinksPolicy,
+#   -Priority, -SentTo ...). Varsayilan ilkenin kurali yoktur; hazir (preset) ilkelerin kurallari ayri cmdlet'lerdedir.
+# --------------------------------------------------------------------------------
+function Get-M365PolicyScope {
+    param($Policy, [object[]]$Rules = @(), [Parameter(Mandatory = $true)][string]$PolicyProperty, [bool]$RulesFailed = $false)
+    if ($RulesFailed) { return [pscustomobject]@{ Priority = $null; RuleState = 'Okunamadı'; AppliedTo = 'Okunamadı' } }
+    $keys = @('Name', 'Identity' | ForEach-Object { [string](Get-M365PropValue $Policy $_) } | Where-Object { $_ })
+    $rule = @($Rules | Where-Object { $null -ne $_ -and $keys -contains [string](Get-M365PropValue $_ $PolicyProperty) }) | Select-Object -First 1
+    if (-not $rule) {
+        $isDefault = (Get-M365PropValue $Policy 'IsDefault') -eq $true
+        $text = if ($isDefault) { 'Varsayılan (başka ilkenin kapsamadığı alıcılar)' } else { 'Kural bulunamadı (hazır güvenlik ilkesi olabilir)' }
+        return [pscustomobject]@{ Priority = $null; RuleState = $null; AppliedTo = $text }
+    }
+    $parts = foreach ($c in @(
+            @{ Name = 'SentTo'; Text = 'Alıcı' }, @{ Name = 'SentToMemberOf'; Text = 'Grup' }, @{ Name = 'RecipientDomainIs'; Text = 'Etki alanı' }
+            @{ Name = 'From'; Text = 'Gönderen' }, @{ Name = 'FromMemberOf'; Text = 'Gönderen grubu' }, @{ Name = 'SenderDomainIs'; Text = 'Gönderen etki alanı' }
+            @{ Name = 'ExceptIfSentTo'; Text = 'Hariç alıcı' }, @{ Name = 'ExceptIfSentToMemberOf'; Text = 'Hariç grup' }, @{ Name = 'ExceptIfRecipientDomainIs'; Text = 'Hariç etki alanı' }
+            @{ Name = 'ExceptIfFrom'; Text = 'Hariç gönderen' }, @{ Name = 'ExceptIfFromMemberOf'; Text = 'Hariç gönderen grubu' }, @{ Name = 'ExceptIfSenderDomainIs'; Text = 'Hariç gönderen etki alanı' })) {
+        $v = @(Get-M365PropValue $rule $c.Name | Where-Object { $_ })
+        if ($v.Count -gt 0) { "$($c.Text): $($v -join ', ')" }
+    }
+    [pscustomobject]@{
+        Priority = Get-M365PropValue $rule 'Priority'
+        RuleState = Get-M365PropValue $rule 'State'
+        AppliedTo = (@($parts) -join '; ')
+    }
+}
+
+# --------------------------------------------------------------------------------
 # Birlesik denetim gunlugu: tam sayfalama (Faz 4.3, IP-07)
 #   Learn (Search-UnifiedAuditLog): ayni SessionId ile SessionCommand ReturnLargeSet
 #   tekrar calistirilir, sifir sonuc donene kadar; en fazla 50.000 kayit, siralama yok.

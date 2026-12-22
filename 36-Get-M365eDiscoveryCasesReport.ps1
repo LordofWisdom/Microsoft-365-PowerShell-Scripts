@@ -71,9 +71,12 @@ $script:Results = @()
 $activeCount = 0
 $closedCount = 0
 $caseTotal = 0
+$premiumFailed = $false
 
 try {
+    # Learn: -CaseType verilmezse yalnizca eDiscovery (Standard) davalari doner; Premium ayri okunur.
     $cases = @(Get-ComplianceCase -ErrorAction Stop)
+    $cases += @(Invoke-M365Read -Source 'eDiscovery Premium davaları (Get-ComplianceCase -CaseType AdvancedEdiscovery)' -Failed ([ref]$premiumFailed) -ScriptBlock { Get-ComplianceCase -CaseType AdvancedEdiscovery } | Where-Object { $null -ne $_ })
     $caseTotal = $cases.Count
 
     Write-Host "Found $caseTotal case(s).`n" -ForegroundColor Green
@@ -88,7 +91,9 @@ try {
         $caseName = [string](Get-M365PropValue $case 'Name')
         $membersFailed = $searchesFailed = $holdsFailed = $false
         $members = @(Invoke-M365Read -Source 'eDiscovery dava üyeleri (Get-ComplianceCaseMember)' -Failed ([ref]$membersFailed) -ScriptBlock { Get-ComplianceCaseMember -Case $caseName })
-        $searches = @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -Failed ([ref]$searchesFailed) -ScriptBlock { Get-ComplianceSearch -Case $caseName })
+        # Learn: Get-ComplianceSearch -Case yalnizca Standard davalar icindir; Premium icin sayi bos kalir.
+        $isPremium = [string](Get-M365PropValue $case 'CaseType') -eq 'AdvancedEdiscovery'
+        $searches = if ($isPremium) { @() } else { @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -Failed ([ref]$searchesFailed) -ScriptBlock { Get-ComplianceSearch -Case $caseName }) }
 
         $holds = "Not Retrieved"
         $holdCount = $null
@@ -107,7 +112,7 @@ try {
             ClosedDateTime = Get-M365PropValue $case 'ClosedDateTime'
             CreatedBy = Get-M365PropValue $case 'CreatedBy'
             MemberCount = if ($membersFailed) { $null } else { $members.Count }
-            SearchCount = if ($searchesFailed) { $null } else { $searches.Count }
+            SearchCount = if ($searchesFailed -or $isPremium) { $null } else { @($searches).Count }
             HoldCount = $holdCount
             Holds = $holds
             Description = Get-M365PropValue $case 'Description'
@@ -155,7 +160,8 @@ if ($script:Results.Count -gt 0) {
     )
     $edNotes = @(
         'eDiscovery davaları, bekletmeleri ve aramaları yasal/uyumluluk süreçleri için kritiktir; erişimi sınırlı tutun.',
-        'Aktif bekletmeler saklama süresini uzatabilir; kapatılan davalarda gereksiz bekletmeleri kaldırın.'
+        'Aktif bekletmeler saklama süresini uzatabilir; kapatılan davalarda gereksiz bekletmeleri kaldırın.',
+        'Rapor eDiscovery Standard ve Premium davalarını kapsar. Arama sayısı yalnızca Standard davalarda okunabilir; Premium davalarda boş kalır.'
     )
 
     $null = Export-M365Report -Data $script:Results `

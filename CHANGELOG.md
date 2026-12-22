@@ -12,6 +12,16 @@ Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.Po
 - 62: her ilke "kiracı düzeyi" ve "0 kural" görünüyordu. Kapsam ortam filtresinden okunur; "Kural sayısı", "Ortam türü" ve "Açıklama" yerine kapsam, ortamlar, iş / iş dışı / engellenen bağlayıcı sayıları ve değiştiren.
 - 27: `Get-DlpDetailReport` Microsoft tarafından kullanımdan kaldırıldı; cmdlet yoksa rapor bunu ve yerine `Export-ActivityExplorerData` önerisini yazar. Varsa olay alanları Learn'deki adlarla okunur.
 
+### Exchange ve Purview raporları (D-037)
+Microsoft Learn'deki parametre ve alan adlarıyla karşılaştırılarak düzeltildi. Canlı kiracıda denenmedi.
+- 16: var olmayan `ModifySubject` alanı StrictMode altında raporu durduruyordu; kaldırıldı. CC, alıcı ekleme, bağlayıcı üzerinden yönlendirme, moderasyon ve şifreleme eylemleri eklendi. Kuralın tam metni yeni "Kural metni" sütununda; ayrıştırılamayan koşul artık "None" görünmez.
+- 17: toplu posta, engellenen dosya türü, posta akışı kuralı, DLP ve SharePoint/OneDrive kötü amaçlı yazılım nedenleri "Unknown" görünüyordu. `-ThreatType Phish` artık yüksek güvenli kimlik avını da içerir; özet sayıları filtreye uyar. "Serbest bırakıldı" ve "Bırakan kullanıcı" yerine `ReleaseStatus` gösterilir.
+- 35: konumlar `-DistributionDetail` ile okunur (verilmediğinde Learn'e göre yanlış gelir). Microsoft 365 Grupları, ortak klasör, Skype ve Teams sohbeti konumları eklendi; "Uyarlanabilir" bilgisi `AdaptiveScopeLocation`'dan gelir. Etkin/devre dışı sayıları `-Workload` filtresine uyar.
+- 36: eDiscovery Premium davaları da listelenir (önceden yalnızca Standard). Premium davalarda arama sayısı boş kalır.
+- 37: şifreleme, içerik işaretleme ve site/grup koruması `LabelActions` içinden okunur; önceden bu sütunlar canlıda boş, "Şifreleme" sayısı 0 olurdu. Etiketin yayımlandığı tüm ilkeler yazılır.
+- 26, 61: öncelik ve kapsam ilkeye bağlı kuraldan okunur; "Kural durumu" sütunu eklendi. Safe Links etkinliği `EnableSafeLinksForEmail` alanından gelir. 26'daki sabit "Policy Active" metni kaldırıldı. 61'de `RejectDirectSend` kuruluş yapılandırmasından okunur, kullanımdan kalkmış iki ayar çıkarıldı.
+- 39: belgede olmayan üç alan nesnede yoksa rapor artık durmaz.
+
 ### Lisans, izin ve güvenlik düzeltmeleri
 - 01, 22 ve 72 artık tek bir SKU adı tablosu kullanır; adlar Learn lisans başvurusuna göre düzeltildi. Yanlış olanlar: `SPE_F1` "Microsoft 365 F1" değil **Microsoft 365 F3**, `DESKLESSPACK` "Microsoft 365 F3" değil **Office 365 F3**, `SMB_BUSINESS_PREMIUM` "Business Premium" değil **Business Standard**, `PROJECTESSENTIALS` "Plan 1" değil **Project Online Essentials**. Bazı ürünler Learn'deki güncel adıyla görünür (ör. "Microsoft Fabric (Free)").
 - 01: kiracı SKU listesinde bulunmayan lisans ataması rapordan sessizce düşüyordu; "Bilinmeyen lisans" satırı olarak yazılır.

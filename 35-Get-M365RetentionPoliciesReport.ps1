@@ -86,7 +86,8 @@ $enabledCount = 0
 $disabledCount = 0
 
 try {
-    $policies = @(Get-RetentionCompliancePolicy -ErrorAction Stop)
+    # Learn: -DistributionDetail verilmezse *Location degerleri dogru gelmez.
+    $policies = @(Get-RetentionCompliancePolicy -DistributionDetail -ErrorAction Stop)
     $policyTotal = $policies.Count
     Write-Host "Found $policyTotal retention policy/policies.`n" -ForegroundColor Green
 
@@ -94,17 +95,21 @@ try {
         $isEnabled = [bool](Get-M365PropValue $policy 'Enabled')
 
         if ($EnabledOnly -and -not $isEnabled) { continue }
-        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
 
         $locations = @()
         if (Test-M365RetentionLocation $policy 'ExchangeLocation') { $locations += "Exchange" }
         if (Test-M365RetentionLocation $policy 'SharePointLocation') { $locations += "SharePoint" }
         if (Test-M365RetentionLocation $policy 'OneDriveLocation') { $locations += "OneDrive" }
-        if (Test-M365RetentionLocation $policy 'TeamsChannelLocation') { $locations += "Teams" }
+        if ((Test-M365RetentionLocation $policy 'TeamsChannelLocation') -or (Test-M365RetentionLocation $policy 'TeamsChatLocation')) { $locations += "Teams" }
+        if (Test-M365RetentionLocation $policy 'ModernGroupLocation') { $locations += "Microsoft 365 Groups" }
+        if (Test-M365RetentionLocation $policy 'PublicFolderLocation') { $locations += "Public Folders" }
+        if (Test-M365RetentionLocation $policy 'SkypeLocation') { $locations += "Skype" }
+        $isAdaptive = Test-M365RetentionLocation $policy 'AdaptiveScopeLocation'
 
         $locationsStr = $locations -join ", "
 
         if ($Workload -ne "All" -and -not ($locations -contains $Workload)) { continue }
+        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
 
         $policyName = [string](Get-M365PropValue $policy 'Name')
         $rulesFailed = $false
@@ -119,10 +124,10 @@ try {
             RecordType = "Policy"
             Enabled = $isEnabled
             Mode = Get-M365PropValue $policy 'Mode'
-            Workloads = $locationsStr
+            Workloads = if ($locationsStr) { $locationsStr } elseif ($isAdaptive) { 'Adaptive scope' } else { '' }
             RetentionDuration = if ($rulesFailed) { 'Okunamadı' } elseif ($null -ne $retentionDuration) { $retentionDuration } else { "Not Set" }
             RetentionAction = if ($rulesFailed) { 'Okunamadı' } elseif ($retentionAction) { $retentionAction } else { "Not Set" }
-            IsAdaptive = Get-M365PropValue $policy 'IsAdaptiveScope'
+            IsAdaptive = $isAdaptive
             CreatedBy = Get-M365PropValue $policy 'CreatedBy'
             WhenCreated = Get-M365PropValue $policy 'WhenCreatedUTC'
             WhenChanged = Get-M365PropValue $policy 'WhenChangedUTC'

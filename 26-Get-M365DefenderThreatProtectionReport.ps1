@@ -218,23 +218,29 @@ try {
         Write-Host "Generating policy configuration report instead...`n" -ForegroundColor Cyan
         
         # Create policy configuration report
+        $slRulesFailed = $false
+        $slRules = @(Invoke-M365Read -Source 'Safe Links kuralları (Get-SafeLinksRule)' -Failed ([ref]$slRulesFailed) -ScriptBlock { Get-SafeLinksRule })
         foreach ($policy in $safeLinksPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $slRules -PolicyProperty 'SafeLinksPolicy' -RulesFailed $slRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "SafeLinks"
                 PolicyName = Get-M365PropValue $policy 'Name'
-                Enabled = Get-M365PropValue $policy 'IsEnabled'
+                Enabled = Get-M365PropValue $policy 'EnableSafeLinksForEmail'
                 TrackClicks = Get-M365PropValue $policy 'TrackClicks'
                 AllowClickThrough = Get-M365PropValue $policy 'AllowClickThrough'
                 ScanUrls = Get-M365PropValue $policy 'ScanUrls'
                 EnableForInternalSenders = Get-M365PropValue $policy 'EnableForInternalSenders'
-                Priority = Get-M365PropValue $policy 'Priority'
-                AppliedTo = (@(Get-M365PropValue $policy 'AppliedTo') -join "; ")
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
         
+        $saRulesFailed = $false
+        $saRules = @(Invoke-M365Read -Source 'Safe Attachments kuralları (Get-SafeAttachmentRule)' -Failed ([ref]$saRulesFailed) -ScriptBlock { Get-SafeAttachmentRule })
         foreach ($policy in $safeAttachmentPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $saRules -PolicyProperty 'SafeAttachmentPolicy' -RulesFailed $saRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "SafeAttachments"
                 PolicyName = Get-M365PropValue $policy 'Name'
@@ -242,14 +248,17 @@ try {
                 Action = Get-M365PropValue $policy 'Action'
                 Redirect = Get-M365PropValue $policy 'Redirect'
                 RedirectAddress = Get-M365PropValue $policy 'RedirectAddress'
-                Priority = Get-M365PropValue $policy 'Priority'
-                AppliedTo = (@(Get-M365PropValue $policy 'AppliedTo') -join "; ")
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
         
+        $apRulesFailed = $false
+        $apRules = @(Invoke-M365Read -Source 'Anti-Phish kuralları (Get-AntiPhishRule)' -Failed ([ref]$apRulesFailed) -ScriptBlock { Get-AntiPhishRule })
         foreach ($policy in $antiPhishPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $apRules -PolicyProperty 'AntiPhishPolicy' -RulesFailed $apRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "AntiPhish"
                 PolicyName = Get-M365PropValue $policy 'Name'
@@ -258,8 +267,9 @@ try {
                 EnableSpoofIntelligence = Get-M365PropValue $policy 'EnableSpoofIntelligence'
                 PhishThresholdLevel = Get-M365PropValue $policy 'PhishThresholdLevel'
                 TargetedUserProtectionAction = Get-M365PropValue $policy 'TargetedUserProtectionAction'
-                Priority = Get-M365PropValue $policy 'Priority'
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
@@ -309,7 +319,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='EnableSpoofIntelligence'; Label='Spoof zekası' },
         @{ Name='PhishThresholdLevel'; Label='Kimlik avı eşiği' },
         @{ Name='TargetedUserProtectionAction'; Label='Hedefli koruma eylemi' },
-        @{ Name='Configuration'; Label='Yapılandırma' }
+        @{ Name='RuleState'; Label='Kural durumu' }
     )
     $defSummary = @(
         @{ Label='Toplam kayıt'; Value=$script:Results.Count },
@@ -317,7 +327,8 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Safe Attachments'; Value=$safeAttachmentsCount; Tone='warn' },
         @{ Label='Anti-Phish'; Value=$antiPhishCount; Tone='warn' }
     )
-    $defNotes = @('Defender algılamalarını düzenli inceleyin ve ilkeleri ihtiyaca göre ayarlayın.')
+    $defNotes = @('Defender algılamalarını düzenli inceleyin ve ilkeleri ihtiyaca göre ayarlayın.',
+        'İlke satırlarında öncelik ve kapsam, ilkeye bağlı kuraldan okunur. Hazır (preset) güvenlik ilkelerinin kuralları bu raporda okunmaz.')
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Microsoft Defender for Office 365 Tehdit Koruması Raporu' `
