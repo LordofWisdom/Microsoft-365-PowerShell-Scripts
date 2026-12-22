@@ -99,8 +99,8 @@
         $mostRecentSignIn = $null
 
         if ($user.SignInActivity) {
-            $lastSignIn = $user.SignInActivity.LastSignInDateTime
-            $lastNonInteractiveSignIn = $user.SignInActivity.LastNonInteractiveSignInDateTime
+            $lastSignIn = ConvertFrom-M365ServiceTime $user.SignInActivity.LastSignInDateTime
+            $lastNonInteractiveSignIn = ConvertFrom-M365ServiceTime $user.SignInActivity.LastNonInteractiveSignInDateTime
 
             # Determine most recent sign-in
             if ($lastSignIn -and $lastNonInteractiveSignIn) {
@@ -124,14 +124,14 @@
             else {
                 $status = "Never Signed In"
                 $NeverSignedInCount++
-                $daysSinceSignIn = (New-TimeSpan -Start $user.CreatedDateTime -End (Get-Date)).Days
+                $daysSinceSignIn = (New-TimeSpan -Start (ConvertFrom-M365ServiceTime $user.CreatedDateTime) -End (Get-Date)).Days
             }
         }
         else {
             $status = "Never Signed In"
             $NeverSignedInCount++
             if ($user.CreatedDateTime) {
-                $daysSinceSignIn = (New-TimeSpan -Start $user.CreatedDateTime -End (Get-Date)).Days
+                $daysSinceSignIn = (New-TimeSpan -Start (ConvertFrom-M365ServiceTime $user.CreatedDateTime) -End (Get-Date)).Days
             }
         }
 
@@ -160,7 +160,7 @@
                 LastInteractiveSignIn = if ($lastSignIn) { $lastSignIn.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
                 LastNonInteractiveSignIn = if ($lastNonInteractiveSignIn) { $lastNonInteractiveSignIn.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
                 DaysSinceLastActivity = $daysSinceSignIn
-                AccountCreated = if ($user.CreatedDateTime) { $user.CreatedDateTime.ToString('yyyy-MM-dd') } else { "Unknown" }
+                AccountCreated = if ($user.CreatedDateTime) { (ConvertFrom-M365ServiceTime $user.CreatedDateTime).ToString('yyyy-MM-dd') } else { "Unknown" }
                 LicenseCount = $licenseCount
                 AssignedLicenses = if ($skuReadFailed -and $licenseCount -gt 0) { 'Okunamadı' } elseif ($licenseNames.Count -gt 0) { $licenseNames -join "; " } else { "None" }
                 ReportDate = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')

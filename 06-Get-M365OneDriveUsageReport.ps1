@@ -131,7 +131,7 @@ try {
             $percentUsed = if ($storageQuotaGB -gt 0) { [math]::Round(($storageUsedGB / $storageQuotaGB) * 100, 2) } else { 0 }
 
             # Determine activity status
-            $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+            $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
             $daysSinceModified = if ($lastModifiedRaw) {
                 (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
             } else {

@@ -61,7 +61,7 @@
         }
 
         $createdRaw = Get-M365PropValue $group 'CreatedDateTime'
-        $expiryRaw = Get-M365PropValue $group 'ExpirationDateTime'
+        $expiryRaw = ConvertFrom-M365ServiceTime (Get-M365PropValue $group 'ExpirationDateTime')
 
         # expirationDateTime is set by the service and moves on renewal; it is not derived from
         # createdDateTime (that would be wrong for renewed groups and for groups outside the policy)
@@ -71,7 +71,7 @@
         $isExpiring = $false
         if ($expiryRaw) {
             $daysLeft = (New-TimeSpan -Start (Get-Date) -End ([datetime]$expiryRaw)).Days
-            $isExpired = ($daysLeft -lt 0)
+            $isExpired = ([datetime]$expiryRaw -lt (Get-Date))   # .Days sifira yuvarlar; son 24 saatte dolan grup kacardi
             $isExpiring = (-not $isExpired -and $daysLeft -le $ExpiringInDays)
             if ($isExpired) { $expiredCount++ } elseif ($isExpiring) { $expiringCount++ }
         }

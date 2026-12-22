@@ -39,6 +39,7 @@
         $signInRaw = Get-M365PropPath $guest 'SignInActivity.LastSignInDateTime'
         if (-not $signInRaw) { $signInRaw = Get-M365PropPath $guest 'SignInActivity.LastNonInteractiveSignInDateTime' }
 
+        $signInRaw = ConvertFrom-M365ServiceTime $signInRaw
         $daysSinceSignIn = if ($signInRaw) {
             (New-TimeSpan -Start $signInRaw -End (Get-Date)).Days
         } else {

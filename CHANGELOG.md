@@ -15,6 +15,7 @@ Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.Po
 ### Saatler (D-038)
 - **Davranış değişikliği:** raporlardaki tüm saatler artık raporu çalıştıran bilgisayarın yerel saatidir ve üst bilgide "Saat dilimi" satırı vardır. Önceden Graph zamanları UTC, bazı Exchange zamanları yerel olarak, belirtilmeden yazılıyordu. Saat dilimi bilinmeyen değerlere dokunulmaz.
 - 08, 21, 24, 25, 26: denetim günlüğü aralığı UTC olarak gönderilir. Learn'e göre dilimi belirtilmeyen zaman UTC sayılır; Türkiye'de aralık 3 saat kayabilirdi. 38 de ileti izleme aralığını ve devam sorgusunu UTC ile gönderir.
+- 02, 04, 13, 32, 45, 51, 53, 54, 69: gün sayıları ve "süresi doldu / pasif" karşılaştırmaları UTC zamanı yerel saatle karşılaştırdığı için saat farkı kadar kayıyordu. 69 ayrıca son 24 saatte süresi dolan grubu "doldu" saymıyordu.
 
 ### Çıkış kodu
 - **Davranış değişikliği:** veri okunamadığı için rapor hiç oluşmadıysa script artık 0 yerine **1** ile çıkar. Önceden zamanlanmış görev bunu başarılı sayardı. Kısmi veriyle rapor oluşan çalıştırmalar 0 dönmeye devam eder.
@@ -83,7 +84,7 @@ MicrosoftTeams 8.1.0 türlerine ve Learn'e göre düzeltildi. Canlı kiracıda d
 - **Kurulum etkisi (Faz 6.1):** ortak kod `src/M365Reports/Core` altına taşındı; `_Common/M365-ReportOutput.ps1` onu yükler. Tek bir scripti kopyalayanlar `_Common` ile birlikte `src` klasörünü de kopyalamalı. `requirements.psd1` de `src/M365Reports` altında.
 - **Davranış değişikliği (D-032):** okunamayan ya da istenmeyen sayı artık `0` değil **boş hücre**, okunamayan durum "Okunamadı" yazar (02, 05, 13, 14, 18, 19, 27, 28, 30, 31, 33, 35, 36, 37, 39, 40, 41, 42, 44, 51, 52, 57, 60, 69, 74). Tarihi olmayan nesnede uydurma `999` gün yerine boş hücre var (06, 13, 20, 32, 45, 51, 65). Bu sütunları okuyan otomasyonlar boş değeri beklemeli.
 - **Davranış değişikliği (D-032):** `-OrphanedOnly`, `-TeamsWithGuestsOnly`, `-PublishedOnly`, `-MinimumMembers`, `-ShowGuestMembersOnly`, `-ActiveThreatsOnly` durumu okunamayan satırları gizlemez.
-- Hiç rapor yazılamadan biten ve okuma hatası olan çalıştırma kırmızı uyarı yazar (çıkış kodu değişmedi).
+- Hiç rapor yazılamadan biten ve okuma hatası olan çalıştırma kırmızı uyarı yazar ve 1 ile çıkar (bkz. "Çıkış kodu").
 - 12 ve 13 ince sarmalayıcı oldu; parametreler, çıkış kodları, konsol metni ve rapor içeriği aynı.
 - **Davranış değişikliği (IP-11, SA-05):** rapor scriptleri eksik modülü artık kendiliğinden kurmaz, 1 ile durur. Eski davranış için `M365_AUTO_INSTALL_MODULES=1` (yalnızca sabit sürüm). Farklı sürüm kuruluysa uyarı yazılır.
 - 00: sabit sürümleri kurar (`-UpdateExisting` artık son sürümü değil sabit sürümü kurar ve başarısız olursa 1 döner); `-AllowClobber` kaldırıldı; kullanılmayan beş modül çıktı, `Microsoft.Graph.Applications` eklendi.

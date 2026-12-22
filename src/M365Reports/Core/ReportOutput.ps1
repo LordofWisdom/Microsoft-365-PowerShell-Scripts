@@ -659,11 +659,14 @@ function Protect-M365CsvText {
 
 # Exchange cmdlet'lerinin sonuc zamani (denetim gunlugu, ileti izleme) Learn'e gore UTC'dir, ama nesnede cogu kez
 # saat dilimi bilgisi olmadan gelir (Kind=Unspecified). Yerel saate cevirir; cozemedigi degeri aynen dondurur.
+# Graph zamanini Get-Date ile karsilastirmadan veya ToString ile yazmadan once de kullanin: DateTime cikarmasi ve
+# -lt/-gt Kind bilgisini dikkate almaz, sonuc saat farki kadar kayar. Dilimi belgelenmemis kaynakta (SharePoint)
+# -KeepUnspecified verin: yalnizca Kind=Utc olan deger cevrilir.
 function ConvertFrom-M365ServiceTime {
-    param($Value)
+    param($Value, [switch]$KeepUnspecified)
     if ($null -eq $Value) { return $null }
     if ($Value -is [datetime]) {
-        if ($Value.Kind -eq [System.DateTimeKind]::Unspecified) { $Value = [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) }
+        if ($Value.Kind -eq [System.DateTimeKind]::Unspecified) { if ($KeepUnspecified) { return $Value }; $Value = [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) }
         return $Value.ToLocalTime()
     }
     $dto = [DateTimeOffset]::MinValue

@@ -113,7 +113,7 @@ if ($report.Rows.Count -gt 0) {
     )
     $hybridSummary = @(
         @{ Label='Eşitleme etkin'; Value=$directorySyncEnabled; Tone=$(if ($directorySyncEnabled) { 'ok' } else { 'warn' }) },
-        @{ Label='Son eşitleme'; Value=$(if ($lastDirSyncTime) { ([datetime]$lastDirSyncTime).ToString('dd.MM.yyyy HH:mm') } else { 'N/A' }); Tone='info' },
+        @{ Label='Son eşitleme'; Value=$(if ($lastDirSyncTime) { ([datetime](ConvertFrom-M365ServiceTime $lastDirSyncTime)).ToString('dd.MM.yyyy HH:mm') } else { 'N/A' }); Tone='info' },
         @{ Label='Nesne'; Value=$report.Rows.Count },
         @{ Label='Hatalı'; Value=$(if ($syncErrorCount -eq 0 -and ($usersFailed -or $groupsFailed)) { 'Okunamadı' } else { $syncErrorCount }); Tone=$(if ($syncErrorCount -gt 0) { 'bad' } elseif ($usersFailed -or $groupsFailed) { 'warn' } else { 'ok' }) }
     )

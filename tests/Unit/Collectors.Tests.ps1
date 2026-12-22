@@ -7,6 +7,8 @@ BeforeAll {
     function Get-MgUser { param($Filter, [switch]$All, $Property) }
     function Get-MgUserMemberOf { param($UserId, [switch]$All) }
     function Get-MgAuditLogSignIn { param($Filter, [switch]$All, $Top) }
+    function Get-MgGroup { param([switch]$All, $Property) }
+    function Get-MgGroupLifecyclePolicy { param([switch]$All) }
     Mock Write-Host { }
     Mock Write-Progress { }
 }
@@ -53,6 +55,26 @@ Describe 'Get-M365GuestUser' -Tag 'Unit' {
     It 'kullanici listesi okunamazsa hata firlatir' {
         Mock Get-MgUser { throw 'Forbidden' }
         { Get-M365GuestUser } | Should -Throw '*Forbidden*'
+    }
+}
+
+Describe 'UTC zamanla yerel saat karsilastirmasi' -Tag 'Unit' {
+    # Yalnizca saat dilimi UTC olmayan makinede ayirt eder; UTC makinede eski kod da gecer.
+    BeforeAll { Set-StrictMode -Version Latest }
+    It '13: son oturumdan gecen gun UTC farki kadar kaymaz' {
+        $hours = if ([TimeZoneInfo]::Local.GetUtcOffset([datetime]::Now) -ge [timespan]::Zero) { 23.5 } else { 24.5 }
+        $script:SignIn = [datetime]::UtcNow.AddHours(-$hours)
+        Mock Get-MgUser { [pscustomobject]@{ Id = '1'; DisplayName = 'K'; UserPrincipalName = 'k@contoso.com'; AccountEnabled = $true; SignInActivity = [pscustomobject]@{ LastSignInDateTime = $script:SignIn } } }
+        (Get-M365GuestUser).Rows[0].DaysSinceSignIn | Should -Be ([math]::Floor($hours / 24))
+    }
+    It '69: bir saat once dolan grup doldu, bir saat sonra dolacak grup dolmadi sayilir' {
+        Mock Get-MgGroupLifecyclePolicy { }
+        Mock Get-MgGroup {
+            foreach ($h in -1, 1) { [pscustomobject]@{ Id = "g$h"; DisplayName = "G$h"; GroupTypes = @('Unified'); MailEnabled = $true; SecurityEnabled = $false; ExpirationDateTime = [datetime]::UtcNow.AddHours($h) } }
+        }
+        $s = (Get-M365GroupExpiration).Summary
+        $s.ExpiredCount | Should -Be 1
+        $s.ExpiringCount | Should -Be 1
     }
 }
 

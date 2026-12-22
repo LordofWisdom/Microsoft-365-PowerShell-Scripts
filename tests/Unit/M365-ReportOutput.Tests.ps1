@@ -891,6 +891,15 @@ Describe 'Filtre kacisi ve UPN dogrulama (IP-21 / SA-11, Faz 5.3)' -Tag 'Unit' {
     }
 }
 
+Describe 'ConvertFrom-M365ServiceTime -KeepUnspecified' -Tag 'Unit' {
+    It 'dilimi bilinmeyen degere dokunmaz, Kind=Utc degeri cevirir' {
+        $plain = [datetime]'2026-01-01T10:00:00'
+        ConvertFrom-M365ServiceTime -KeepUnspecified $plain | Should -Be $plain
+        $utc = [datetime]::SpecifyKind($plain, 'Utc')
+        ConvertFrom-M365ServiceTime -KeepUnspecified $utc | Should -Be $utc.ToLocalTime()
+    }
+}
+
 Describe 'Get-M365GraphField' -Tag 'Unit' {
     It 'alani nesneden, yoksa AdditionalProperties sozlugunden okur' {
         $o = [pscustomobject]@{ Id = '1'; DisplayName = $null; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.group'; displayName = 'Ekip' } }
