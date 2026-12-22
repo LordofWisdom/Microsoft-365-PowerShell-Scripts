@@ -11,7 +11,8 @@ Proje ön sürüm (0.x) aşamasındadır; yayımlanan sürümlerin hepsi ön sü
 | Sürüm | Destek |
 |---|---|
 | `main` dalının son hali | ✅ |
-| `v0.2.0-alpha` ön sürümü | Ayrıca yama yapılmaz; düzeltmeler için `main`'e geçin |
+| `v0.3.0-alpha` ön sürümü | Ayrıca yama yapılmaz; düzeltmeler için `main`'e geçin |
+| `v0.2.0-alpha` ön sürümü | ❌ (güncel `main`'e geçin) |
 | `v0.1.0-alpha` ön sürümü | ❌ (güncel `main`'e geçin) |
 | Daha eski commit'ler, indirilmiş ZIP kopyaları | ❌ (güncel `main`'e geçin) |
 
