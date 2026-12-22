@@ -59,36 +59,16 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-
-Write-Host "Retrieving Power Platform DLP policies..." -ForegroundColor Cyan
 
 try {
-    $policies = @(Get-AdminDlpPolicy -ErrorAction Stop)
-    Write-Host "Found $($policies.Count) DLP policy/policies.`n" -ForegroundColor Green
-
-    foreach ($policy in $policies) {
-        $scope = Get-M365DlpPolicyScope $policy
-
-        $script:Results += [PSCustomObject]@{
-            PolicyName = Get-M365PropValue $policy 'DisplayName'
-            PolicyId = Get-M365PropValue $policy 'PolicyName'
-            Scope = $scope.Label
-            Environments = $scope.Environments -join '; '
-            BusinessCount = @(Get-M365PropValue $policy 'BusinessDataGroup' | Where-Object { $null -ne $_ }).Count
-            NonBusinessCount = @(Get-M365PropValue $policy 'NonBusinessDataGroup' | Where-Object { $null -ne $_ }).Count
-            BlockedCount = @(Get-M365PropValue $policy 'BlockedGroup' | Where-Object { $null -ne $_ }).Count
-            CreatedTime = Get-M365PropValue $policy 'CreatedTime'
-            LastModifiedTime = Get-M365PropValue $policy 'LastModifiedTime'
-            LastModifiedBy = Get-M365PropPath $policy 'LastModifiedBy.displayName'
-        }
-    }
+    $report = Get-M365PowerPlatformDlpPolicy
 }
 catch {
     Write-Host "Error retrieving DLP policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving DLP policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $tenantLevel = @($script:Results | Where-Object { $_.Scope -eq 'Tüm ortamlar' }).Count
@@ -132,6 +112,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'PowerPlatform_DLP' `
         -Columns $dlpCols -Summary $dlpSummary -Notes $dlpNotes `
         -BadgeRules @{ Scope = @{ 'Bilinmiyor' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

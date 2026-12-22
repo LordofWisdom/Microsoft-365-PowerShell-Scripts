@@ -62,47 +62,16 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving information barrier policies and segments..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $policies = @(Get-InformationBarrierPolicy -ErrorAction Stop)
-    Write-Host "Found $($policies.Count) policy(ies).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($p in $policies) {
-        $progressCounter++
-        if ($policies.Count -gt 0) {
-            Write-Progress -Activity "Processing Policies" -Status "Policy $progressCounter of $($policies.Count)" -PercentComplete (($progressCounter / $policies.Count) * 100)
-        }
-
-        $state = [string](Get-M365PropValue $p 'State')
-        if ($EnabledOnly -and $state -ne 'Active') { continue }
-
-        # Learn (New-/Get-InformationBarrierPolicy): AssignedSegment, SegmentsBlocked, SegmentsAllowed.
-        $blocked = @(Get-M365PropValue $p 'SegmentsBlocked' | Where-Object { $_ })
-        $allowed = @(Get-M365PropValue $p 'SegmentsAllowed' | Where-Object { $_ })
-
-        $script:Results += [PSCustomObject]@{
-            PolicyName = Get-M365PropValue $p 'Name'
-            State = $state
-            AssignedSegment = (@(Get-M365PropValue $p 'AssignedSegment') -join '; ')
-            SegmentsBlocked = $blocked -join '; '
-            SegmentsAllowed = $allowed -join '; '
-            Comment = Get-M365PropValue $p 'Comment'
-            CreatedBy = Get-M365PropValue $p 'CreatedBy'
-            WhenCreated = Get-M365PropValue $p 'WhenCreated'
-            PolicyId = Get-M365PropValue $p 'Guid'
-        }
-    }
-
-    Write-Progress -Activity "Processing Policies" -Completed
+    $report = Get-M365InformationBarrierPolicy -EnabledOnly:$EnabledOnly
 }
 catch {
     Write-Host "Error retrieving policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $activeCount = @($script:Results | Where-Object { $_.State -eq 'Active' }).Count
@@ -141,6 +110,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'Bilgi_Engelleri' `
         -Columns $ibCols -Summary $ibSummary -Notes $ibNotes `
         -BadgeRules @{ State = @{ 'Active' = 'ok'; 'Inactive' = 'warn'; 'Removing' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

@@ -62,43 +62,16 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving communication compliance policies..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $policies = @(Get-SupervisoryReviewPolicyV2 -ErrorAction Stop)
-    Write-Host "Found $($policies.Count) policy(ies).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($p in $policies) {
-        $progressCounter++
-        if ($policies.Count -gt 0) {
-            Write-Progress -Activity "Processing Policies" -Status "Policy $progressCounter of $($policies.Count)" -PercentComplete (($progressCounter / $policies.Count) * 100)
-        }
-
-        $enabled = [bool](Get-M365PropValue $p 'Enabled')
-        if ($EnabledOnly -and -not $enabled) { continue }
-
-        $script:Results += [PSCustomObject]@{
-            PolicyName = Get-M365PropValue $p 'Name'
-            Enabled = $enabled
-            Comment = Get-M365PropValue $p 'Comment'
-            CreatedBy = Get-M365PropValue $p 'CreatedBy'
-            LastModifiedBy = Get-M365PropValue $p 'LastModifiedBy'
-            WhenCreated = Get-M365PropValue $p 'WhenCreated'
-            WhenChanged = Get-M365PropValue $p 'WhenChanged'
-            Reviewers = (@(Get-M365PropValue $p 'Reviewers') -join '; ')
-            PolicyId = Get-M365PropValue $p 'Identity'
-        }
-    }
-
-    Write-Progress -Activity "Processing Policies" -Completed
+    $report = Get-M365CommunicationCompliancePolicy -EnabledOnly:$EnabledOnly
 }
 catch {
     Write-Host "Error retrieving policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $enabledCount = @($script:Results | Where-Object { $_.Enabled }).Count
@@ -137,6 +110,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'Iletisim_Uyumlulugu' `
         -Columns $ccCols -Summary $ccSummary -Notes $ccNotes `
         -BadgeRules @{ Enabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

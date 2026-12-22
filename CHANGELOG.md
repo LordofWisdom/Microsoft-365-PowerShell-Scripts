@@ -8,7 +8,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Exchange raporlarının (03, 04, 08, 09, 16, 17, 21, 23, 24, 25, 26, 38, 39, 61, 66) veri toplama kısmı `src/M365Reports` modülüne taşındı. Script adları, parametreler ve rapor içeriği aynıdır.
 - SharePoint (06, 07, 20, 65, 73) ve Teams (10, 18, 19, 42, 43, 64, 74) raporları da aynı şekilde taşındı.
 - Intune (32, 33, 44, 45, 70), güvenlik (47, 50, 51, 67, 71) ve genel (53, 56, 57, 58, 59) raporları da taşındı.
-- Modülden kullanım için `Connect-M365ExchangeOnline` ve `Connect-M365SharePoint` dışa açıldı.
+- Purview (27, 35, 36, 37, 46, 48) ve Power Platform (28, 29, 30, 31, 62) raporları da taşındı. 55 dışındaki bütün raporlar artık modüldeki fonksiyonları kullanır; 55 doğrulanamadığı için taşınmadı.
+- Modülden kullanım için `Connect-M365ExchangeOnline`, `Connect-M365SharePoint`, `Connect-M365Compliance`, `Connect-M365PowerPlatform` ve `Connect-M365PowerBI` dışa açıldı.
 
 ## [0.2.0-alpha] — 2026-12-22
 
