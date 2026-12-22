@@ -500,9 +500,10 @@ Düzeltme veya geliştirme için **pull request** gönderebilirsiniz. Değişikl
 
 ## Geliştirme Notları
 
-Bu proje yapay zekâ desteğiyle geliştirilmiştir. Üretilen kod ve belgeler gözden geçirilmiş olup sorumluluğu bakımcıya aittir.
+Bu proje yapay zekâ desteğiyle geliştirilmektedir. Kod, testler ve belgeler hazırlanırken aşağıdaki araçlardan yararlanılmıştır. Projenin sorumluluğu bakımcıya aittir.
 
-- **Yapay zekâ kod asistanı:** Claude Code (Anthropic); model: `deepseek-v4.1-flash`
+- **Yapay zekâ aracı:** Claude Code (Anthropic)
+- **Kullanılan modeller:** `deepseek-v4.1-flash` (`v0.1.0-alpha`), Claude Opus 5.6 (`v0.2.0-alpha`)
 - **Çalışma ortamı:** Windows PowerShell 5.1 ve PowerShell 7+
 - **Kullanılan Microsoft modülleri:** `Microsoft.Graph.*` (Authentication, DeviceManagement), `MicrosoftTeams`, `ExchangeOnlineManagement`, Power Platform yönetim modülleri
 - **Sürüm kontrolü:** Git / GitHub
