@@ -4,6 +4,14 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+## [0.3.0-alpha] — 2026-12-22
+
+Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.
+
+### Yükseltmeden önce
+- Scriptleri, `_Common` ve `src` klasörlerini birlikte yenileyin. Numaralı scriptler artık veri toplama kodunu `src/M365Reports` içinden okur; eski ve yeni dosyalar birlikte çalışmaz.
+- Script adları ve parametreler değişmedi. Değişen sonuçlar "Düzeltmeler" bölümündedir.
+
 ### Modül
 - Exchange raporlarının (03, 04, 08, 09, 16, 17, 21, 23, 24, 25, 26, 38, 39, 61, 66) veri toplama kısmı `src/M365Reports` modülüne taşındı. Script adları, parametreler ve rapor içeriği aynıdır.
 - SharePoint (06, 07, 20, 65, 73) ve Teams (10, 18, 19, 42, 43, 64, 74) raporları da aynı şekilde taşındı.
