@@ -1,5 +1,3 @@
-# TASLAK - Faz 2. Bu dosya henuz GitHub'a gonderilmedi; push/merge kullanici kararidir.
-#
 # Gercek tenant'a BAGLANMAZ. Contract testleri _Common/dev/mocks.ps1 ile calisir.
 # Gizli anahtar (secret) gerektirmez ve kullanmaz.
 name: CI
@@ -17,7 +15,8 @@ jobs:
   test:
     name: ${{ matrix.shell }} - ${{ matrix.suite }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    # Tum testler tek surecte sirayla calisir; yerelde parcalarin toplami 20 dakikayi asiyor.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
