@@ -6,11 +6,12 @@ Please **do not open a public issue** for security problems. Report them private
 
 ## Desteklenen sürümler
 
-Proje ön sürüm (0.x) aşamasındadır; şimdiye kadar yalnızca `v0.1.0-alpha` ön sürümü yayımlanmıştır. Güvenlik düzeltmeleri yalnızca `main` dalına gelir; eski kopyalara veya fork'lara ayrıca yama yapılmaz.
+Proje ön sürüm (0.x) aşamasındadır; yayımlanan sürümlerin hepsi ön sürümdür. Güvenlik düzeltmeleri yalnızca `main` dalına gelir; eski kopyalara veya fork'lara ayrıca yama yapılmaz.
 
 | Sürüm | Destek |
 |---|---|
 | `main` dalının son hali | ✅ |
+| `v0.2.0-alpha` ön sürümü | Ayrıca yama yapılmaz; düzeltmeler için `main`'e geçin |
 | `v0.1.0-alpha` ön sürümü | ❌ (güncel `main`'e geçin) |
 | Daha eski commit'ler, indirilmiş ZIP kopyaları | ❌ (güncel `main`'e geçin) |
 
