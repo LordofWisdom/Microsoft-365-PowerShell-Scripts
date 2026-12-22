@@ -585,6 +585,40 @@ Describe 'Uygulama kimligiyle Graph oturumu (IP-17)' -Tag 'Unit' {
     }
 }
 
+# Get-ConnectionInformation iki oturum turunu birlikte dondurur; IsEopSession yalnizca Purview oturumunda True'dur (Learn).
+Describe 'Exchange ve Purview oturumlari birbirinin yerine kullanilmaz' -Tag 'Unit' {
+    BeforeAll {
+        # Gercek modul yuklenmesin: Mock komutun var olmasini ister.
+        function Get-ConnectionInformation { param($ErrorAction) }
+        function Connect-ExchangeOnline { param([switch]$ShowBanner, $ErrorAction) }
+        function Connect-IPPSSession { param([switch]$ShowBanner, $ErrorAction) }
+        $script:Exo = [pscustomobject]@{ State = 'Connected'; ConnectionUri = 'https://outlook.office365.com'; IsEopSession = $false }
+        $script:Eop = [pscustomobject]@{ State = 'Connected'; ConnectionUri = 'https://nam12b.ps.compliance.protection.outlook.com'; IsEopSession = $true }
+        # IsEopSession alani olmayan modul surumu: adres yeterli olmali
+        $script:EopOld = [pscustomobject]@{ State = 'Connected'; ConnectionUri = 'https://nam12b.ps.compliance.protection.outlook.com' }
+        $script:ExoBroken = [pscustomobject]@{ State = 'Broken'; ConnectionUri = 'https://outlook.office365.com'; IsEopSession = $false }
+    }
+    BeforeEach {
+        Mock Connect-ExchangeOnline { }
+        Mock Connect-IPPSSession { }
+    }
+    It '<Name>: Exchange <Exo>, Purview <Eop> yeni oturum' -ForEach @(
+        @{ Name = 'acik oturum yok'; Open = @(); Exo = 1; Eop = 1 }
+        @{ Name = 'yalnizca Exchange acik'; Open = @('Exo'); Exo = 0; Eop = 1 }
+        @{ Name = 'yalnizca Purview acik'; Open = @('Eop'); Exo = 1; Eop = 0 }
+        @{ Name = 'yalnizca Purview acik (eski modul)'; Open = @('EopOld'); Exo = 1; Eop = 0 }
+        @{ Name = 'ikisi de acik'; Open = @('Eop', 'Exo'); Exo = 0; Eop = 0 }
+        @{ Name = 'Exchange oturumu kopmus'; Open = @('ExoBroken'); Exo = 1; Eop = 1 }
+    ) {
+        $script:OpenSessions = @($Open | ForEach-Object { Get-Variable -Name $_ -Scope Script -ValueOnly })
+        Mock Get-ConnectionInformation { $script:OpenSessions }
+        Connect-M365ExchangeOnline 6>$null
+        Connect-M365Compliance 6>$null
+        Should -Invoke Connect-ExchangeOnline -Times $Exo -Exactly
+        Should -Invoke Connect-IPPSSession -Times $Eop -Exactly
+    }
+}
+
 Describe 'SKU adlari ve CSV formul korumasi' -Tag 'Unit' {
     It '<Sku> = <Name> (Learn lisans basvurusu)' -ForEach @(
         @{ Sku = 'SPE_F1'; Name = 'Microsoft 365 F3' }
