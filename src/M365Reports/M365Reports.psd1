@@ -3,7 +3,7 @@
     ModuleVersion        = '0.7.0'
     GUID                 = '988d6df8-a91e-4df8-801c-04195d29dd5d'
     Author               = 'LordofWisdom'
-    Copyright            = 'MIT License'
+    Copyright            = '(c) 2026 Ryan Adams; (c) 2026 Mustafa Gültekin (değişiklik ve eklemeler). MIT License.'
     Description          = 'Microsoft 365 için salt okunur rapor fonksiyonları (ön sürüm; canlı kiracıda doğrulanmadı).'
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')

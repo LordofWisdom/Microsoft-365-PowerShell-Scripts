@@ -155,6 +155,22 @@ Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki dur
 
 Beta uç noktaları, ek lisans veya özel izin gerektiren scriptlerin gerçek kiracıda ayrıca denenmesi gerekir. Bu kapsamda özellikle `10` (CallRecords), `47` ve `71` (alerts_v2), `49` (PIM), `58` (yerel ağ testi), `59` (Backup) ile `67` (attackSimulation) öne çıkar. Faz 4.4'ten sonra yalnızca `55` (devre dışı) beta uç noktası kullanır; diğerleri Graph v1.0'dadır.
 
+### Kanıt düzeyi
+
+Hiçbir script gerçek kiracıda çalıştırılmadı. Aşağıdaki tablo, raporların okuduğu alan adlarının neyle karşılaştırıldığını gösterir; izinleri, veri hacmini ve alanların içeriğini kanıtlamaz.
+
+| Kanıt | Scriptler |
+| --- | --- |
+| **Gerçek örnek çıktı** | `16`, `27` (ilke ve kurallar; `-IncludeIncidents` hariç) |
+| **Kısmen gerçek örnek çıktı** (kalanı belge veya modül türü) | `03` (kabul edilen alan adları), `19` (dış erişim ayarı), `26` (Safe Links, Safe Attachments ve Anti-Phish ilkeleri), `61` (giden spam ve kuruluş ayarı hariç), `74` (toplantı ilkeleri) |
+| **Yüklü modülün türleri ve Microsoft Learn** | `01`, `02`, `05`, `10`, `11`, `12`, `13`, `14`, `15`, `18`, `22`, `28`, `29`, `30`, `32`, `33`, `34`, `40`, `41`, `42`, `43`, `44`, `45`, `47`, `49`, `50`, `51`, `52`, `53`, `54`, `56`, `57`, `59`, `60`, `62`, `63`, `64`, `67`, `68`, `69`, `70`, `71`, `72`, `75` |
+| **Yalnızca Microsoft Learn** | `04`, `06`, `07`, `08`, `09`, `17`, `20`, `21`, `23`, `24`, `25`, `31`, `35`, `36`, `37`, `38`, `39`, `46`, `48`, `65`, `66`, `73` |
+| **Doğrulanamadı** | `55` (varsayılan olarak devre dışı) |
+
+`00` ve `58` Microsoft 365 verisi okumadığı için tabloda yoktur. Gerçek örnek çıktı, CISA'nın [ScubaGear](https://github.com/cisagov/ScubaGear) projesinin (CC0-1.0) yayımladığı örnek dışa aktarımdır; depoda yalnızca alan adları tutulur (`tests/Static/field-reference.psd1`) ve testler raporlarla sahte veriyi bunlarla karşılaştırır.
+
+### Script tablosu
+
 | Script | Açıklama | Bağlantı | Durum |
 | --- | --- | --- | --- |
 | 00-Install-M365Modules | Gerekli PowerShell modüllerini kurar | - (modül kurucu) | Yardımcı |
@@ -496,3 +512,8 @@ Test komutları ve ayrıntılı devir notları için [HANDOVER.md](HANDOVER.md) 
 ## Lisans
 
 Bu proje MIT lisansı altında sunulmaktadır. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
+
+- Özgün proje: © 2026 Ryan Adams, [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts)
+- Değişiklik ve eklemeler: © 2026 Mustafa Gültekin
+
+Kodu kopyalar veya dağıtırsanız iki telif satırını ve lisans metnini koruyun. `src/M365Reports` modülü tek başına dağıtılabildiği için lisansın bir kopyasını kendi klasöründe taşır.
