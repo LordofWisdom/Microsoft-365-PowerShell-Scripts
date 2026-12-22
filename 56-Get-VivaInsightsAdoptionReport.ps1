@@ -80,7 +80,7 @@ catch {
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('Analytics.Read','Reports.Read.All','User.Read.All')
+    $null = Connect-M365GraphService -Scopes @('Reports.Read.All')
     Write-Host ""
 }
 catch {

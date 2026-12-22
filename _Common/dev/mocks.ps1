@@ -23,9 +23,20 @@ function Install-Module {
     [Console]::Error.WriteLine("MOCK-INSTALL $Name $RequiredVersion $Scope $Repository clobber=$AllowClobber")
 }
 # Son Connect-MgGraph cagrisinin parametreleri $global:M365MockGraphConnect'e yazilir (IP-12 testleri).
+# Parametre kumeleri SDK ile ayni (Get-Command Connect-MgGraph -Syntax): gecersiz birlesim mock'ta da hata verir.
+# M365_MOCK_APPROLES='A,B': app-only oturumda uygulamaya verilmis izinler (yoksa yalnizca CallRecords.Read.All).
 function Connect-MgGraph {
-    param($Scopes, $ClientId, $TenantId, [switch]$NoWelcome, $ErrorAction)
-    $global:M365MockGraphConnect = [pscustomobject]@{ Scopes = @($Scopes); ClientId = $ClientId; TenantId = $TenantId }
+    [CmdletBinding(DefaultParameterSetName = 'User')]
+    param(
+        [Parameter(ParameterSetName = 'User')][string[]]$Scopes,
+        [Parameter(ParameterSetName = 'User')][Parameter(ParameterSetName = 'Cert', Mandatory)][Parameter(ParameterSetName = 'Identity')][string]$ClientId,
+        [Parameter(ParameterSetName = 'User')][Parameter(ParameterSetName = 'Cert')][string]$TenantId,
+        [Parameter(ParameterSetName = 'Cert', Mandatory)][string]$CertificateThumbprint,
+        [Parameter(ParameterSetName = 'Identity', Mandatory)][switch]$Identity,
+        [ValidateSet('Process', 'CurrentUser')][string]$ContextScope,
+        [switch]$NoWelcome
+    )
+    $global:M365MockGraphConnect = [pscustomobject]@{ Scopes = @($Scopes); ClientId = $ClientId; TenantId = $TenantId; CertificateThumbprint = $CertificateThumbprint; AppOnly = ($PSCmdlet.ParameterSetName -ne 'User') }
 }
 function Disconnect-MgGraph { param($ErrorAction) }
 # $env:M365_MOCK_APPONLY = '1' -> sertifikali uygulama (app-only) oturumu gibi davranir.
@@ -33,6 +44,11 @@ function Get-MgContext {
     param($ErrorAction)
     if ($env:M365_MOCK_APPONLY -eq '1') {
         return [pscustomobject]@{ Account = $null; AuthType = 'AppOnly'; ClientId = '99999999-8888-7777-6666-555555555555'; TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('CallRecords.Read.All') }
+    }
+    $conn = Get-Variable -Name M365MockGraphConnect -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+    if ($conn -and $conn.AppOnly) {
+        $roles = if ($env:M365_MOCK_APPROLES) { @($env:M365_MOCK_APPROLES -split ',') } else { @('CallRecords.Read.All') }
+        return [pscustomobject]@{ Account = $null; AuthType = 'AppOnly'; ClientId = $(if ($conn.ClientId) { $conn.ClientId } else { '99999999-8888-7777-6666-555555555555' }); CertificateThumbprint = $conn.CertificateThumbprint; TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = $roles }
     }
     [pscustomobject]@{ Account = 'admin@contoso.com'; AuthType = 'Delegated'; TenantId = '11111111-2222-3333-4444-555555555555' }
 }
@@ -381,7 +397,7 @@ function Get-MgAuditLogSignIn {
 # --- Kosullu erisim ilkeleri ----------------------------------------------------
 function New-MockCaPolicy {
     # Gercek SDK'da ic ice nesneler $null olmaz; ayarlanmamis denetim bos (IsEnabled = $null) nesnedir (D-033).
-    param($Id, $Name, $State, $Roles = @(), $BuiltIn = @('mfa'), $Strength = $null, $Terms = @(), $GuestTypes = $null, [switch]$WithSession)
+    param($Id, $Name, $State, $Roles = @(), $BuiltIn = @('mfa'), $Strength = $null, $Terms = @(), $GuestTypes = $null, [switch]$WithSession, $UserRisk = @(), $SignInRisk = @())
     $on = if ($WithSession) { $true } else { $null }
     [pscustomobject]@{
         Id = $Id; DisplayName = $Name; State = $State
@@ -392,7 +408,7 @@ function New-MockCaPolicy {
             Applications = [pscustomobject]@{ IncludeApplications = @('All'); ExcludeApplications = @(); IncludeUserActions = @(); IncludeAuthenticationContextClassReferences = @() }
             Platforms = [pscustomobject]@{ IncludePlatforms = @('all'); ExcludePlatforms = @() }
             Locations = [pscustomobject]@{ IncludeLocations = @('All'); ExcludeLocations = @() }
-            ClientAppTypes = @('all'); SignInRiskLevels = @(); UserRiskLevels = @()
+            ClientAppTypes = @('all'); SignInRiskLevels = $SignInRisk; UserRiskLevels = $UserRisk
         }
         GrantControls = [pscustomobject]@{ BuiltInControls = $BuiltIn; CustomAuthenticationFactors = @(); Operator = 'OR'; TermsOfUse = $Terms; AuthenticationStrength = [pscustomobject]@{ DisplayName = $Strength } }
         SessionControls = [pscustomobject]@{
@@ -410,6 +426,7 @@ function Get-MgIdentityConditionalAccessPolicy {
         New-MockCaPolicy -Id 'p1' -Name 'Yöneticiler için MFA' -State 'enabled' -Roles @('Rol-1')
         New-MockCaPolicy -Id 'p2' -Name 'Eski ilke' -State 'disabled' -BuiltIn @() -Strength 'Phishing-resistant MFA' -Terms @('tou-1')
         New-MockCaPolicy -Id 'p3' -Name 'Rapor modu ilkesi' -State 'enabledForReportingButNotEnforced' -BuiltIn @() -GuestTypes 'b2bCollaborationGuest' -WithSession
+        New-MockCaPolicy -Id 'p4' -Name 'Yüksek kullanıcı riski' -State 'enabled' -BuiltIn @('passwordChange') -UserRisk @('high')
     )
 }
 

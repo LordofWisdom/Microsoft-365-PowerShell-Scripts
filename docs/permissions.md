@@ -17,6 +17,23 @@ Scriptler `Connect-MgGraph -Scopes ...` ile etkileşimli oturum açar. İlk çal
   ```
 
   Uygulama kaydında "Mobile and desktop applications" platformu ve `http://localhost` yönlendirme adresi tanımlı olmalıdır. İzinleri yalnızca kullanacağınız scriptlere göre ekleyin. Değer geçersizse (ClientId GUID değilse) script bağlanmadan durur. Açık oturum farklı bir uygulama veya kiracıyla açılmışsa yeniden oturum açılır.
+- **Uygulama kimliğiyle oturum (app-only, IP-17):** Gözetimsiz çalıştırma için iki seçenek vardır. İkisi de yalnızca Graph scriptlerini kapsar ve gerçek bir kiracıda **denenmemiştir**.
+
+  Sertifika (`Cert:\CurrentUser\My` veya `Cert:\LocalMachine\My` içinde, özel anahtarıyla):
+
+  ```powershell
+  $env:M365_GRAPH_CLIENT_ID = '<Application (client) ID, GUID>'
+  $env:M365_GRAPH_TENANT_ID = '<kiracı GUID veya contoso.onmicrosoft.com>'
+  $env:M365_GRAPH_CERT_THUMBPRINT = '<sertifika parmak izi>'
+  ```
+
+  Yönetilen kimlik (Azure VM, Azure Automation vb.; kullanıcı atamalı kimlikte `M365_GRAPH_CLIENT_ID` de ayarlanır):
+
+  ```powershell
+  $env:M365_GRAPH_MANAGED_IDENTITY = '1'
+  ```
+
+  Tablodaki izinler bu durumda **application** izni olarak eklenmeli ve yönetici onayı verilmelidir. Application izni kullanıcı rolüyle sınırlanmaz; tüm kiracıyı kapsar. Uygulamayı yalnızca rapor için kullanın ve yalnızca gereken izinleri verin. Uygulamada görünmeyen izin için script uyarır, etkileşimli oturum açmaya çalışmaz. İstemci parolası (client secret) bilerek desteklenmez. Oturum yalnızca o PowerShell sürecinde kalır. Raporları `-NoPrompt -OutputDirectory <klasör>` ile çalıştırın.
 - **Entra rolü:** Delegated izin, oturum açan kullanıcının rolüyle sınırlıdır. Çoğu rapor için **Global Reader** yeterlidir; istisnalar tabloda belirtilmiştir.
 
 ## Matris
@@ -51,7 +68,7 @@ Scriptler `Connect-MgGraph -Scopes ...` ile etkileşimli oturum açar. İlk çal
 | 53 | `ServiceHealth.Read.All` | — | Bu adımda yeniden doğrulanmadı. |
 | 54 | `Directory.Read.All`, `Organization.Read.All` | organization-list, group-list | Değiştirilmedi: kullanıcı ve grup `onPremisesSyncEnabled` sorguları için daha dar iznin yettiği doğrulanmadı. |
 | 55 | `ComplianceManager.Read.All` | — | Varsayılan olarak devre dışı (`-Experimental`); uç nokta ve izin doğrulanamadı. |
-| 56 | `Analytics.Read`, `Reports.Read.All`, `User.Read.All` | — | Bu adımda yeniden doğrulanmadı. |
+| 56 | `Reports.Read.All` | reportroot-getoffice365activeuserdetail | Kullanılmayan `Analytics.Read` (yalnızca delegated) ve `User.Read.All` kaldırıldı. |
 | 57 | `Reports.Read.All` | — | Bu adımda yeniden doğrulanmadı. |
 | 59 | `BackupRestore-Configuration.Read.All` | backuprestoreroot-list-protectionpolicies | Faz 4.4'te doğrulandı. |
 | 60 | `Application.Read.All`, `Directory.Read.All`, `DelegatedPermissionGrant.Read.All` | serviceprincipal-list, oauth2permissiongrant-list, serviceprincipal-list-approleassignments | `Directory.Read.All`: `oauth2PermissionGrants` listesinin Learn'deki en düşük izni budur. |

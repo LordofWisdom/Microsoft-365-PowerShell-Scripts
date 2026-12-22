@@ -12,28 +12,6 @@
     [CmdletBinding()]
     param()
     Clear-M365ReadError
-    function Get-M365SkuFriendlyName {
-        param([string]$PartNumber)
-        switch ($PartNumber) {
-            'SPB' { 'Microsoft 365 Business Premium' }
-            'O365_BUSINESS_PREMIUM' { 'Microsoft 365 Business Standard' }
-            'O365_BUSINESS_ESSENTIALS' { 'Microsoft 365 Business Basic' }
-            'O365_BUSINESS' { 'Microsoft 365 Apps for Business' }
-            'ENTERPRISEPACK' { 'Office 365 E3' }
-            'ENTERPRISEPREMIUM' { 'Office 365 E5' }
-            'SPE_E3' { 'Microsoft 365 E3' }
-            'SPE_E5' { 'Microsoft 365 E5' }
-            'EMSPREMIUM' { 'Enterprise Mobility + Security E5' }
-            'ATP_ENTERPRISE' { 'Microsoft Defender for Office 365 P1' }
-            'THREAT_INTELLIGENCE' { 'Microsoft Defender for Office 365 P2' }
-            'POWER_BI_PRO' { 'Power BI Pro' }
-            'POWER_BI_PREMIUM_PER_USER' { 'Power BI Premium Per User' }
-            'TEAMS_EXPLORATORY' { 'Microsoft Teams Exploratory' }
-            'FLOW_FREE' { 'Power Automate Free' }
-            default { $PartNumber }
-        }
-    }
-
     $rows = New-Object System.Collections.Generic.List[object]
     $totalAssigned = 0
     $totalSeats = 0
@@ -59,7 +37,7 @@
 
         $rows.Add([PSCustomObject]@{
             SkuPartNumber = $partNumber
-            FriendlyName = Get-M365SkuFriendlyName $partNumber
+            FriendlyName = Get-M365SkuName $partNumber
             SkuId = Get-M365PropValue $sku 'SkuId'
             Assigned = $consumed
             EnabledSeats = $enabled

@@ -523,6 +523,96 @@ Describe 'Graph baglanti secenekleri (IP-12 / SA-04)' -Tag 'Unit' {
     }
 }
 
+Describe 'Uygulama kimligiyle Graph oturumu (IP-17)' -Tag 'Unit' {
+    BeforeAll {
+        function Connect-MgGraph { param($Scopes, $ClientId, $TenantId, $CertificateThumbprint, [switch]$Identity, $ContextScope, [switch]$NoWelcome) }
+        function Get-MgContext { param($ErrorAction) }
+        $script:EnvNames = 'M365_GRAPH_CLIENT_ID', 'M365_GRAPH_TENANT_ID', 'M365_GRAPH_CERT_THUMBPRINT', 'M365_GRAPH_MANAGED_IDENTITY'
+        $script:SavedEnv = @{}
+        foreach ($n in $script:EnvNames) { $script:SavedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+        $script:Thumb = 'A1B2C3D4E5F60718293A4B5C6D7E8F9001122334'
+        $script:AppId = 'aaaaaaaa-1111-2222-3333-444444444444'
+        function script:Set-CertEnv {
+            $env:M365_GRAPH_CLIENT_ID = $script:AppId; $env:M365_GRAPH_TENANT_ID = 'contoso.onmicrosoft.com'
+            $env:M365_GRAPH_CERT_THUMBPRINT = $script:Thumb
+        }
+    }
+    AfterAll { foreach ($n in $script:EnvNames) { [Environment]::SetEnvironmentVariable($n, $script:SavedEnv[$n]) } }
+    BeforeEach {
+        foreach ($n in $script:EnvNames) { [Environment]::SetEnvironmentVariable($n, $null) }
+        Mock Connect-MgGraph { }
+        Mock Write-Host { }
+        Mock Get-MgContext { $null }
+    }
+    It 'sertifika: ClientId, TenantId ve parmak izi iletilir; -Scopes gonderilmez; oturum surecle sinirlidir' {
+        Set-CertEnv
+        $env:M365_GRAPH_CERT_THUMBPRINT = [char]0x200E + 'a1 b2 c3 d4 e5 f6 07 18 29 3a 4b 5c 6d 7e 8f 90 01 12 23 34'
+        $null = Connect-M365GraphService -Scopes @('User.Read.All')
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter {
+            $CertificateThumbprint -ceq $script:Thumb -and $ClientId -eq $script:AppId -and $TenantId -eq 'contoso.onmicrosoft.com' -and $null -eq $Scopes -and $ContextScope -eq 'Process'
+        }
+    }
+    It 'yonetilen kimlik: -Identity; kiraci iletilmez; kullanici atamali kimligin ClientId degeri iletilir' {
+        $env:M365_GRAPH_MANAGED_IDENTITY = '1'; $env:M365_GRAPH_CLIENT_ID = $script:AppId; $env:M365_GRAPH_TENANT_ID = 'contoso.onmicrosoft.com'
+        $null = Connect-M365GraphService -Scopes @('User.Read.All')
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $Identity -and $ClientId -eq $script:AppId -and $null -eq $TenantId -and $null -eq $Scopes }
+    }
+    It 'gecersiz ya da eksik ayar baglanmadan durur: <Name>' -ForEach @(
+        @{ Name = 'kisa parmak izi'; Set = @{ M365_GRAPH_CERT_THUMBPRINT = 'A1B2' }; Match = '*parmak izi*' }
+        @{ Name = 'istemci kimligi yok'; Set = @{ M365_GRAPH_CERT_THUMBPRINT = 'A1B2C3D4E5F60718293A4B5C6D7E8F9001122334' }; Match = '*M365_GRAPH_CLIENT_ID*' }
+        @{ Name = 'ikisi birden'; Set = @{ M365_GRAPH_CERT_THUMBPRINT = 'A1B2C3D4E5F60718293A4B5C6D7E8F9001122334'; M365_GRAPH_MANAGED_IDENTITY = '1' }; Match = '*birlikte*' }
+        @{ Name = 'taninmayan deger'; Set = @{ M365_GRAPH_MANAGED_IDENTITY = 'evet' }; Match = '*1 veya 0*' }
+    ) {
+        foreach ($k in $Set.Keys) { [Environment]::SetEnvironmentVariable($k, $Set[$k]) }
+        { Connect-M365GraphService -Scopes @('User.Read.All') } | Should -Throw $Match
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+    }
+    It 'acik kullanici oturumu uygulama oturumu yerine kullanilmaz' {
+        Set-CertEnv
+        Mock Get-MgContext { [pscustomobject]@{ Account = 'a@contoso.com'; AuthType = 'Delegated'; ClientId = $script:AppId; TenantId = 't'; Scopes = @('User.Read.All') } }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All')
+        Should -Invoke Connect-MgGraph -Times 1 -Exactly -ParameterFilter { $CertificateThumbprint -eq $script:Thumb }
+    }
+    It 'acik app-only oturumda izin eksikse etkilesimli oturum denenmez, izin adi uyarida yazar' {
+        Mock Get-MgContext { [pscustomobject]@{ Account = $null; AuthType = 'AppOnly'; ClientId = 'x'; CertificateThumbprint = $null; TenantId = 't'; Scopes = @('Directory.Read.All') } }
+        $null = Connect-M365GraphService -Scopes @('User.Read.All')
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -like '*UYARI*User.Read.All*' }
+    }
+    It 'rapor ust bilgisi app-only oturumda uygulama kimligini yazar' {
+        Mock Get-MgContext { [pscustomobject]@{ Account = $null; AuthType = 'AppOnly'; ClientId = $script:AppId; TenantId = 't-1' } }
+        Get-M365TenantInfo | Should -Be "Uygulama: $($script:AppId)  |  t-1"
+    }
+}
+
+Describe 'SKU adlari ve CSV formul korumasi' -Tag 'Unit' {
+    It '<Sku> = <Name> (Learn lisans basvurusu)' -ForEach @(
+        @{ Sku = 'SPE_F1'; Name = 'Microsoft 365 F3' }
+        @{ Sku = 'DESKLESSPACK'; Name = 'Office 365 F3' }
+        @{ Sku = 'M365_F1'; Name = 'Microsoft 365 F1' }
+        @{ Sku = 'O365_BUSINESS_PREMIUM'; Name = 'Microsoft 365 Business Standard' }
+        @{ Sku = 'SPB'; Name = 'Microsoft 365 Business Premium' }
+        @{ Sku = 'BILINMEYEN_SKU'; Name = 'BILINMEYEN_SKU' }
+    ) { Get-M365SkuName $Sku | Should -Be $Name }
+    It 'CSV: formul gibi baslayan metne tirnak eklenir; sayi, tarih ve sirali metin degismez; liste okunur yazilir' {
+        Mock Get-M365TenantInfo { '' }
+        Mock Save-M365ReportSettings { }
+        Mock Write-Host { }
+        $rows = @([pscustomobject]@{ A = '=HYPERLINK("http://x")'; B = '@SUM(1)'; C = -5; D = 'a-b'; E = @('x', 'y'); F = '+90 212'; G = $true; H = $null })
+        $cols = 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H' | ForEach-Object { @{ Name = $_; Label = $_ } }
+        $r = Export-M365Report -Data $rows -Columns $cols -Title 'T' -BaseName 'Formul' -OutputDirectory (Join-Path $TestDrive 'csvf') -NoPrompt -NoOpen -Formats Csv
+        $c = Import-Csv -LiteralPath $r.Csv
+        $c.A | Should -Be "'=HYPERLINK(`"http://x`")"
+        $c.B | Should -Be "'@SUM(1)"
+        $c.C | Should -Be '-5'
+        $c.D | Should -Be 'a-b'
+        $c.E | Should -Be 'x; y'
+        $c.F | Should -Be "'+90 212"
+        $c.G | Should -Be 'True'
+        $c.H | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Rapor maskeleme (IP-15 / SA-09, Faz 5.1b)' -Tag 'Unit' {
     BeforeAll {
         $script:SavedRedact = $env:M365_REPORT_REDACT

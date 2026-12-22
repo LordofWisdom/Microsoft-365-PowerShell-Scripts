@@ -78,6 +78,11 @@ catch {
 # https://learn.microsoft.com/graph/api/callrecords-cloudcommunications-list-callrecords
 Write-Host "Checking Microsoft Graph session (application permission required)..." -ForegroundColor Cyan
 $ctx = $null
+# Sertifika / yonetilen kimlik ortam degiskenleri ayarliysa app-only oturumu ortak katman acar (IP-17).
+if ($env:M365_GRAPH_CERT_THUMBPRINT -or $env:M365_GRAPH_MANAGED_IDENTITY -eq '1') {
+    try { $null = Connect-M365GraphService -Scopes @('CallRecords.Read.All') }
+    catch { Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_ }
+}
 try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { $ctx = $null }
 $authType = [string](Get-M365PropValue $ctx 'AuthType')
 if (-not $ctx -or $authType -ne 'AppOnly') {

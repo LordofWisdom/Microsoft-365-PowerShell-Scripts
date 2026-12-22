@@ -12,6 +12,16 @@ Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.Po
 - 62: her ilke "kiracı düzeyi" ve "0 kural" görünüyordu. Kapsam ortam filtresinden okunur; "Kural sayısı", "Ortam türü" ve "Açıklama" yerine kapsam, ortamlar, iş / iş dışı / engellenen bağlayıcı sayıları ve değiştiren.
 - 27: `Get-DlpDetailReport` Microsoft tarafından kullanımdan kaldırıldı; cmdlet yoksa rapor bunu ve yerine `Export-ActivityExplorerData` önerisini yazar. Varsa olay alanları Learn'deki adlarla okunur.
 
+### Lisans, izin ve güvenlik düzeltmeleri
+- 01, 22 ve 72 artık tek bir SKU adı tablosu kullanır; adlar Learn lisans başvurusuna göre düzeltildi. Yanlış olanlar: `SPE_F1` "Microsoft 365 F1" değil **Microsoft 365 F3**, `DESKLESSPACK` "Microsoft 365 F3" değil **Office 365 F3**, `SMB_BUSINESS_PREMIUM` "Business Premium" değil **Business Standard**, `PROJECTESSENTIALS` "Plan 1" değil **Project Online Essentials**. Bazı ürünler Learn'deki güncel adıyla görünür (ör. "Microsoft Fabric (Free)").
+- 01: kiracı SKU listesinde bulunmayan lisans ataması rapordan sessizce düşüyordu; "Bilinmeyen lisans" satırı olarak yazılır.
+- 22: `-ShowCostEstimates` notu, tutarların sabit ve doğrulanmamış tahmin olduğunu belirtir.
+- 41: `-ShowPolicies` risk ilkelerini iki sabit İngilizce ada göre arıyordu ve adı farklı olanları atlıyordu; artık kullanıcı/oturum riski koşulu olan tüm Koşullu Erişim ilkeleri listelenir.
+- 56 kullanmadığı `Analytics.Read` ve `User.Read.All` izinlerini istemez.
+- CSV çıktısında `=`, `+`, `-`, `@` ile başlayan metinlere tek tırnak eklenir (SA-12, formül enjeksiyonu); liste değerleri tür adı yerine "; " ile yazılır. Sayılar etkilenmez.
+- README `Bypass` yerine `Unblock-File` ve `RemoteSigned` önerir (SA-08).
+- Graph scriptleri uygulama kimliğiyle çalışabilir (IP-17): `M365_GRAPH_CERT_THUMBPRINT` veya `M365_GRAPH_MANAGED_IDENTITY`. Gerçek kiracıda denenmedi. Açık app-only oturumda izin eksikse artık etkileşimli oturum denenmez, uyarı verilir.
+
 ### Teams raporları (D-035)
 MicrosoftTeams 8.1.0 türlerine ve Learn'e göre düzeltildi. Canlı kiracıda denenmedi.
 - 43: modülden kaldırılan `HostedVoiceMail`, `ObjectId`, `DialPlan` ve hiç var olmayan `TelephoneNumber` yerine `TelephoneNumbers` ("Atanan numaralar") ve `Identity` okunur; "Sesli mesaj" ve "Arama planı" sütunları kaldırıldı. İlke adları nesnenin `Name` alanından yazılır. Yalnızca atanmış numarası olan kullanıcılar da listelenir.
