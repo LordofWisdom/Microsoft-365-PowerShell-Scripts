@@ -459,6 +459,15 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
         $script:ModRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\src\M365Reports')).Path
         $script:Manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $script:ModRoot 'M365Reports.psd1')
     }
+    It 'modul lisansi depo lisansiyla aynidir ve iki telif sahibini de tasir (MIT)' {
+        $read = { param($p) [System.IO.File]::ReadAllText($p) -replace '\r', '' }
+        $text = & $read (Join-Path $script:ModRoot 'LICENSE')
+        $text | Should -BeExactly (& $read (Join-Path $script:ModRoot '..\..\LICENSE'))
+        foreach ($owner in 'Ryan Adams', 'Mustafa Gültekin') {
+            $text | Should -Match ('Copyright \(c\) 2026 ' + $owner)
+            $script:Manifest.Copyright | Should -Match $owner
+        }
+    }
     It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
         @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
             'Close-M365Session',

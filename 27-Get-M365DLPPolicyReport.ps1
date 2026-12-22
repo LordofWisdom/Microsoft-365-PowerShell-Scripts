@@ -181,7 +181,7 @@ try {
             Actions = if ($rulesFailed) { 'Okunamadı' } else { $actionsStr }
             Priority = Get-M365PropValue $policy 'Priority'
             CreatedBy = Get-M365PropValue $policy 'CreatedBy'
-            ModifiedBy = Get-M365PropValue $policy 'ModifiedBy'
+            ModifiedBy = Get-M365PropValue $policy 'LastModifiedBy'
             WhenCreated = Get-M365PropValue $policy 'WhenCreatedUTC'
             WhenChanged = Get-M365PropValue $policy 'WhenChangedUTC'
             Comment = Get-M365PropValue $policy 'Comment'

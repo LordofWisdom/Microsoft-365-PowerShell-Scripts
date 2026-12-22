@@ -4,6 +4,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Gerçek örnek çıktıyla karşılaştırma
+- 27: "Değiştiren" sütunu canlıda hep boş kalırdı; rapor gerçekte olmayan `ModifiedBy` alanını okuyordu. Artık `LastModifiedBy` okunur.
+- Yeni statik test: 03, 16, 19, 26, 27, 61 ve 74'ün okuduğu alanlar ve ilgili sahte veriler, ScubaGear'ın (CC0-1.0) yayımladığı gerçek kiracı çıktısındaki alan adlarıyla karşılaştırılır. Depoda yalnızca alan adları tutulur, değer tutulmaz.
+- README'ye "Kanıt düzeyi" bölümü eklendi: her raporun okuduğu alanların neyle karşılaştırıldığı yazar.
+- `src/M365Reports` modülü `LICENSE` dosyasını ve iki telif sahibini (Ryan Adams, Mustafa Gültekin) taşır; tek başına dağıtıldığında özgün telif bildirimi kaybolmaz.
+
 ### Power Platform ve DLP raporları (D-035)
 Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.PowerApps.Administration.PowerShell` 2.0.220 koduna ve Learn'e göre düzeltildi. Canlı kiracıda denenmedi.
 - 28: DLP ilkeleri var olmayan `-EnvironmentName` parametresiyle istendiği için hep "Okunamadı" çıkıyordu; ilkeler bir kez okunup ortam filtresiyle eşleştirilir. Bölge, bağlı ortam adresi ve durum sütunları artık dolu (sütun adları "Hazırlama durumu" ve "Dataverse durumu" oldu).

@@ -954,14 +954,14 @@ function Get-DlpCompliancePolicy {
         [pscustomobject]@{
             Name = 'Müşteri Verisi Koruması'; Enabled = $true; Mode = 'Enable'
             ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @()
-            Priority = 0; CreatedBy = 'admin@contoso.com'; ModifiedBy = 'admin@contoso.com'
+            Priority = 0; CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'degistiren@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-200); WhenChangedUTC = (Get-Date).AddDays(-20)
             Comment = 'Kredi kartı ve TCKN koruması'; Guid = 'dlp-1'
         },
         [pscustomobject]@{
             Name = 'Test DLP'; Enabled = $false; Mode = 'TestWithNotifications'
             ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsLocation = @('All'); EndpointDlpLocation = @('All')
-            Priority = 1; CreatedBy = 'admin@contoso.com'; ModifiedBy = 'admin@contoso.com'
+            Priority = 1; CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-100); WhenChangedUTC = (Get-Date).AddDays(-10)
             Comment = ''; Guid = 'dlp-2'
         }

@@ -71,6 +71,9 @@ Describe 'Exchange ve Purview nesneleri' -Tag 'Contract' {
         $row | Should -Match '>Hassas Bilgi<'
         $row | Should -Match 'Teams, Endpoint'
     }
+    It '27: ilkeyi son degistiren LastModifiedBy alanindan okunur' {
+        Get-Row '27' 'Müşteri Verisi Koruması' | Should -Match 'admin@contoso\.com</td>\s*<td[^>]*>degistiren@contoso\.com'
+    }
     It '48: atanan ve engellenen segmentler Learn alan adlarindan okunur' {
         Get-Row '48' 'Satış - Araştırma' | Should -Match '>Satış</td>\s*<td[^>]*>Araştırma<'
     }
