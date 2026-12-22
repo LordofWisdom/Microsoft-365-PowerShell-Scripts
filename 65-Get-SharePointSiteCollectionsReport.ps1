@@ -65,56 +65,16 @@ catch {
     Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving site collections..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    if ($IncludeOneDrive) {
-        $sites = @(Get-SPOSite -Limit All)
-    }
-    else {
-        $sites = @(Get-SPOSite -Limit All -Filter "Template -ne 'SPSPERS#10'")
-    }
-
-    $siteTotal = $sites.Count
-    Write-Host "Found $siteTotal site collection(s). Processing...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($site in $sites) {
-        $progressCounter++
-        if ($siteTotal -gt 0) {
-            Write-Progress -Activity "Processing Sites" -Status "Site $progressCounter of $siteTotal" -PercentComplete (($progressCounter / $siteTotal) * 100)
-        }
-
-        $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
-        $storageQuotaMB = [double](Get-M365PropValue $site 'StorageQuota')
-        $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
-        $template = [string](Get-M365PropValue $site 'Template')
-
-        $script:Results += [PSCustomObject]@{
-            SiteUrl = Get-M365PropValue $site 'Url'
-            Title = Get-M365PropValue $site 'Title'
-            Owner = Get-M365PropValue $site 'Owner'
-            Template = $template
-            StorageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
-            StorageQuotaGB = [math]::Round($storageQuotaMB / 1024, 2)
-            SharingCapability = Get-M365PropValue $site 'SharingCapability'
-            LockState = Get-M365PropValue $site 'LockState'
-            Status = Get-M365PropValue $site 'Status'
-            LastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
-            DaysSinceModified = if ($lastModifiedRaw) { (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days } else { $null }
-            IsOneDrive = ($template -eq 'SPSPERS#10')
-        }
-    }
-
-    Write-Progress -Activity "Processing Sites" -Completed
+    $report = Get-M365SharePointSite -IncludeOneDrive:$IncludeOneDrive
 }
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $totalStorage = [math]::Round((($script:Results | Measure-Object -Property StorageUsedGB -Sum).Sum), 2)
@@ -159,6 +119,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'SharePoint_Site_Koleksiyonlari' `
         -Columns $siteCols -Summary $siteSummary -Notes $siteNotes `
         -BadgeRules @{ SharingCapability = @{ 'Disabled' = 'ok'; 'ExistingExternalUserSharingOnly' = 'info'; 'ExternalUserSharingOnly' = 'warn'; 'ExternalUserAndGuestSharing' = 'bad' }; LockState = @{ 'Unlock' = 'ok'; 'ReadOnly' = 'warn'; 'NoAccess' = 'bad' }; IsOneDrive = @{ 'True' = 'info'; 'False' = '' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

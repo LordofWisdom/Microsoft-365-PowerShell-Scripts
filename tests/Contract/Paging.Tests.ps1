@@ -46,8 +46,8 @@ Describe '38 Get-MessageTraceV2' -Tag 'Contract' {
         $script:R['38-max'].Exit | Should -Be 0 -Because $script:R['38-max'].StdErr
         Get-Text '38-max' | Should -Match 'İleti izleme \(eksik sonuç\)'
     }
-    It 'zaman damgalarinin UTC oldugu notta yazar' {
-        Get-Text '38-7d' | Should -Match 'Zaman damgaları UTC'
+    It "zamanlarin UTC'den yerel saate cevrildigi notta yazar" {
+        Get-Text '38-7d' | Should -Match 'zamanları UTC verir; raporda yerel saate çevrilir'
     }
 }
 

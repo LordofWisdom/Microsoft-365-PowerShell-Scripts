@@ -71,64 +71,18 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-$incidentCount = 0
-$advisoryCount = 0
-
-Write-Host "Retrieving service health data..." -ForegroundColor Cyan
 
 try {
-    $uri = "https://graph.microsoft.com/v1.0/admin/serviceAnnouncement/issues"
-    $issues = @(Get-M365GraphAll -Uri $uri)
-    $issueTotal = $issues.Count
-
-    Write-Host "Found $issueTotal service health issue(s). Processing...`n" -ForegroundColor Green
-
-    $startDate = (Get-Date).AddDays(-$DaysBack)
-
-    foreach ($issue in $issues) {
-        $startRaw = Get-M365PropValue $issue 'startDateTime'
-        $issueDate = $null
-        if ($startRaw) {
-            # Cozulemeyen tarih kaydi elemez; olay rapora girer.
-            try { $issueDate = [DateTime](ConvertFrom-M365ServiceTime $startRaw) } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
-        }
-        if ($issueDate -and $issueDate -lt $startDate) { continue }
-
-        $issueClassification = [string](Get-M365PropValue $issue 'classification')
-        if ($IssueType -ne "All" -and $issueClassification -ne $IssueType) { continue }
-
-        $issueStatus = [string](Get-M365PropValue $issue 'status')
-        # Learn serviceHealthIssue: isResolved. Alan yoksa durumdan cikarilir.
-        $resolvedRaw = Get-M365PropValue $issue 'isResolved'
-        $isResolved = if ($null -ne $resolvedRaw) { [bool]$resolvedRaw } else { $issueStatus -in @('serviceRestored','postIncidentReviewPublished','resolved','falsePositive') }
-        if ($Status -eq "Active" -and $isResolved) { continue }
-        if ($Status -eq "Resolved" -and -not $isResolved) { continue }
-
-        if ($issueClassification -eq "Incident") { $incidentCount++ }
-        if ($issueClassification -eq "Advisory") { $advisoryCount++ }
-
-        $script:Results += [PSCustomObject]@{
-            IssueId = Get-M365PropValue $issue 'id'
-            Title = Get-M365PropValue $issue 'title'
-            Classification = $issueClassification
-            Status = $issueStatus
-            Service = Get-M365PropValue $issue 'service'
-            Feature = Get-M365PropValue $issue 'feature'
-            StartDateTime = Get-M365PropValue $issue 'startDateTime'
-            EndDateTime = Get-M365PropValue $issue 'endDateTime'
-            LastModifiedDateTime = Get-M365PropValue $issue 'lastModifiedDateTime'
-            ImpactDescription = Get-M365PropValue $issue 'impactDescription'
-            Origin = Get-M365PropValue $issue 'origin'
-            IsResolved = $isResolved
-        }
-    }
+    $report = Get-M365ServiceHealthIssue -IssueType $IssueType -Status $Status -DaysBack $DaysBack
 }
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
+$incidentCount = $report.Summary.IncidentCount
+$advisoryCount = $report.Summary.AdvisoryCount
 
 if ($script:Results.Count -gt 0) {
     $activeCount = @($script:Results | Where-Object { -not $_.IsResolved }).Count
@@ -171,6 +125,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'M365_Hizmet_Durumu' `
         -Columns $healthCols -Summary $healthSummary -Notes $healthNotes `
         -BadgeRules @{ Classification = @{ 'Incident' = 'bad'; 'Advisory' = 'info' }; IsResolved = @{ 'True' = 'ok'; 'False' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

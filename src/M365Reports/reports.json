@@ -1,0 +1,1167 @@
+[
+  {
+    "Id": "01",
+    "Script": "01-Get-M365UserLicenseReport.ps1",
+    "Title": "Microsoft 365 Kullanıcı Lisans Raporu",
+    "Function": "Get-M365UserLicense",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.DirectoryManagement",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "LicenseAssignment.Read.All",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "02",
+    "Script": "02-Get-M365InactiveUsersReport.ps1",
+    "Title": "Microsoft 365 Pasif Kullanıcı Raporu",
+    "Function": "Get-M365InactiveUser",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.DirectoryManagement",
+      "Microsoft.Graph.Reports",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All",
+      "LicenseAssignment.Read.All",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "03",
+    "Script": "03-Get-M365ExternalForwardingReport.ps1",
+    "Title": "Microsoft 365 Harici Yönlendirme Raporu",
+    "Function": "Get-M365ExternalForwarding",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "04",
+    "Script": "04-Get-M365MailboxSizeReport.ps1",
+    "Title": "Exchange Online Posta Kutusu Boyut Raporu",
+    "Function": "Get-M365MailboxSize",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "05",
+    "Script": "05-Get-M365GroupMembershipsReport.ps1",
+    "Title": "Microsoft 365 Grup Üyelikleri Raporu",
+    "Function": "Get-M365GroupMembership",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Groups",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "Group.Read.All",
+      "GroupMember.Read.All",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "06",
+    "Script": "06-Get-M365OneDriveUsageReport.ps1",
+    "Title": "OneDrive Kullanım ve Depolama Raporu",
+    "Function": "Get-M365OneDriveUsage",
+    "Service": "SharePoint",
+    "Connect": [
+      "Connect-M365GraphService",
+      "Connect-M365SharePoint"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Graph.Users",
+      "Microsoft.Online.SharePoint.PowerShell"
+    ],
+    "GraphScopes": [
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "07",
+    "Script": "07-Get-M365SharePointExternalSharingReport.ps1",
+    "Title": "SharePoint Harici Paylaşım Raporu",
+    "Function": "Get-M365SharePointExternalSharing",
+    "Service": "SharePoint",
+    "Connect": [
+      "Connect-M365SharePoint"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Online.SharePoint.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "08",
+    "Script": "08-Search-M365UnifiedAuditLog.ps1",
+    "Title": "Microsoft 365 Birleşik Denetim Günlüğü Raporu",
+    "Function": "Get-M365AuditLogRecord",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "09",
+    "Script": "09-Get-M365RoomMailboxUsageReport.ps1",
+    "Title": "Microsoft 365 Toplantı Odası Kullanım Raporu",
+    "Function": "Get-M365RoomMailbox",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "10",
+    "Script": "10-Get-M365TeamsMeetingAttendanceReport.ps1",
+    "Title": "Microsoft Teams Toplantı Katılım Raporu",
+    "Function": "Get-M365TeamsCallRecord",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "CallRecords.Read.All"
+    ]
+  },
+  {
+    "Id": "11",
+    "Script": "11-Get-M365MFAStatusReport.ps1",
+    "Title": "Microsoft 365 MFA Durum Raporu",
+    "Function": "Get-M365MfaStatus",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.SignIns",
+      "Microsoft.Graph.Reports",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All",
+      "Directory.Read.All",
+      "User.Read.All",
+      "UserAuthenticationMethod.Read.All"
+    ]
+  },
+  {
+    "Id": "12",
+    "Script": "12-Get-M365RiskySignInsReport.ps1",
+    "Title": "Microsoft 365 Riskli Oturum Açmalar Raporu",
+    "Function": "Get-M365RiskySignIn",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Reports"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All"
+    ]
+  },
+  {
+    "Id": "13",
+    "Script": "13-Get-M365GuestUsersAuditReport.ps1",
+    "Title": "Microsoft 365 Konuk Kullanıcı Denetim Raporu",
+    "Function": "Get-M365GuestUser",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Groups",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All",
+      "Directory.Read.All",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "14",
+    "Script": "14-Get-M365PrivilegedRoleAssignmentsReport.ps1",
+    "Title": "Microsoft 365 Ayrıcalıklı Rol Atamaları Raporu",
+    "Function": "Get-M365PrivilegedRoleAssignment",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Groups",
+      "Microsoft.Graph.Identity.DirectoryManagement",
+      "Microsoft.Graph.Identity.Governance",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "Directory.Read.All",
+      "RoleManagement.Read.Directory",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "15",
+    "Script": "15-Get-M365ConditionalAccessPoliciesReport.ps1",
+    "Title": "Microsoft 365 Koşullu Erişim İlkeleri Raporu",
+    "Function": "Get-M365ConditionalAccessPolicy",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.SignIns"
+    ],
+    "GraphScopes": [
+      "Policy.Read.All"
+    ]
+  },
+  {
+    "Id": "16",
+    "Script": "16-Get-M365MailFlowRulesReport.ps1",
+    "Title": "Microsoft 365 Posta Akışı Kuralları Raporu",
+    "Function": "Get-M365MailFlowRule",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "17",
+    "Script": "17-Get-M365SpamMalwareReport.ps1",
+    "Title": "Microsoft 365 Spam ve Kötü Amaçlı Yazılım Raporu",
+    "Function": "Get-M365QuarantineMessage",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "18",
+    "Script": "18-Get-M365TeamsLifecycleReport.ps1",
+    "Title": "Microsoft Teams Yaşam Döngüsü Raporu",
+    "Function": "Get-M365TeamLifecycle",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "19",
+    "Script": "19-Get-M365TeamsExternalAccessReport.ps1",
+    "Title": "Microsoft Teams Harici Erişim Raporu",
+    "Function": "Get-M365TeamExternalAccess",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "20",
+    "Script": "20-Get-M365SharePointInactiveSitesReport.ps1",
+    "Title": "SharePoint Hareketsiz Siteler Raporu",
+    "Function": "Get-M365SharePointInactiveSite",
+    "Service": "SharePoint",
+    "Connect": [
+      "Connect-M365SharePoint"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Online.SharePoint.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "21",
+    "Script": "21-Audit-M365LicenseAssignmentChanges.ps1",
+    "Title": "Microsoft 365 Lisans Atama Değişiklikleri Denetimi",
+    "Function": "Get-M365LicenseChange",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "22",
+    "Script": "22-Get-M365UnusedLicensesReport.ps1",
+    "Title": "Microsoft 365 Kullanılmayan Lisanslar Raporu",
+    "Function": "Get-M365UnusedLicense",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.DirectoryManagement"
+    ],
+    "GraphScopes": [
+      "LicenseAssignment.Read.All"
+    ]
+  },
+  {
+    "Id": "23",
+    "Script": "23-Get-M365MailboxPermissionsReport.ps1",
+    "Title": "Microsoft 365 Posta Kutusu İzinleri Raporu",
+    "Function": "Get-M365MailboxPermission",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "24",
+    "Script": "24-Audit-M365FileDeletionReport.ps1",
+    "Title": "Microsoft 365 Dosya Silme Denetim Raporu",
+    "Function": "Get-M365FileDeletion",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "25",
+    "Script": "25-Audit-M365AdminActivityReport.ps1",
+    "Title": "Microsoft 365 Yönetici Etkinlikleri Denetimi",
+    "Function": "Get-M365AdminActivity",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "26",
+    "Script": "26-Get-M365DefenderThreatProtectionReport.ps1",
+    "Title": "Microsoft Defender for Office 365 Tehdit Koruması Raporu",
+    "Function": "Get-M365ThreatProtection",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "27",
+    "Script": "27-Get-M365DLPPolicyReport.ps1",
+    "Title": "Microsoft 365 Veri Kaybı Önleme (DLP) Raporu",
+    "Function": "Get-M365DlpPolicy",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "28",
+    "Script": "28-Get-PowerPlatformEnvironmentReport.ps1",
+    "Title": "Power Platform Ortam Raporu",
+    "Function": "Get-M365PowerPlatformEnvironment",
+    "Service": "PowerPlatform",
+    "Connect": [
+      "Connect-M365PowerPlatform"
+    ],
+    "Modules": [
+      "Microsoft.PowerApps.Administration.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "29",
+    "Script": "29-Get-PowerAutomateFlowsInventory.ps1",
+    "Title": "Power Automate Akış Envanteri",
+    "Function": "Get-M365PowerAutomateFlow",
+    "Service": "PowerPlatform",
+    "Connect": [
+      "Connect-M365PowerPlatform"
+    ],
+    "Modules": [
+      "Microsoft.PowerApps.Administration.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "30",
+    "Script": "30-Get-PowerAppsUsageReport.ps1",
+    "Title": "Power Apps Kullanım ve Benimseme Raporu",
+    "Function": "Get-M365PowerApp",
+    "Service": "PowerPlatform",
+    "Connect": [
+      "Connect-M365PowerPlatform"
+    ],
+    "Modules": [
+      "Microsoft.PowerApps.Administration.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "31",
+    "Script": "31-Get-PowerBIWorkspaceReport.ps1",
+    "Title": "Power BI Çalışma Alanı Raporu",
+    "Function": "Get-M365PowerBIWorkspace",
+    "Service": "PowerPlatform",
+    "Connect": [
+      "Connect-M365PowerBI"
+    ],
+    "Modules": [
+      "MicrosoftPowerBIMgmt"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "32",
+    "Script": "32-Get-IntuneDeviceComplianceReport.ps1",
+    "Title": "Intune Cihaz Uyumluluk Raporu",
+    "Function": "Get-M365DeviceCompliance",
+    "Service": "Intune",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.DeviceManagement"
+    ],
+    "GraphScopes": [
+      "DeviceManagementManagedDevices.Read.All"
+    ]
+  },
+  {
+    "Id": "33",
+    "Script": "33-Get-IntuneAppProtectionPoliciesReport.ps1",
+    "Title": "Intune Uygulama Koruma İlkeleri Raporu",
+    "Function": "Get-M365AppProtectionPolicy",
+    "Service": "Intune",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "DeviceManagementApps.Read.All"
+    ]
+  },
+  {
+    "Id": "34",
+    "Script": "34-Get-AzureADConditionalAccessSignInLogs.ps1",
+    "Title": "Azure AD Koşullu Erişim Giriş Günlükleri",
+    "Function": "Get-M365ConditionalAccessSignIn",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Reports"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All",
+      "Policy.Read.All"
+    ]
+  },
+  {
+    "Id": "35",
+    "Script": "35-Get-M365RetentionPoliciesReport.ps1",
+    "Title": "Microsoft 365 Saklama İlkeleri ve Etiketleri Raporu",
+    "Function": "Get-M365RetentionPolicy",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "36",
+    "Script": "36-Get-M365eDiscoveryCasesReport.ps1",
+    "Title": "Microsoft 365 eDiscovery Davaları Raporu",
+    "Function": "Get-M365EDiscoveryCase",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "37",
+    "Script": "37-Get-M365SensitivityLabelsReport.ps1",
+    "Title": "Microsoft 365 Hassasiyet Etiketleri Raporu",
+    "Function": "Get-M365SensitivityLabel",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "38",
+    "Script": "38-Get-ExchangeAdvancedMessageTrace.ps1",
+    "Title": "Exchange Online Gelişmiş İleti İzleme Raporu",
+    "Function": "Get-M365MessageTrace",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "39",
+    "Script": "39-Get-ExchangeJournalingArchivingReport.ps1",
+    "Title": "Exchange Online Günlükleme ve Arşivleme Raporu",
+    "Function": "Get-M365JournalArchive",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "40",
+    "Script": "40-Get-AzureADB2BCollaborationReport.ps1",
+    "Title": "Azure AD B2B İşbirliği Ayarları Raporu",
+    "Function": "Get-M365ExternalCollaboration",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.SignIns",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "Policy.Read.All",
+      "User.Read.All"
+    ]
+  },
+  {
+    "Id": "41",
+    "Script": "41-Get-AzureADIdentityProtectionReport.ps1",
+    "Title": "Azure AD Identity Protection Raporu",
+    "Function": "Get-M365IdentityRisk",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.SignIns"
+    ],
+    "GraphScopes": [
+      "IdentityRiskEvent.Read.All",
+      "IdentityRiskyUser.Read.All",
+      "Policy.Read.All"
+    ]
+  },
+  {
+    "Id": "42",
+    "Script": "42-Get-TeamsChannelAnalyticsReport.ps1",
+    "Title": "Microsoft Teams Kanal Analizi Raporu",
+    "Function": "Get-M365TeamChannel",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "43",
+    "Script": "43-Get-TeamsVoiceCallingReport.ps1",
+    "Title": "Microsoft Teams Sesli Arama Raporu",
+    "Function": "Get-M365TeamsVoiceUser",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "44",
+    "Script": "44-Get-IntuneConfigurationProfilesReport.ps1",
+    "Title": "Intune Yapılandırma Profilleri Raporu",
+    "Function": "Get-M365DeviceConfigurationProfile",
+    "Service": "Intune",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.DeviceManagement"
+    ],
+    "GraphScopes": [
+      "DeviceManagementConfiguration.Read.All"
+    ]
+  },
+  {
+    "Id": "45",
+    "Script": "45-Get-MobileDeviceManagementReport.ps1",
+    "Title": "Mobil Cihaz Yönetimi (MDM) Raporu",
+    "Function": "Get-M365ManagedDevice",
+    "Service": "Intune",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.DeviceManagement"
+    ],
+    "GraphScopes": [
+      "DeviceManagementManagedDevices.Read.All"
+    ]
+  },
+  {
+    "Id": "46",
+    "Script": "46-Get-CommunicationComplianceReport.ps1",
+    "Title": "İletişim Uyumluluğu (Communication Compliance) Raporu",
+    "Function": "Get-M365CommunicationCompliancePolicy",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "47",
+    "Script": "47-Get-InsiderRiskManagementReport.ps1",
+    "Title": "Insider Risk Management Uyarı Raporu",
+    "Function": "Get-M365InsiderRiskAlert",
+    "Service": "Security",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "SecurityAlert.Read.All"
+    ]
+  },
+  {
+    "Id": "48",
+    "Script": "48-Get-InformationBarriersReport.ps1",
+    "Title": "Bilgi Engelleri (Information Barriers) Raporu",
+    "Function": "Get-M365InformationBarrierPolicy",
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365Compliance"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "49",
+    "Script": "49-Get-AzureADPIMReport.ps1",
+    "Title": "Entra ID PIM Rol Atamaları Raporu",
+    "Function": "Get-M365PimAssignment",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "Directory.Read.All",
+      "RoleManagement.Read.Directory"
+    ]
+  },
+  {
+    "Id": "50",
+    "Script": "50-Get-MicrosoftSecureScoreReport.ps1",
+    "Title": "Microsoft Secure Score Raporu",
+    "Function": "Get-M365SecureScore",
+    "Service": "Security",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "SecurityEvents.Read.All"
+    ]
+  },
+  {
+    "Id": "51",
+    "Script": "51-Get-DefenderEndpointDeviceReport.ps1",
+    "Title": "Microsoft Defender for Endpoint Cihaz Raporu",
+    "Function": "Get-M365DefenderDevice",
+    "Service": "Security",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.DeviceManagement"
+    ],
+    "GraphScopes": [
+      "DeviceManagementConfiguration.Read.All",
+      "DeviceManagementManagedDevices.Read.All"
+    ]
+  },
+  {
+    "Id": "52",
+    "Script": "52-Get-AzureADAppRegistrationsReport.ps1",
+    "Title": "Entra ID Uygulama Kayıtları Raporu",
+    "Function": "Get-M365AppRegistration",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Applications"
+    ],
+    "GraphScopes": [
+      "Application.Read.All"
+    ]
+  },
+  {
+    "Id": "53",
+    "Script": "53-Get-ServiceHealthIncidentsReport.ps1",
+    "Title": "Microsoft 365 Hizmet Durumu Raporu",
+    "Function": "Get-M365ServiceHealthIssue",
+    "Service": "General",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "ServiceHealth.Read.All"
+    ]
+  },
+  {
+    "Id": "54",
+    "Script": "54-Get-HybridIdentityADConnectReport.ps1",
+    "Title": "Hibrit Kimlik ve Entra ID Connect Raporu",
+    "Function": "Get-M365HybridIdentity",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Groups",
+      "Microsoft.Graph.Identity.DirectoryManagement",
+      "Microsoft.Graph.Users"
+    ],
+    "GraphScopes": [
+      "Directory.Read.All",
+      "Organization.Read.All"
+    ]
+  },
+  {
+    "Id": "55",
+    "Script": "55-Get-ComplianceManagerAssessmentsReport.ps1",
+    "Title": "Microsoft Purview Uyumluluk Puanı Raporu",
+    "Function": null,
+    "Service": "Purview",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "ComplianceManager.Read.All"
+    ]
+  },
+  {
+    "Id": "56",
+    "Script": "56-Get-VivaInsightsAdoptionReport.ps1",
+    "Title": "Microsoft Viva Insights Benimseme Raporu",
+    "Function": "Get-M365VivaAdoption",
+    "Service": "General",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "Reports.Read.All"
+    ]
+  },
+  {
+    "Id": "57",
+    "Script": "57-Get-M365UsageAnalyticsReport.ps1",
+    "Title": "Microsoft 365 Kullanım Analitiği Raporu",
+    "Function": "Get-M365UsageAnalytics",
+    "Service": "General",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "Reports.Read.All"
+    ]
+  },
+  {
+    "Id": "58",
+    "Script": "58-Get-NetworkConnectivityReport.ps1",
+    "Title": "Microsoft 365 Ağ Bağlantısı Raporu",
+    "Function": "Get-M365NetworkConnectivity",
+    "Service": "General",
+    "Connect": [],
+    "Modules": [],
+    "GraphScopes": []
+  },
+  {
+    "Id": "59",
+    "Script": "59-Get-BackupPoliciesReport.ps1",
+    "Title": "Microsoft 365 Yedekleme İlkeleri Raporu",
+    "Function": "Get-M365BackupPolicy",
+    "Service": "General",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "BackupRestore-Configuration.Read.All"
+    ]
+  },
+  {
+    "Id": "60",
+    "Script": "60-Get-ServicePrincipalPermissionsReport.ps1",
+    "Title": "Servis Sorumlusu İzinleri Raporu",
+    "Function": "Get-M365ServicePrincipalPermission",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "Application.Read.All",
+      "DelegatedPermissionGrant.Read.All",
+      "Directory.Read.All"
+    ]
+  },
+  {
+    "Id": "61",
+    "Script": "61-Get-EOPAdvancedConfigReport.ps1",
+    "Title": "Exchange Online Protection Yapılandırma Raporu",
+    "Function": "Get-M365EopPolicy",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "62",
+    "Script": "62-Get-PowerPlatformDLPPoliciesReport.ps1",
+    "Title": "Power Platform DLP İlkeleri Raporu",
+    "Function": "Get-M365PowerPlatformDlpPolicy",
+    "Service": "PowerPlatform",
+    "Connect": [
+      "Connect-M365PowerPlatform"
+    ],
+    "Modules": [
+      "Microsoft.PowerApps.Administration.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "63",
+    "Script": "63-Get-AzureADAccessReviewsReport.ps1",
+    "Title": "Entra ID Erişim Gözden Geçirmeleri Raporu",
+    "Function": "Get-M365AccessReview",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "AccessReview.Read.All"
+    ]
+  },
+  {
+    "Id": "64",
+    "Script": "64-Get-TeamsAppPermissionsReport.ps1",
+    "Title": "Microsoft Teams Uygulama Kataloğu Raporu",
+    "Function": "Get-M365TeamsAppCatalog",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "65",
+    "Script": "65-Get-SharePointSiteCollectionsReport.ps1",
+    "Title": "SharePoint Site Koleksiyonları Raporu",
+    "Function": "Get-M365SharePointSite",
+    "Service": "SharePoint",
+    "Connect": [
+      "Connect-M365SharePoint"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Online.SharePoint.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "66",
+    "Script": "66-Get-ExchangeMailboxDatabasesReport.ps1",
+    "Title": "Exchange Online Posta Kutusu Dağılımı Raporu",
+    "Function": "Get-M365MailboxDatabase",
+    "Service": "Exchange",
+    "Connect": [
+      "Connect-M365ExchangeOnline"
+    ],
+    "Modules": [
+      "ExchangeOnlineManagement"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "67",
+    "Script": "67-Get-DefenderAttackSimulationReport.ps1",
+    "Title": "Defender Saldırı Simülasyonu Raporu",
+    "Function": "Get-M365AttackSimulation",
+    "Service": "Security",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "AttackSimulation.Read.All"
+    ]
+  },
+  {
+    "Id": "68",
+    "Script": "68-Get-AzureADEntitlementManagementReport.ps1",
+    "Title": "Entra ID Erişim Paketleri Raporu",
+    "Function": "Get-M365AccessPackage",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "EntitlementManagement.Read.All"
+    ]
+  },
+  {
+    "Id": "69",
+    "Script": "69-Get-M365GroupsExpirationReport.ps1",
+    "Title": "Microsoft 365 Grup Süre Sonu Raporu",
+    "Function": "Get-M365GroupExpiration",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Groups"
+    ],
+    "GraphScopes": [
+      "Directory.Read.All",
+      "Group.Read.All"
+    ]
+  },
+  {
+    "Id": "70",
+    "Script": "70-Get-IntuneAppInventoryReport.ps1",
+    "Title": "Intune Uygulama Envanteri",
+    "Function": "Get-M365MobileApp",
+    "Service": "Intune",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "DeviceManagementApps.Read.All"
+    ]
+  },
+  {
+    "Id": "71",
+    "Script": "71-Get-CloudAppSecurityReport.ps1",
+    "Title": "Defender for Cloud Apps Uyarı Raporu",
+    "Function": "Get-M365CloudAppAlert",
+    "Service": "Security",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication"
+    ],
+    "GraphScopes": [
+      "SecurityAlert.Read.All"
+    ]
+  },
+  {
+    "Id": "72",
+    "Script": "72-Get-M365LicenseUsageTrendsReport.ps1",
+    "Title": "Microsoft 365 Lisans Kullanım Raporu",
+    "Function": "Get-M365LicenseUsage",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Identity.DirectoryManagement"
+    ],
+    "GraphScopes": [
+      "LicenseAssignment.Read.All"
+    ]
+  },
+  {
+    "Id": "73",
+    "Script": "73-Get-SharePointHubSitesReport.ps1",
+    "Title": "SharePoint Hub Siteleri Raporu",
+    "Function": "Get-M365SharePointHubSite",
+    "Service": "SharePoint",
+    "Connect": [
+      "Connect-M365SharePoint"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Online.SharePoint.PowerShell"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "74",
+    "Script": "74-Get-TeamsPoliciesInventoryReport.ps1",
+    "Title": "Microsoft Teams İlkeleri Envanteri",
+    "Function": "Get-M365TeamsPolicy",
+    "Service": "Teams",
+    "Connect": [
+      "Connect-MicrosoftTeams"
+    ],
+    "Modules": [
+      "MicrosoftTeams"
+    ],
+    "GraphScopes": []
+  },
+  {
+    "Id": "75",
+    "Script": "75-Get-AzureADAuthenticationMethodsReport.ps1",
+    "Title": "Entra ID Kimlik Doğrulama Yöntemleri Raporu",
+    "Function": "Get-M365AuthenticationRegistration",
+    "Service": "Entra",
+    "Connect": [
+      "Connect-M365GraphService"
+    ],
+    "Modules": [
+      "Microsoft.Graph.Authentication",
+      "Microsoft.Graph.Reports"
+    ],
+    "GraphScopes": [
+      "AuditLog.Read.All"
+    ]
+  }
+]

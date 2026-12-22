@@ -1849,6 +1849,21 @@ function Get-M365PolicyScope {
     }
 }
 
+# Saklama suresi lisansa ve ilkeye baglidir; raporlar tarihi kirpmaz, eski aralikta uyarir.
+# Learn (audit-log-retention-policies): Audit (Standard) 180 gun (17 Ekim 2023 oncesi kayitlar 90 gun);
+# Audit (Premium) E5 kullanicilari icin Exchange/SharePoint/OneDrive/Entra kayitlarini 1 yil;
+# ozel ilke + 10 yil eklentisiyle 10 yila kadar. Daha eski kayitlar servisten donmez.
+# Baslangic 180 gunden eskiyse konsola uyari yazar ve rapor notunu dondurur; degilse $null.
+function New-M365AuditRetentionNote {
+    param([Parameter(Mandatory)][datetime]$StartDate)
+    $standardRetentionDays = 180
+    if ($StartDate -ge (Get-Date).AddDays(-$standardRetentionDays)) { return $null }
+    Write-Host "WARNING: StartDate is more than $standardRetentionDays days ago." -ForegroundColor Yellow
+    Write-Host "  Audit (Standard) keeps records for $standardRetentionDays days; older records are returned only" -ForegroundColor Yellow
+    Write-Host "  with Audit (Premium) / retention policies (1 year, up to 10 years with the add-on).`n" -ForegroundColor Yellow
+    return "Başlangıç tarihi $standardRetentionDays günden eski. Audit (Standard) kayıtları $standardRetentionDays gün saklar; daha eski kayıtlar yalnızca Audit (Premium) / saklama ilkesi kapsamındaysa döner (1 yıl; eklentiyle 10 yıla kadar). Bu aralıkta kayıt görünmemesi etkinlik olmadığı anlamına gelmeyebilir."
+}
+
 # --------------------------------------------------------------------------------
 # Birlesik denetim gunlugu: tam sayfalama (Faz 4.3, IP-07)
 #   Learn (Search-UnifiedAuditLog): ayni SessionId ile SessionCommand ReturnLargeSet

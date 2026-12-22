@@ -76,97 +76,15 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Retrieve mailboxes
-Write-Host "Retrieving mailboxes..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $filter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
-    } elseif ($SharedMailboxesOnly) {
-        "RecipientTypeDetails -eq 'SharedMailbox'"
-    } else {
-        $null
-    }
-    
-    if ($filter) {
-        $mailboxes = Get-Mailbox -Filter $filter -ResultSize Unlimited
-    } else {
-        $mailboxes = Get-Mailbox -ResultSize Unlimited
-    }
-    
-    Write-Host "Found $(@($mailboxes).Count) mailbox(es). Checking permissions...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($mailbox in $mailboxes) {
-        $progressCounter++
-        Write-Progress -Activity "Checking Permissions" -Status "Mailbox $progressCounter of $(@($mailboxes).Count)" -PercentComplete (($progressCounter / @($mailboxes).Count) * 100)
-        
-        try {
-            # FullAccess permissions
-            if ($PermissionType -eq "All" -or $PermissionType -eq "FullAccess") {
-                $fullAccessPerms = Get-MailboxPermission -Identity $mailbox.PrimarySmtpAddress | Where-Object {
-                    $_.User -notlike "NT AUTHORITY\SELF" -and $_.User -notlike "S-1-5-*" -and $_.AccessRights -contains "FullAccess"
-                }
-                
-                foreach ($perm in $fullAccessPerms) {
-                    $script:Results += [PSCustomObject]@{
-                        Mailbox = $mailbox.PrimarySmtpAddress
-                        MailboxType = $mailbox.RecipientTypeDetails
-                        User = $perm.User
-                        PermissionType = "FullAccess"
-                        AccessRights = ($perm.AccessRights -join ", ")
-                        IsInherited = $perm.IsInherited
-                        Deny = $perm.Deny
-                    }
-                }
-            }
-            
-            # SendAs permissions
-            if ($PermissionType -eq "All" -or $PermissionType -eq "SendAs") {
-                $sendAsPerms = Get-RecipientPermission -Identity $mailbox.PrimarySmtpAddress | Where-Object {
-                    $_.Trustee -notlike "NT AUTHORITY\SELF" -and $_.Trustee -notlike "S-1-5-*" -and $_.AccessRights -contains "SendAs"
-                }
-                
-                foreach ($perm in $sendAsPerms) {
-                    $script:Results += [PSCustomObject]@{
-                        Mailbox = $mailbox.PrimarySmtpAddress
-                        MailboxType = $mailbox.RecipientTypeDetails
-                        User = $perm.Trustee
-                        PermissionType = "SendAs"
-                        AccessRights = ($perm.AccessRights -join ", ")
-                        IsInherited = $perm.IsInherited
-                        Deny = $false
-                    }
-                }
-            }
-            
-            # SendOnBehalf permissions
-            if (($PermissionType -eq "All" -or $PermissionType -eq "SendOnBehalf") -and $mailbox.GrantSendOnBehalfTo) {
-                foreach ($delegate in $mailbox.GrantSendOnBehalfTo) {
-                    $script:Results += [PSCustomObject]@{
-                        Mailbox = $mailbox.PrimarySmtpAddress
-                        MailboxType = $mailbox.RecipientTypeDetails
-                        User = $delegate
-                        PermissionType = "SendOnBehalf"
-                        AccessRights = "SendOnBehalf"
-                        IsInherited = $false
-                        Deny = $false
-                    }
-                }
-            }
-        }
-        catch {
-            Add-M365ReadError -Source 'Posta kutusu izinleri (rapora eksik yansıyan kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
-        }
-    }
-    
-    Write-Progress -Activity "Checking Permissions" -Completed
+    $report = Get-M365MailboxPermission -UserPrincipalName $UserPrincipalName -PermissionType $PermissionType `
+        -SharedMailboxesOnly:$SharedMailboxesOnly
 }
 catch {
     Stop-M365Script -Message "Error: $_" -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 # Export
 if ($script:Results.Count -gt 0) {
@@ -200,6 +118,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'M365_Posta_Kutusu_Izinleri' `
         -Columns $permCols -Summary $permSummary -Notes $permNotes `
         -BadgeRules @{ PermissionType = @{ 'FullAccess' = 'warn'; 'SendAs' = 'warn'; 'SendOnBehalf' = 'info' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

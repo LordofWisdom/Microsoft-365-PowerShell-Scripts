@@ -4,6 +4,21 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Modül
+- Exchange raporlarının (03, 04, 08, 09, 16, 17, 21, 23, 24, 25, 26, 38, 39, 61, 66) veri toplama kısmı `src/M365Reports` modülüne taşındı. Script adları, parametreler ve rapor içeriği aynıdır.
+- SharePoint (06, 07, 20, 65, 73) ve Teams (10, 18, 19, 42, 43, 64, 74) raporları da aynı şekilde taşındı.
+- Intune (32, 33, 44, 45, 70), güvenlik (47, 50, 51, 67, 71) ve genel (53, 56, 57, 58, 59) raporları da taşındı.
+- Purview (27, 35, 36, 37, 46, 48) ve Power Platform (28, 29, 30, 31, 62) raporları da taşındı. 55 dışındaki bütün raporlar artık modüldeki fonksiyonları kullanır; 55 doğrulanamadığı için taşınmadı.
+- Yeni `src/M365Reports/reports.json`: her raporun numarası, scripti, başlığı, modül fonksiyonu, hizmeti, bağlantı komutu, modülleri ve Graph izinleri. Statik test dosyayı scriptler, `docs/permissions.md` ve `requirements.psd1` ile karşılaştırır.
+- Modülden kullanım için `Connect-M365ExchangeOnline`, `Connect-M365SharePoint`, `Connect-M365Compliance`, `Connect-M365PowerPlatform` ve `Connect-M365PowerBI` dışa açıldı.
+
+### Düzeltmeler
+- 21, 24, 25, 26: başlangıç tarihi artık 90 güne kırpılmaz. Audit (Standard) kayıtları 180 gün saklar; daha eski aralıkta konsolda uyarı, raporda not vardır.
+- 04: `-QuotaWarningOnly` yalnızca `Warning` ve `Critical` kutuları listeler, sınırsız kotalı kutuları listelemez. Okunamayan kota "Unlimited" yerine boş görünür ve okunamayan kaynak olarak yazılır.
+- 38: rapor notu saatlerin UTC olduğunu söylüyordu; tablo yerel saati gösterir. Not düzeltildi.
+- 73: izin listesi `null` dönen hub site için izin sayısı 1 yerine 0 yazar.
+- 17: rapor notu, Microsoft belgelerinin karantina saatlerinin saat dilimini belirtmediğini söyler. Değerler değişmedi.
+
 ## [0.2.0-alpha] — 2026-12-22
 
 `v0.1.0-alpha` sonrasındaki bütün değişiklikler. Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.

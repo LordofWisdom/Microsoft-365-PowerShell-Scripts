@@ -270,6 +270,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 ├── src/M365Reports/            # PowerShell modülü (ön sürüm)
 │   ├── M365Reports.psd1  .psm1
 │   ├── requirements.psd1       # Gerekli modüller ve sabit sürümleri
+│   ├── reports.json            # Rapor kataloğu: script, fonksiyon, modül, izin
 │   ├── Core/                   # Bağlantı, okuma, HTML/XLSX üretimi
 │   └── Collectors/             # Nesne döndüren veri toplama fonksiyonları
 ├── tests/                      # Pester 5.5+ testleri (gerçek kiracıya bağlanmaz)
@@ -286,7 +287,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 └── LICENSE
 ```
 
-**Modül olarak kullanım (ön sürüm).** Raporlar adım adım `src/M365Reports` modülüne taşınıyor; şu an 21 Entra raporu taşındı. Numaralı scriptler aynı parametrelerle çalışmaya devam eder. Fonksiyonlar dosya yazmak yerine nesne döndürür: `Rows` (satırlar), `Summary` (sayılar), `Notes` ve `ReadErrors` (okunamayan kaynaklar; boş değilse `Rows` eksiktir).
+**Modül olarak kullanım (ön sürüm).** 55 dışındaki bütün raporların veri toplama kısmı `src/M365Reports` modülündedir. 55'in uç noktası doğrulanamadığı için modüle alınmadı. Numaralı scriptler aynı parametrelerle çalışmaya devam eder. Fonksiyonlar dosya yazmak yerine nesne döndürür: `Rows` (satırlar), `Summary` (sayılar), `Notes` ve `ReadErrors` (okunamayan kaynaklar; boş değilse `Rows` eksiktir).
 
 ```powershell
 Import-Module .\src\M365Reports\M365Reports.psd1
@@ -294,6 +295,8 @@ Connect-M365GraphService -Scopes 'User.Read.All','AuditLog.Read.All','Directory.
 $konuklar = Get-M365GuestUser -InactiveDays 180 -InactiveOnly
 $konuklar.Rows | Select-Object UserPrincipalName, DaysSinceSignIn
 ```
+
+Hangi raporun hangi fonksiyonu, bağlantı komutunu, modülü ve Graph iznini kullandığı [reports.json](src/M365Reports/reports.json) dosyasındadır. Modül ve izin listeleri, yalnızca isteğe bağlı anahtarların gerektirdiklerini de içerir.
 
 `_Common/dev` altındaki araçlar geliştirme içindir: `mocks.ps1` sahte Graph/Exchange cmdlet'lerini tanımlar, `parse-check.ps1` tüm scriptlerin sözdizimini denetler, `smoke-test.ps1` ortak katmanı sınar. Üretim kullanımı için gerekli değildirler.
 
@@ -479,6 +482,16 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | Ortak katman | Eksik modül, rapor çalışırken sormadan ve sürüm sabitlenmeden PSGallery'den kuruluyordu; ele geçirilmiş bir sürüm yönetici oturumunda çalışabilirdi. | Script durur ve `00`'a yönlendirir. `M365_AUTO_INSTALL_MODULES=1` ile isteğe bağlı, yalnızca sabit sürüm. |
 | 00 | Her zaman son sürümü kuruyordu; hiçbir raporun kullanmadığı beş modülü kuruyor, 52'nin istediği `Microsoft.Graph.Applications`'ı kurmuyordu. | `requirements.psd1`'deki sürümler. `PnP.PowerShell`, `Microsoft.PowerApps.PowerShell`, `Microsoft.Graph.Compliance`, `Microsoft.Graph.Security` ve `Microsoft.Graph.DeviceManagement.Enrolment` listeden çıktı (kurulu olanlar kaldırılmaz). |
 | 14 | `Microsoft.Graph.Groups` komutu kullanıyor ama modülü denetlemiyordu. | Modül denetleniyor. |
+
+**Modüle taşırken bulunanlar:**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 21, 24, 25, 26 | 90 günden uzun aralıkta başlangıç tarihi 90 güne kırpılıyor, uyarı yalnızca konsola yazılıyordu. Bitiş tarihi de eskiyse aralık tersine dönebiliyordu. | Tarih kırpılmaz. 180 günden eski aralıkta konsolda uyarı, raporda not vardır (08 ile aynı). |
+| 04 | `-QuotaWarningOnly` sınırsız kotalı kutuları da listeliyordu. Okunamayan kota "Unlimited" görünüyordu. | Yalnızca `Warning` ve `Critical` kutular listelenir. Okunamayan kota boş kalır ve "Okunamayan kaynak" olarak yazılır. |
+| 38 | Rapor notu saatlerin UTC olduğunu söylüyordu; tablo yerel saati gösteriyordu. | Not düzeltildi. |
+| 73 | İzin listesi `null` dönen hub site için izin sayısı 1 görünüyordu. | Sayı 0, izin "None" yazar. |
+| 17 | Alınma ve sona erme saatlerinin saat dilimi belirtilmiyordu. Microsoft belgelerinde de yazmıyor. | Değer olduğu gibi gösterilir; rapor notu UTC olabileceğini söyler. Gerçek kiracıda doğrulanmadı. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

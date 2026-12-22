@@ -515,6 +515,12 @@ function Get-Mailbox {
         [pscustomobject]@{ DisplayName = 'Satış Havuzu'; PrimarySmtpAddress = 'satis@contoso.com'; UserPrincipalName = 'satis@contoso.com'; RecipientTypeDetails = 'SharedMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = $null; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false },
         [pscustomobject]@{ DisplayName = 'İç Yönlendirme'; PrimarySmtpAddress = 'ic@contoso.com'; UserPrincipalName = 'ic@contoso.com'; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; ForwardingAddress = $null; ForwardingSmtpAddress = 'smtp:sef@contoso.com'; DeliverToMailboxAndForward = $true; GrantSendOnBehalfTo = @('onbehalf@contoso.com'); ArchiveStatus = 'Active'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $true }
     )
+    # M365_MOCK_QUOTA_CASES=1: sinira yakin, dolu, sinirsiz ve kotasi okunamayan kutular (istatistik: 1.234 GB)
+    if ($env:M365_MOCK_QUOTA_CASES -eq '1') {
+        foreach ($c in @(@('uyari', '1.3 GB (1,395,864,371 bytes)'), @('dolu', '1.2 GB (1,288,490,188 bytes)'), @('sinirsiz', 'Unlimited'), @('kotasiz', $null))) {
+            [pscustomobject]@{ DisplayName = $c[0]; PrimarySmtpAddress = "$($c[0])@contoso.com"; UserPrincipalName = "$($c[0])@contoso.com"; RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = $c[1]; ProhibitSendReceiveQuota = $c[1] }
+        }
+    }
     # $env:M365_MOCK_FWD_CASES = '1' -> yonlendirme siniflandirmasi icin ek kenar durumlari
     if ($env:M365_MOCK_FWD_CASES -eq '1') {
         $base = @{ RecipientTypeDetails = 'UserMailbox'; Database = 'DB01'; ProhibitSendQuota = '49.5 GB'; ProhibitSendReceiveQuota = '50 GB'; DeliverToMailboxAndForward = $false; GrantSendOnBehalfTo = @(); ArchiveStatus = 'None'; ArchiveQuota = '100 GB'; ArchiveWarningQuota = '90 GB'; AutoExpandingArchiveEnabled = $false }
@@ -1316,6 +1322,8 @@ function Get-SPOHubSite {
         [pscustomobject]@{ ID = 'hub-1'; Title = 'Kurumsal Portal'; SiteId = 'site-guid-1'; Description = 'Ana portal'; Permissions = @('Hub Sahipleri') },
         [pscustomobject]@{ ID = 'hub-2'; Title = 'İK Merkezi'; SiteId = 'site-guid-2'; Description = ''; Permissions = @() }
     )
+    # M365_MOCK_EDGE_CASES=1: izin listesi null donen hub
+    if ($env:M365_MOCK_EDGE_CASES -eq '1') { [pscustomobject]@{ ID = 'hub-3'; Title = 'Null İzinli'; SiteId = 'site-guid-3'; Description = ''; Permissions = $null } }
 }
 
 # --- Intune ----------------------------------------------------------------------

@@ -73,65 +73,18 @@ catch {
     Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-$orphanedCount = 0
 
 try {
-    $sites = @(Get-SPOSite -Limit All -Filter "Template -ne 'SPSPERS#10'")
-    $siteTotal = $sites.Count
-
-    Write-Host "Found $siteTotal site(s). Analyzing...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($site in $sites) {
-        $progressCounter++
-        if ($siteTotal -gt 0) {
-            Write-Progress -Activity "Analyzing Sites" -Status "Site $progressCounter of $siteTotal" -PercentComplete (($progressCounter / $siteTotal) * 100)
-        }
-
-        $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
-        $storageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
-
-        $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
-        $lastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
-        $daysSinceModified = if ($lastModifiedRaw) {
-            (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
-        } else { $null }
-
-        $isInactive = ($null -eq $daysSinceModified -or $daysSinceModified -gt $InactiveDays)
-        $owner = [string](Get-M365PropValue $site 'Owner')
-        $isOrphaned = [string]::IsNullOrWhiteSpace($owner)
-
-        if ($isOrphaned) { $orphanedCount++ }
-
-        if ($OrphanedOnly -and -not $isOrphaned) { continue }
-        if ($MinimumStorageGB -and $storageUsedGB -lt $MinimumStorageGB) { continue }
-        if (-not $isInactive -and -not $isOrphaned) { continue }
-
-        $script:Results += [PSCustomObject]@{
-            SiteUrl = Get-M365PropValue $site 'Url'
-            Title = Get-M365PropValue $site 'Title'
-            Owner = $owner
-            LastModified = $lastModified
-            DaysSinceModified = $daysSinceModified
-            StorageUsedGB = $storageUsedGB
-            IsInactive = $isInactive
-            IsOrphaned = $isOrphaned
-            Template = Get-M365PropValue $site 'Template'
-            SharingCapability = Get-M365PropValue $site 'SharingCapability'
-            LockState = Get-M365PropValue $site 'LockState'
-            Status = if ($isOrphaned) { "Orphaned" } elseif ($isInactive) { "Inactive" } else { "Active" }
-        }
-    }
-
-    Write-Progress -Activity "Analyzing Sites" -Completed
+    $report = Get-M365SharePointInactiveSite -InactiveDays $InactiveDays -OrphanedOnly:$OrphanedOnly `
+        -MinimumStorageGB $MinimumStorageGB
 }
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
+$orphanedCount = $report.Summary.OrphanedCount
 
 if ($script:Results.Count -gt 0) {
     $totalStorage = ($script:Results | Measure-Object -Property StorageUsedGB -Sum).Sum
@@ -172,6 +125,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'SharePoint_Hareketsiz_Siteler' `
         -Columns $inactiveCols -Summary $inactiveSummary -Notes $inactiveNotes `
         -BadgeRules @{ Status = @{ 'Orphaned' = 'bad'; 'Inactive' = 'warn'; 'Active' = 'ok' }; IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; IsInactive = @{ 'True' = 'warn'; 'False' = 'ok' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

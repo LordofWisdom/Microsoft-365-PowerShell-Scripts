@@ -70,9 +70,6 @@ if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $Use
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
-$script:Results = @()
-$script:TotalSizeGB = 0
-$script:QuotaWarnings = 0
 
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -99,137 +96,18 @@ catch {
 }
 
 
-# Helper function to convert size to GB
-function Convert-MailboxSize {
-    param([string]$SizeString)
-    
-    if ($SizeString -match '([\d,\.]+)\s+(KB|MB|GB|TB)') {
-        $value = [double]($matches[1] -replace ',', '')
-        $unit = $matches[2]
-        
-        switch ($unit) {
-            'KB' { return $value / 1MB }
-            'MB' { return $value / 1KB }
-            'GB' { return $value }
-            'TB' { return $value * 1KB }
-        }
-    }
-    return 0
-}
-
-# Retrieve mailboxes
-Write-Host "Retrieving mailbox information..." -ForegroundColor Cyan
-$results = @()
-
 try {
-    $mailboxFilter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
-    }
-    elseif ($MailboxType -ne "All") {
-        "RecipientTypeDetails -eq $(ConvertTo-M365OPathLiteral $MailboxType)"
-    }
-    else {
-        $null
-    }
-    
-    if ($mailboxFilter) {
-        $mailboxes = @(Get-Mailbox -Filter $mailboxFilter -ResultSize Unlimited)
-    }
-    else {
-        $mailboxes = @(Get-Mailbox -ResultSize Unlimited)
-    }
-    
-    Write-Host "Found $($mailboxes.Count) mailbox(es). Retrieving size statistics...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    $totalSizeGB = 0
-    $quotaWarnings = 0
-    
-    foreach ($mailbox in $mailboxes) {
-        $progressCounter++
-        Write-Progress -Activity "Retrieving Mailbox Statistics" -Status "Mailbox $progressCounter of $($mailboxes.Count): $($mailbox.PrimarySmtpAddress)" -PercentComplete (($progressCounter / $mailboxes.Count) * 100)
-        
-        try {
-            $stats = Get-MailboxStatistics -Identity $mailbox.PrimarySmtpAddress -ErrorAction Stop
-            
-            # Parse mailbox size
-            $totalItemSizeGB = 0
-            if ($stats.TotalItemSize) {
-                $sizeString = $stats.TotalItemSize.ToString()
-                $totalItemSizeGB = Convert-MailboxSize -SizeString $sizeString
-            }
-            
-            # Parse quota
-            $quotaGB = 0
-            $quotaStatus = "N/A"
-            $percentUsed = 0
-            
-            if ($mailbox.ProhibitSendReceiveQuota -and $mailbox.ProhibitSendReceiveQuota -ne "Unlimited") {
-                $quotaString = $mailbox.ProhibitSendReceiveQuota.ToString()
-                $quotaGB = Convert-MailboxSize -SizeString $quotaString
-                
-                if ($quotaGB -gt 0) {
-                    $percentUsed = [math]::Round(($totalItemSizeGB / $quotaGB) * 100, 2)
-                    
-                    if ($percentUsed -ge 100) {
-                        $quotaStatus = "Critical"
-                        $quotaWarnings++
-                    }
-                    elseif ($percentUsed -ge $WarningPercentage) {
-                        $quotaStatus = "Warning"
-                        $quotaWarnings++
-                    }
-                    else {
-                        $quotaStatus = "OK"
-                    }
-                }
-            }
-            
-            # Apply filters
-            $includeMailbox = $true
-            
-            if ($MinimumSizeGB -and $totalItemSizeGB -lt $MinimumSizeGB) {
-                $includeMailbox = $false
-            }
-            
-            if ($QuotaWarningOnly -and $quotaStatus -eq "OK") {
-                $includeMailbox = $false
-            }
-            
-            if ($includeMailbox) {
-                $totalSizeGB += $totalItemSizeGB
-                
-                $obj = [PSCustomObject]@{
-                    DisplayName = $mailbox.DisplayName
-                    PrimarySmtpAddress = $mailbox.PrimarySmtpAddress
-                    MailboxType = $mailbox.RecipientTypeDetails
-                    TotalItemSizeGB = [math]::Round($totalItemSizeGB, 2)
-                    ItemCount = $stats.ItemCount
-                    DeletedItemSizeGB = if ($stats.TotalDeletedItemSize) { [math]::Round((Convert-MailboxSize -SizeString $stats.TotalDeletedItemSize.ToString()), 2) } else { 0 }
-                    DeletedItemCount = $stats.DeletedItemCount
-                    MailboxQuotaGB = if ($quotaGB -gt 0) { [math]::Round($quotaGB, 2) } else { "Unlimited" }
-                    PercentUsed = $percentUsed
-                    QuotaStatus = $quotaStatus
-                    LastLogonTime = $stats.LastLogonTime
-                    LastUserActionTime = $stats.LastUserActionTime
-                    Database = $stats.Database
-                }
-                
-                $results += $obj
-            }
-        }
-        catch {
-            Add-M365ReadError -Source 'Posta kutusu istatistikleri (rapora eklenemeyen kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
-        }
-    }
-    
-    Write-Progress -Activity "Retrieving Mailbox Statistics" -Completed
+    $report = Get-M365MailboxSize -UserPrincipalName $UserPrincipalName -MailboxType $MailboxType `
+        -MinimumSizeGB $MinimumSizeGB -QuotaWarningOnly:$QuotaWarningOnly -WarningPercentage $WarningPercentage
 }
 catch {
     Write-Host "Error retrieving mailboxes: $_" -ForegroundColor Red
     Disconnect-ExchangeOnline -Confirm:$false | Out-Null
     Stop-M365Script -Message "Error retrieving mailboxes: $_" -Quiet -ErrorRecord $_
 }
+$results = $report.Rows
+$totalSizeGB = $report.Summary.TotalSizeGB
+$quotaWarnings = $report.Summary.QuotaWarnings
 
 # Export and display results
 if ($results.Count -gt 0) {
@@ -275,6 +153,7 @@ if ($results.Count -gt 0) {
         -BaseName 'M365_Posta_Kutusu_Boyutlari' `
         -Columns $mailboxCols -Summary $mailboxSummary `
         -BadgeRules @{ QuotaStatus = @{ 'OK' = 'ok'; 'Warning' = 'warn'; 'Critical' = 'bad' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 
 }

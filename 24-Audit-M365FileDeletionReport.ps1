@@ -44,7 +44,6 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $script:StartTime = Get-Date
-$script:Results = @()
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -81,11 +80,7 @@ if ($StartDate -gt $EndDate) {
     Stop-M365Script -Message "ERROR: Start date after end date."
 }
 
-$dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
-if ($dateRange -gt 90) {
-    Write-Host "WARNING: Adjusting to 90-day limit." -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-90)
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Cyan
 
@@ -99,59 +94,15 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Search
-Write-Host "Searching for file deletion events..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $searchParams = @{
-        StartDate = $StartDate
-        EndDate = $EndDate
-        # Learn "Audit log activities" (File and page activities)
-        Operations = @('FileDeleted', 'FileRecycled', 'FileDeletedFirstStageRecycleBin', 'FileDeletedSecondStageRecycleBin')
-        RecordType = "SharePointFileOperation"
-        ResultSize = 5000
-    }
-    
-    if ($UserPrincipalName) {
-        $searchParams.Add("UserIds", $UserPrincipalName)
-    }
-    
-    if ($SiteUrl) {
-        # -SiteIds site GUID'i bekler; URL ile kisitlama ObjectIds + '*' ile yapilir (Learn: Search-UnifiedAuditLog -ObjectIds)
-        $searchParams.Add("ObjectIds", @(($SiteUrl.TrimEnd('/')) + '/*'))
-    }
-    
-    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (dosya silme)').Records)
-    
-    Write-Host "Found $(@($auditRecords).Count) deletion record(s).`n" -ForegroundColor Green
-    
-    foreach ($record in $auditRecords) {
-        try {
-            $auditData = $record.AuditData | ConvertFrom-Json
-            
-            $script:Results += [PSCustomObject]@{
-                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
-                User = $record.UserIds
-                Operation = $record.Operations
-                FileName = Get-M365PropValue $auditData 'SourceFileName'
-                FileExtension = Get-M365PropValue $auditData 'SourceFileExtension'
-                SiteUrl = Get-M365PropValue $auditData 'SiteUrl'
-                SourceRelativeUrl = Get-M365PropValue $auditData 'SourceRelativeUrl'
-                ItemType = Get-M365PropValue $auditData 'ItemType'
-                ClientIP = Get-M365PropValue $auditData 'ClientIP'
-                UserAgent = Get-M365PropValue $auditData 'UserAgent'
-                Workload = Get-M365PropValue $auditData 'Workload'
-            }
-        }
-        catch {
-            Write-Warning "Parse error: $_"
-        }
-    }
+    $report = Get-M365FileDeletion -StartDate $StartDate -EndDate $EndDate -UserPrincipalName $UserPrincipalName `
+        -SiteUrl $SiteUrl
 }
 catch {
     Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 # Export
 if ($script:Results.Count -gt 0) {
@@ -189,7 +140,8 @@ if ($script:Results.Count -gt 0) {
         -Title 'Microsoft 365 Dosya Silme Denetim Raporu' `
         -Subtitle "Dosya silme/geri dönüşüm olayları — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Dosya_Silme_Denetimi' `
-        -Columns $delCols -Summary $delSummary `
+        -Columns $delCols -Summary $delSummary -Notes @($retentionNote | Where-Object { $_ }) `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

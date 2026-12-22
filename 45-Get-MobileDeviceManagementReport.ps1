@@ -71,64 +71,16 @@ catch {
     Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving managed devices..." -ForegroundColor Cyan
-$script:Results = @()
-$staleDate = (Get-Date).AddDays(-$StaleDays)
 
 try {
-    $devices = @(Get-MgDeviceManagementManagedDevice -All)
-    Write-Host "Found $($devices.Count) managed device(s).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($device in $devices) {
-        $progressCounter++
-        if ($devices.Count -gt 0) {
-            Write-Progress -Activity "Processing Devices" -Status "Device $progressCounter of $($devices.Count)" -PercentComplete (($progressCounter / $devices.Count) * 100)
-        }
-
-        $owner = [string](Get-M365PropValue $device 'ManagedDeviceOwnerType')
-        $agent = [string](Get-M365PropValue $device 'ManagementAgent')
-
-        if ($OwnerType -ne "All" -and $owner -ne $OwnerType) { continue }
-        if ($ManagementAgent -ne "All" -and $agent -ne $ManagementAgent) { continue }
-
-        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
-        $daysSinceSync = $null
-        if ($lastSync) {
-            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = $null }
-        }
-        $isStale = ($lastSync -and ([datetime]$lastSync -lt $staleDate))
-
-        $script:Results += [PSCustomObject]@{
-            DeviceName = Get-M365PropValue $device 'DeviceName'
-            UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
-            OperatingSystem = Get-M365PropValue $device 'OperatingSystem'
-            OSVersion = Get-M365PropValue $device 'OsVersion'
-            OwnerType = $owner
-            EnrollmentType = Get-M365PropValue $device 'DeviceEnrollmentType'
-            ManagementAgent = $agent
-            ComplianceState = Get-M365PropValue $device 'ComplianceState'
-            IsEncrypted = Get-M365PropValue $device 'IsEncrypted'
-            IsSupervised = Get-M365PropValue $device 'IsSupervised'
-            JailBroken = Get-M365PropValue $device 'JailBroken'
-            EnrolledDateTime = Get-M365PropValue $device 'EnrolledDateTime'
-            LastSyncDateTime = $lastSync
-            DaysSinceSync = $daysSinceSync
-            IsStale = $isStale
-            Model = Get-M365PropValue $device 'Model'
-            Manufacturer = Get-M365PropValue $device 'Manufacturer'
-            SerialNumber = Get-M365PropValue $device 'SerialNumber'
-            DeviceId = Get-M365PropValue $device 'Id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Devices" -Completed
+    $report = Get-M365ManagedDevice -OwnerType $OwnerType -ManagementAgent $ManagementAgent -StaleDays $StaleDays
 }
 catch {
     Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error retrieving devices: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $companyCount = @($script:Results | Where-Object { $_.OwnerType -eq 'company' }).Count
@@ -189,6 +141,7 @@ if ($script:Results.Count -gt 0) {
             IsEncrypted = @{ 'True' = 'ok'; 'False' = 'bad' }
             IsStale = @{ 'True' = 'warn'; 'False' = 'ok' }
         } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

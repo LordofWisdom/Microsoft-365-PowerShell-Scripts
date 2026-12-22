@@ -62,44 +62,16 @@ catch {
     Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Retrieving hub sites..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $hubs = @(Get-SPOHubSite)
-    $hubTotal = $hubs.Count
-
-    Write-Host "Found $hubTotal hub site(s). Processing...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($hub in $hubs) {
-        $progressCounter++
-        if ($hubTotal -gt 0) {
-            Write-Progress -Activity "Processing Hub Sites" -Status "Hub $progressCounter of $hubTotal" -PercentComplete (($progressCounter / $hubTotal) * 100)
-        }
-
-        $permissions = @(Get-M365PropValue $hub 'Permissions')
-        $hubId = Get-M365PropValue $hub 'ID'
-        if (-not $hubId) { $hubId = Get-M365PropValue $hub 'Id' }
-
-        $script:Results += [PSCustomObject]@{
-            HubTitle = Get-M365PropValue $hub 'Title'
-            HubId = $hubId
-            SiteId = Get-M365PropValue $hub 'SiteId'
-            Description = Get-M365PropValue $hub 'Description'
-            PermissionCount = $permissions.Count
-            Permissions = if ($permissions.Count -gt 0) { $permissions -join "; " } else { "None" }
-        }
-    }
-
-    Write-Progress -Activity "Processing Hub Sites" -Completed
+    $report = Get-M365SharePointHubSite
 }
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 if ($script:Results.Count -gt 0) {
     $withPermissions = @($script:Results | Where-Object { $_.PermissionCount -gt 0 }).Count
@@ -135,6 +107,7 @@ if ($script:Results.Count -gt 0) {
         -BaseName 'SharePoint_Hub_Siteleri' `
         -Columns $hubCols -Summary $hubSummary -Notes $hubNotes `
         -BadgeRules @{ PermissionCount = @{ '0' = 'warn' } } `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

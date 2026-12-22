@@ -102,13 +102,22 @@ BeforeDiscovery {
         @(Get-ChildItem -LiteralPath (Join-Path $root 'src\M365Reports\Collectors') -Recurse -File -Filter '*.ps1')
     $pattern = '\b(' + (@($reference.Fields.Keys) -join '|') + ')\b'
     $files = @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match $pattern })
+    # Collector'daki okuma, onu cagiran numarali raporun okumasidir.
+    $scriptText = @{}
+    foreach ($s in Get-ChildItem -LiteralPath $root -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' }) { $scriptText[$s.Name.Substring(0, 2)] = [System.IO.File]::ReadAllText($s.FullName) }
+    $reportId = {
+        param($File)
+        if ($File.Name -match '^(\d\d)-') { return $Matches[1] }
+        @($scriptText.Keys | Where-Object { $scriptText[$_] -match "\b$($File.BaseName)\b" })[0]
+    }
     $script:ReadCases = foreach ($f in $files) {
+        $id = & $reportId $f
         foreach ($g in @(Get-FieldRead -Path $f.FullName -Cmdlet @($reference.Fields.Keys) | Group-Object Cmdlet)) {
-            @{ Name = $f.Name; Cmdlet = $g.Name; Reads = @($g.Group) }
+            @{ Name = $f.Name; Report = $id; Cmdlet = $g.Name; Reads = @($g.Group) }
         }
     }
     $script:MockCases = foreach ($c in @($reference.Fields.Keys | Sort-Object)) { @{ Cmdlet = $c } }
-    $script:Pairs = @{ Found = @($script:ReadCases | ForEach-Object { "$($_.Name.Substring(0, 2)) $($_.Cmdlet)" } | Sort-Object) }
+    $script:Pairs = @{ Found = @($script:ReadCases | ForEach-Object { "$($_.Report) $($_.Cmdlet)" } | Sort-Object) }
 }
 
 BeforeAll {
