@@ -462,7 +462,7 @@ function Get-ConnectionInformation { param($ErrorAction) @() }
 function Get-JournalRule {
     param($ErrorAction)
     Assert-MockItemRead 'Get-JournalRule'
-    @([pscustomobject]@{ Name = 'Kurumsal Günlük'; Enabled = $true; Scope = 'Global'; Recipient = 'journal@contoso.com'; JournalEmailAddress = 'journal@contoso.com'; FullReport = $false; LawfulInterception = $false; ExpiryDate = $null; Identity = 'jr1' })
+    @([pscustomobject]@{ Name = 'Kurumsal Günlük'; Enabled = $true; Scope = 'Global'; Recipient = 'journal@contoso.com'; JournalEmailAddress = 'journal@contoso.com'; Identity = 'jr1' })
 }
 function Get-MessageTrace {
     param($StartDate, $EndDate, $PageSize, $SenderAddress, $RecipientAddress, $Status, $ErrorAction)
@@ -549,7 +549,7 @@ function Get-Recipient {
 function Get-HostedContentFilterPolicy {
     param($ErrorAction)
     if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The operation could not be performed because the user does not have the required role.' }
-    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; QuarantineRetentionPeriod = 30; EnableEndUserSpamNotifications = $true; Identity = 'Default' })
+    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; QuarantineRetentionPeriod = 30; HighConfidencePhishAction = 'Quarantine'; BulkThreshold = 7; Identity = 'Default' })
 }
 function Get-HostedOutboundSpamFilterPolicy {
     param($ErrorAction)
@@ -557,35 +557,50 @@ function Get-HostedOutboundSpamFilterPolicy {
 }
 function Get-MalwareFilterPolicy {
     param($ErrorAction)
-    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; EnableFileFilter = $true; FileTypes = @('exe', 'js'); ZapEnabled = $true; Action = 'DeleteMessage'; Identity = 'Default' })
+    @([pscustomobject]@{ Name = 'Varsayılan'; IsDefault = $true; EnableFileFilter = $true; FileTypes = @('exe', 'js'); ZapEnabled = $true; FileTypeAction = 'Reject'; Identity = 'Default' })
 }
 function Get-TransportConfig {
     param($ErrorAction)
-    [pscustomobject]@{ SmtpClientAuthenticationDisabled = $true; RejectDirectSend = $false; ExternalPostmasterAddress = 'postmaster@contoso.com' }
+    [pscustomobject]@{ SmtpClientAuthenticationDisabled = $true; ExternalPostmasterAddress = 'postmaster@contoso.com' }
+}
+function Get-OrganizationConfig {
+    param($ErrorAction)
+    [pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; Identity = 'contoso.onmicrosoft.com'; RejectDirectSend = $false }
 }
 function Get-SafeLinksPolicy {
     param($ErrorAction)
     if ($env:M365_MOCK_READ_ERRORS -eq '1') { throw 'The term ''Get-SafeLinksPolicy'' is not recognized (Defender for Office 365 lisansi yok).' }
-    @([pscustomobject]@{ Name = 'Default SafeLinks'; IsEnabled = $true; TrackClicks = $true; AllowClickThrough = $false; ScanUrls = $true; EnableForInternalSenders = $true; Priority = 0; AppliedTo = @('All') })
+    @([pscustomobject]@{ Name = 'Default SafeLinks'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; TrackClicks = $true; AllowClickThrough = $false; ScanUrls = $true; EnableForInternalSenders = $true })
 }
 function Get-SafeAttachmentPolicy {
     param($ErrorAction)
-    @([pscustomobject]@{ Name = 'Default SafeAttachments'; Enable = $true; Action = 'Block'; Redirect = $false; RedirectAddress = $null; Priority = 0; AppliedTo = @('All') })
+    @([pscustomobject]@{ Name = 'Default SafeAttachments'; Enable = $true; Action = 'Block'; Redirect = $false; RedirectAddress = $null })
 }
 function Get-AntiPhishPolicy {
     param($ErrorAction)
-    @([pscustomobject]@{ Name = 'Default AntiPhish'; Enabled = $true; EnableMailboxIntelligence = $true; EnableSpoofIntelligence = $true; PhishThresholdLevel = 2; TargetedUserProtectionAction = 'NoAction'; Priority = 0 })
+    @([pscustomobject]@{ Name = 'Default AntiPhish'; IsDefault = $true; Enabled = $true; EnableMailboxIntelligence = $true; EnableSpoofIntelligence = $true; PhishThresholdLevel = 2; TargetedUserProtectionAction = 'NoAction' })
 }
+# Exchange tehdit ilkesi kurallari: oncelik ve kapsam ilkede degil kuraldadir (Learn).
+function Get-SafeLinksRule { param($Identity, $State, $ErrorAction) @([pscustomobject]@{ Name = 'SafeLinks kuralı'; SafeLinksPolicy = 'Default SafeLinks'; Priority = 0; State = 'Enabled'; SentTo = @(); SentToMemberOf = @(); RecipientDomainIs = @('contoso.com'); ExceptIfSentTo = @('istisna@contoso.com') }) }
+function Get-SafeAttachmentRule { param($Identity, $State, $ErrorAction) @([pscustomobject]@{ Name = 'SafeAttachments kuralı'; SafeAttachmentPolicy = 'Default SafeAttachments'; Priority = 0; State = 'Disabled'; SentTo = @('ayse@contoso.com'); SentToMemberOf = @(); RecipientDomainIs = @() }) }
+function Get-AntiPhishRule { param($Identity, $State, $ErrorAction) @() }
+function Get-HostedContentFilterRule { param($Identity, $State, $ErrorAction) @() }
+function Get-HostedOutboundSpamFilterRule { param($Identity, $State, $ErrorAction) @() }
+function Get-MalwareFilterRule { param($Identity, $State, $ErrorAction) @() }
 # Learn: -Page ve -PageSize 1..1000; varsayilan PageSize 100, Page 1.
 #   M365_MOCK_PAGING=1: 2300 karantina iletisi
 function Get-QuarantineMessage {
     param($StartReceivedDate, $EndReceivedDate, $PageSize, $Page, $RecipientAddress, $ErrorAction)
     $all = @(
-        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-1); SenderAddress = 'spam@example.com'; RecipientAddress = @('ayse@contoso.com'); Subject = 'Şüpheli teklif'; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '12 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q1' },
-        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-2); SenderAddress = 'bad@example.net'; RecipientAddress = @('mehmet@contoso.com'); Subject = 'Fatura'; QuarantineTypes = @('Malware'); PolicyName = 'Default'; PolicyType = 'Malware'; Direction = 'Inbound'; Size = '34 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = 'q2' }
+        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-1); SenderAddress = 'spam@example.com'; RecipientAddress = @('ayse@contoso.com'); Subject = 'Şüpheli teklif'; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '12 KB'; Expires = (Get-Date).AddDays(15); ReleaseStatus = 'NotReleased'; Identity = 'q1' },
+        [pscustomobject]@{ ReceivedTime = (Get-Date).AddDays(-2); SenderAddress = 'bad@example.net'; RecipientAddress = @('mehmet@contoso.com'); Subject = 'Fatura'; QuarantineTypes = @('Malware'); PolicyName = 'Default'; PolicyType = 'Malware'; Direction = 'Inbound'; Size = '34 KB'; Expires = (Get-Date).AddDays(15); ReleaseStatus = 'NotReleased'; Identity = 'q2' }
     )
+    #   M365_MOCK_QUARANTINE_TYPES=1: Learn'deki butun karantina nedenlerinden birer ileti
+    if ($env:M365_MOCK_QUARANTINE_TYPES -eq '1') {
+        $all += @(foreach ($qt in 'Bulk', 'DataLossPrevention', 'FileTypeBlock', 'HighConfPhish', 'Phish', 'SPOMalware', 'TransportRule') { [pscustomobject]@{ ReceivedTime = (Get-Date).AddHours(-3); SenderAddress = "$qt@example.org"; RecipientAddress = @('ayse@contoso.com'); Subject = "Neden $qt"; QuarantineTypes = $qt; PolicyName = 'Default'; PolicyType = 'HostedContentFilterPolicy'; Direction = 'Inbound'; Size = 1024; Expires = (Get-Date).AddDays(15); ReleaseStatus = 'NotReleased'; Identity = "q-$qt" } })
+    }
     if ($env:M365_MOCK_PAGING -eq '1') {
-        $all += @(for ($i = 3; $i -le 2300; $i++) { [pscustomobject]@{ ReceivedTime = (Get-Date).AddMinutes(-$i); SenderAddress = "spam$i@example.com"; RecipientAddress = @('ayse@contoso.com'); Subject = "Toplu ileti $i"; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '5 KB'; Expires = (Get-Date).AddDays(15); Released = $false; ReleasedUser = $null; Identity = "q$i" } })
+        $all += @(for ($i = 3; $i -le 2300; $i++) { [pscustomobject]@{ ReceivedTime = (Get-Date).AddMinutes(-$i); SenderAddress = "spam$i@example.com"; RecipientAddress = @('ayse@contoso.com'); Subject = "Toplu ileti $i"; QuarantineTypes = @('Spam'); PolicyName = 'Default'; PolicyType = 'Spam'; Direction = 'Inbound'; Size = '5 KB'; Expires = (Get-Date).AddDays(15); ReleaseStatus = 'NotReleased'; Identity = "q$i" } })
     }
     $size = if ($PageSize) { [int]$PageSize } else { 100 }
     $pg = if ($Page) { [int]$Page } else { 1 }
@@ -595,26 +610,29 @@ function Get-QuarantineMessage {
     return @($all[$start..([Math]::Min($start + $size, $all.Count) - 1)])
 }
 function New-MockTransportRule {
-    param($Name, $State, $Priority)
-    [pscustomobject]@{
+    param($Name, $State, $Priority, [hashtable]$Set = @{})
+    $rule = [pscustomobject]@{
         Name = $Name; State = $State; Priority = $Priority; Mode = 'Enforce'
         From = $null; FromMemberOf = $null; SentTo = $null; SentToMemberOf = $null
         SubjectContainsWords = @(); SubjectOrBodyContainsWords = @(); AttachmentExtensionMatchesWords = @()
         FromScope = 'NotInOrganization'; SentToScope = 'InOrganization'
         ExceptIfFrom = @(); ExceptIfSentTo = @()
         RejectMessageReasonText = $null; DeleteMessage = $false; Quarantine = $false
-        RedirectMessageTo = @(); BlindCopyTo = @(); ModifySubject = $null; PrependSubject = $null
+        RedirectMessageTo = @(); BlindCopyTo = @(); CopyTo = @(); PrependSubject = $null
         SetSCL = $null; ApplyClassification = $null; ApplyHtmlDisclaimerText = $null
         SetHeaderName = $null; SetHeaderValue = $null
         Comments = ''; CreatedBy = 'admin@contoso.com'; WhenChanged = (Get-Date).AddDays(-10)
         RuleVersion = '15.0'; Identity = $Name
+        Description = "If the message: Is received from 'Outside the organization'`r`nTake the following actions: $Name"
     }
+    foreach ($k in $Set.Keys) { $rule.$k = $Set[$k] }
+    $rule
 }
 function Get-TransportRule {
     param($ErrorAction)
     @(
-        New-MockTransportRule -Name 'Harici göndereni engelle' -State 'Enabled' -Priority 0
-        New-MockTransportRule -Name 'İmza ekle' -State 'Disabled' -Priority 1
+        New-MockTransportRule -Name 'Harici göndereni engelle' -State 'Enabled' -Priority 0 -Set @{ DeleteMessage = $true }
+        New-MockTransportRule -Name 'İmza ekle' -State 'Disabled' -Priority 1 -Set @{ CopyTo = @('disari@example.com') }
     )
 }
 function Get-Place {
@@ -971,22 +989,27 @@ function Get-DlpDetailReport {
 }
 
 # --- Retention / eDiscovery / Sensitivity ---------------------------------------
+# Learn: -DistributionDetail verilmezse *Location degerleri dogru degildir (mock bos dondurur).
 function Get-RetentionCompliancePolicy {
-    param($Identity, $ErrorAction)
-    @(
+    param($Identity, [switch]$DistributionDetail, $ErrorAction)
+    $policies = @(
         [pscustomobject]@{
             Name = 'Kurumsal Saklama'; Enabled = $true; Mode = 'Enforce'
             ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsChannelLocation = @()
-            IsAdaptiveScope = $false; CreatedBy = 'admin@contoso.com'
+            TeamsChatLocation = @(); ModernGroupLocation = @('All'); AdaptiveScopeLocation = @(); CreatedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-400); WhenChangedUTC = (Get-Date).AddDays(-40)
         },
         [pscustomobject]@{
             Name = 'Teams Saklama'; Enabled = $false; Mode = 'TestWithNotifications'
             ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsChannelLocation = @('All')
-            IsAdaptiveScope = $true; CreatedBy = 'admin@contoso.com'
+            TeamsChatLocation = @('All'); ModernGroupLocation = @(); AdaptiveScopeLocation = @(); CreatedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-100); WhenChangedUTC = (Get-Date).AddDays(-10)
         }
     )
+    if (-not $DistributionDetail) {
+        foreach ($p in $policies) { foreach ($prop in @($p.PSObject.Properties | Where-Object { $_.Name -like '*Location' })) { $prop.Value = @() } }
+    }
+    $policies
 }
 function Get-RetentionComplianceRule {
     param($Policy, $Identity, $ErrorAction)
@@ -1002,7 +1025,11 @@ function Get-ComplianceTag {
     )
 }
 function Get-ComplianceCase {
-    param($Identity, $ErrorAction)
+    param($Identity, $CaseType = 'eDiscovery', $ErrorAction)
+    # Learn: varsayilan CaseType = eDiscovery (Standard)
+    if ($CaseType -eq 'AdvancedEdiscovery') {
+        return @([pscustomobject]@{ Name = 'Premium-2026-02'; Status = 'Active'; CaseType = 'AdvancedEdiscovery'; CreatedDateTime = (Get-Date).AddDays(-20); ClosedDateTime = $null; CreatedBy = 'admin@contoso.com'; Description = 'Premium dava'; Identity = 'case-3' })
+    }
     @(
         [pscustomobject]@{ Name = 'Dava-2026-01'; Status = 'Active'; CaseType = 'eDiscovery'; CreatedDateTime = (Get-Date).AddDays(-60); ClosedDateTime = $null; CreatedBy = 'admin@contoso.com'; Description = 'Sözleşme incelemesi'; Identity = 'case-1' },
         [pscustomobject]@{ Name = 'Dava-2025-09'; Status = 'Closed'; CaseType = 'eDiscovery'; CreatedDateTime = (Get-Date).AddDays(-300); ClosedDateTime = (Get-Date).AddDays(-100); CreatedBy = 'admin@contoso.com'; Description = 'Kapanmış dava'; Identity = 'case-2' }
@@ -1028,21 +1055,25 @@ function Get-Label {
     @(
         [pscustomobject]@{
             DisplayName = 'Gizli'; Comment = 'Şirket gizli bilgisi'; Guid = 'label-1'; Priority = 0
-            EncryptionEnabled = $true; ContentMarkingEnabled = $true; SiteAndGroupProtectionEnabled = $false
+            Name = 'gizli-adi'; ImmutableId = 'label-1'
+            LabelActions = @(
+                '{"Type":"encrypt","SubType":null,"Settings":[{"Key":"protectiontype","Value":"template"},{"Key":"disabled","Value":"false"}]}'
+                '{"Type":"applycontentmarking","SubType":"header","Settings":[{"Key":"text","Value":"GIZLI"},{"Key":"disabled","Value":"false"}]}'
+            )
             ParentId = $null; Tooltip = 'Yalnızca yetkili kişilerle paylaşın'
             CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-250)
         },
         [pscustomobject]@{
             DisplayName = 'Genel'; Comment = 'Genel paylaşım'; Guid = 'label-2'; Priority = 1
-            EncryptionEnabled = $false; ContentMarkingEnabled = $false; SiteAndGroupProtectionEnabled = $false
+            LabelActions = @('{"Type":"encrypt","SubType":null,"Settings":[{"Key":"disabled","Value":"true"}]}')
             ParentId = $null; Tooltip = ''
             CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-240)
         },
         [pscustomobject]@{
             DisplayName = 'Taslak Etiket'; Comment = ''; Guid = 'label-3'; Priority = 2
-            EncryptionEnabled = $false; ContentMarkingEnabled = $false; SiteAndGroupProtectionEnabled = $false
+            LabelActions = @('{"Type":"encrypt","SubType":null,"Settings":[{"Key":"disabled","Value":"true"}]}')
             ParentId = $null; Tooltip = ''
             CreatedBy = 'admin@contoso.com'; LastModifiedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-30)

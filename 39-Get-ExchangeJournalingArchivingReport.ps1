@@ -106,9 +106,10 @@ if ($ShowJournalingRules) {
                 Scope = $rule.Scope
                 Recipient = $rule.Recipient
                 JournalEmailAddress = $rule.JournalEmailAddress
-                FullReport = $rule.FullReport
-                LawfulInterception = $rule.LawfulInterception
-                ExpiryDate = $rule.ExpiryDate
+                # Bu uc alan New-JournalRule/Set-JournalRule belgesinde yok; nesnede yoksa bos kalir.
+                FullReport = Get-M365PropValue $rule 'FullReport'
+                LawfulInterception = Get-M365PropValue $rule 'LawfulInterception'
+                ExpiryDate = Get-M365PropValue $rule 'ExpiryDate'
                 RuleIdentity = $rule.Identity
                 ArchiveEnabled = "N/A"
                 ArchiveStatus = "N/A"

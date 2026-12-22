@@ -66,6 +66,26 @@ catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
+# Etiketin korumasi Get-Label ciktisinda ayri alan degildir; LabelActions icinde JSON metinleri olarak gelir:
+# {"Type":"encrypt","SubType":null,"Settings":[{"Key":"disabled","Value":"false"},...]}. "disabled=true" olan
+# eylem kapalidir. LabelActions hic yoksa ya da cozulemezse sonuc "Bilinmiyor" olur, "Hayir" degil.
+function Test-M365LabelAction {
+    param($Label, [string[]]$ActionType)
+    if (-not $Label.PSObject.Properties['LabelActions']) { return 'Bilinmiyor' }
+    try {
+        foreach ($json in @(Get-M365PropValue $Label 'LabelActions' | Where-Object { $_ })) {
+            $parsed = [string]$json | ConvertFrom-Json -ErrorAction Stop
+            foreach ($action in @($parsed)) {
+                if ($ActionType -notcontains [string](Get-M365PropValue $action 'Type')) { continue }
+                $off = @(Get-M365PropValue $action 'Settings' | Where-Object { [string](Get-M365PropValue $_ 'Key') -eq 'disabled' -and [string](Get-M365PropValue $_ 'Value') -eq 'true' })
+                if ($off.Count -eq 0) { return $true }
+            }
+        }
+        return $false
+    }
+    catch { return 'Bilinmiyor' }
+}
+
 $script:Results = @()
 $labelTotal = 0
 $policiesFailed = $false
@@ -78,14 +98,14 @@ try {
 
     foreach ($label in $labels) {
         $labelGuid = [string](Get-M365PropValue $label 'Guid')
+        $labelKeys = @('Guid', 'ImmutableId', 'Name' | ForEach-Object { [string](Get-M365PropValue $label $_) } | Where-Object { $_ })
 
-        $labelPolicy = $null
-        foreach ($p in $labelPolicies) {
-            $policyLabels = @(Get-M365PropValue $p 'Labels' | Where-Object { $null -ne $_ })
-            if ($policyLabels -contains $labelGuid) { $labelPolicy = $p; break }
-        }
+        $publishedBy = @(foreach ($p in $labelPolicies) {
+            $policyLabels = @(Get-M365PropValue $p 'Labels' | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+            if (@($labelKeys | Where-Object { $policyLabels -contains $_ }).Count -gt 0) { [string](Get-M365PropValue $p 'Name') }
+        })
 
-        $isPublished = ($null -ne $labelPolicy)
+        $isPublished = ($publishedBy.Count -gt 0)
         if ($policiesFailed) { $isPublished = 'Okunamadı' }
         if ($PublishedOnly -and -not $isPublished) { continue }
 
@@ -93,11 +113,11 @@ try {
             LabelName = Get-M365PropValue $label 'DisplayName'
             Description = Get-M365PropValue $label 'Comment'
             IsPublished = $isPublished
-            PublishedBy = if ($policiesFailed) { 'Okunamadı' } elseif ($labelPolicy) { Get-M365PropValue $labelPolicy 'Name' } else { "Not Published" }
+            PublishedBy = if ($policiesFailed) { 'Okunamadı' } elseif ($isPublished) { $publishedBy -join '; ' } else { "Not Published" }
             Priority = Get-M365PropValue $label 'Priority'
-            EncryptionEnabled = Get-M365PropValue $label 'EncryptionEnabled'
-            ContentMarkingEnabled = Get-M365PropValue $label 'ContentMarkingEnabled'
-            SiteAndGroupProtectionEnabled = Get-M365PropValue $label 'SiteAndGroupProtectionEnabled'
+            EncryptionEnabled = Test-M365LabelAction -Label $label -ActionType 'encrypt'
+            ContentMarkingEnabled = Test-M365LabelAction -Label $label -ActionType 'applycontentmarking', 'applywatermarking'
+            SiteAndGroupProtectionEnabled = Test-M365LabelAction -Label $label -ActionType 'protectgroup', 'protectsite'
             ParentLabel = Get-M365PropValue $label 'ParentId'
             Tooltip = Get-M365PropValue $label 'Tooltip'
             CreatedBy = Get-M365PropValue $label 'CreatedBy'
@@ -114,8 +134,9 @@ catch {
 }
 
 if ($script:Results.Count -gt 0) {
-    $publishedCount = @($script:Results | Where-Object { $_.IsPublished -eq $true }).Count
-    $encryptionCount = @($script:Results | Where-Object { $_.EncryptionEnabled -eq $true }).Count
+    $publishedCount = @($script:Results | Where-Object { $_.IsPublished -is [bool] -and $_.IsPublished }).Count
+    $encryptionUnknown = @($script:Results | Where-Object { $_.EncryptionEnabled -is [string] }).Count
+    $encryptionCount = if ($encryptionUnknown -gt 0) { 'Bilinmiyor' } else { @($script:Results | Where-Object { $_.EncryptionEnabled -is [bool] -and $_.EncryptionEnabled }).Count }
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Sensitivity Labels Summary:" -ForegroundColor Green
