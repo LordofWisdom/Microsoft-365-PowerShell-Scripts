@@ -138,7 +138,7 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $allowed = @(
             '^Get-M365ExternalForwarding.*Get-Recipient'                  # satirda "cozulemedi", Harici sayilir
             '^Get-M365ExternalForwarding.*ruleReadError'                  # satirda "Okunamadı", ozet karti var
-            '^07-.*unreadSites'                    # dongu sonunda Add-M365ReadError
+            '^Get-M365SharePointExternalSharing.*unreadSites'              # dongu sonunda Add-M365ReadError
             '^10-.*\$ctx = \$null'                 # baglam yoksa ileride acik hata
             '^Get-M365MfaStatus.*firstReadError'    # dongu sonunda Add-M365ReadError
         )
@@ -473,6 +473,7 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
             'Close-M365Session',
             'Connect-M365ExchangeOnline',
             'Connect-M365GraphService',
+            'Connect-M365SharePoint',
             'Export-M365Report',
             'Get-M365AccessPackage',
             'Get-M365AccessReview',
@@ -501,12 +502,24 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
             'Get-M365MailFlowRule',
             'Get-M365MessageTrace',
             'Get-M365MfaStatus',
+            'Get-M365OneDriveUsage',
             'Get-M365PimAssignment',
             'Get-M365PrivilegedRoleAssignment',
             'Get-M365QuarantineMessage',
             'Get-M365RiskySignIn',
             'Get-M365RoomMailbox',
             'Get-M365ServicePrincipalPermission',
+            'Get-M365SharePointExternalSharing',
+            'Get-M365SharePointHubSite',
+            'Get-M365SharePointInactiveSite',
+            'Get-M365SharePointSite',
+            'Get-M365TeamChannel',
+            'Get-M365TeamExternalAccess',
+            'Get-M365TeamLifecycle',
+            'Get-M365TeamsAppCatalog',
+            'Get-M365TeamsCallRecord',
+            'Get-M365TeamsPolicy',
+            'Get-M365TeamsVoiceUser',
             'Get-M365ThreatProtection',
             'Get-M365UnusedLicense',
             'Get-M365UserLicense'

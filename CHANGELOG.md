@@ -6,7 +6,8 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ### Modül
 - Exchange raporlarının (03, 04, 08, 09, 16, 17, 21, 23, 24, 25, 26, 38, 39, 61, 66) veri toplama kısmı `src/M365Reports` modülüne taşındı. Script adları, parametreler ve rapor içeriği aynıdır.
-- Modülden kullanım için `Connect-M365ExchangeOnline` dışa açıldı.
+- SharePoint (06, 07, 20, 65, 73) ve Teams (10, 18, 19, 42, 43, 64, 74) raporları da aynı şekilde taşındı.
+- Modülden kullanım için `Connect-M365ExchangeOnline` ve `Connect-M365SharePoint` dışa açıldı.
 
 ## [0.2.0-alpha] — 2026-12-22
 
