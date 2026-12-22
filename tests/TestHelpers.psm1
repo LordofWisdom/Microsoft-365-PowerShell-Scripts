@@ -74,10 +74,11 @@ function Invoke-M365MockScript {
         if (Test-Path -LiteralPath "$($job.Out).err") {
             $err = (@(Get-Content -LiteralPath "$($job.Out).err" -Encoding UTF8 | Where-Object { $_ -match '\S' }) -join "`n").Trim()
         }
+        $stdOut = if (Test-Path -LiteralPath "$($job.Out).out") { [IO.File]::ReadAllText("$($job.Out).out") } else { '' }
         Remove-Item -LiteralPath $job.Out, $job.Runner, "$($job.Out).out", "$($job.Out).err" -Recurse -Force -ErrorAction SilentlyContinue
         $results[$job.Spec.Id] = [pscustomobject]@{
             Id = $job.Spec.Id; Script = $job.Spec.Script; Exit = $code; Files = $files
-            Html = $text; Rows = (ConvertFrom-M365HtmlTable $text); StdErr = $err
+            Html = $text; Rows = (ConvertFrom-M365HtmlTable $text); StdErr = $err; StdOut = $stdOut
         }
     }
 

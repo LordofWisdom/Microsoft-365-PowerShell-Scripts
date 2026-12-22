@@ -58,6 +58,7 @@ Microsoft Graph scriptlerinin istediği izinler ve gerekçeleri [docs/permission
 
 - **Kuruluş adına onay:** Onay ekranında "Kuruluşunuz adına onay ver" kutusu işaretlenirse izin, aynı uygulamayı ("Microsoft Graph Command Line Tools") kullanan tüm kullanıcılara açılır. Gerekmedikçe işaretlemeyin.
 - **Kurumun kendi uygulama kaydı:** `M365_GRAPH_CLIENT_ID` (uygulama kimliği, GUID) ve isteğe bağlı `M365_GRAPH_TENANT_ID` (kiracı GUID'i veya alan adı) ortam değişkenleri ayarlanırsa tüm Graph scriptleri bu uygulamayla bağlanır. Script parametreleri değişmez.
+- **Uygulama kimliğiyle oturum (gözetimsiz çalıştırma, denenmedi):** `M365_GRAPH_CERT_THUMBPRINT` (istemci ve kiracı kimliğiyle birlikte) sertifikayla, `M365_GRAPH_MANAGED_IDENTITY=1` yönetilen kimlikle bağlanır. Yalnızca Graph scriptleri içindir; ayrıntılar [docs/permissions.md](docs/permissions.md) belgesinde. Bu yol gerçek bir kiracıda sınanmamıştır.
 
 Diğer hizmetlerin (Exchange Online, Purview, Teams, SharePoint, Power Platform) izinleri scriptin kaynağında tanımlıdır. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde bulunmadığından, çalıştırmadan önce scriptin başındaki parametre ve bağlantı bloklarını okumak yerinde olur.
 
@@ -71,13 +72,19 @@ cd Microsoft-365-PowerShell-Scripts
 
 Git kullanmıyorsanız depoyu ZIP olarak indirip açabilirsiniz; scriptler klasör yapısını koruduğu sürece çalışır.
 
-Script imzalama ilkesi çalıştırmayı engelliyorsa, yalnızca geçerli PowerShell oturumu için şu komut kullanılabilir:
+ZIP olarak indirilen dosyalar Windows tarafından "internetten geldi" diye işaretlenir ve çalıştırma ilkesi bunları engelleyebilir. İçeriği gözden geçirdikten sonra yalnızca bu klasördeki dosyaların işaretini kaldırın:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+Get-ChildItem -Recurse -File | Unblock-File
 ```
 
-Bu ayar kalıcı değildir; oturum kapandığında geçerliliğini yitirir.
+İlke yerel scriptleri de engelliyorsa (`Restricted`), yalnızca geçerli PowerShell oturumu için şu komut yeterlidir:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+```
+
+Bu ayar kalıcı değildir; oturum kapandığında geçerliliğini yitirir. `Bypass` kullanmayın: imza ve kaynak denetimini tamamen kapatır. İlke kurum tarafından Grup İlkesi ile belirlenmişse BT yöneticinize başvurun.
 
 ## Kullanım
 

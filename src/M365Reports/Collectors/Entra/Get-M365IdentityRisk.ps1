@@ -25,53 +25,44 @@
     $riskDetectionCount = $null
     $riskyUsersFailed = $false
     $detectionsFailed = $false
+    $riskPolicyCount = 0
+    $policiesFailed = $false
 
     # Retrieve Identity Protection policies
     if ($ShowPolicies) {
         Write-Host "Retrieving Identity Protection policies..." -ForegroundColor Cyan
 
         try {
-            # Get user risk policy
-            $userRiskPolicy = Invoke-M365Read -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -ScriptBlock { Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - User risk policy'" }
-
-            if ($userRiskPolicy) {
-                $obj = [PSCustomObject]@{
-                    Type = "User Risk Policy"
-                    Name = $userRiskPolicy.DisplayName
-                    State = $userRiskPolicy.State
-                    RiskLevel = "N/A"
-                    UserPrincipalName = "N/A"
-                    DetectionType = "N/A"
-                    RiskState = "N/A"
-                    Details = "Policy controls user risk-based access"
-                    CreatedDateTime = $userRiskPolicy.CreatedDateTime
-                    ModifiedDateTime = $userRiskPolicy.ModifiedDateTime
+            # Risk ilkesi adindan degil kosulundan taninir (Learn: conditionalAccessConditionSet userRiskLevels /
+            # signInRiskLevels). Onceki sabit ada gore arama, adi farkli olan her ilkeyi atliyordu.
+            $caPolicies = @(Get-MgIdentityConditionalAccessPolicy -All -ErrorAction Stop)
+            foreach ($policy in $caPolicies) {
+                $conditions = Get-M365PropValue $policy 'Conditions'
+                foreach ($kind in @(
+                        @{ Type = 'User Risk Policy'; Levels = 'UserRiskLevels'; Text = 'Conditional Access policy with a user risk condition' }
+                        @{ Type = 'Sign-in Risk Policy'; Levels = 'SignInRiskLevels'; Text = 'Conditional Access policy with a sign-in risk condition' })) {
+                    $levels = @(Get-M365PropValue $conditions $kind.Levels | Where-Object { $_ })
+                    if ($levels.Count -eq 0) { continue }
+                    $riskPolicyCount++
+                    $rows.Add([PSCustomObject]@{
+                        Type = $kind.Type
+                        Name = Get-M365PropValue $policy 'DisplayName'
+                        State = Get-M365PropValue $policy 'State'
+                        RiskLevel = $levels -join '; '
+                        UserPrincipalName = "N/A"
+                        DetectionType = "N/A"
+                        RiskState = "N/A"
+                        Details = $kind.Text
+                        CreatedDateTime = Get-M365PropValue $policy 'CreatedDateTime'
+                        ModifiedDateTime = Get-M365PropValue $policy 'ModifiedDateTime'
+                    })
                 }
-                $rows.Add($obj)
-            }
-
-            # Get sign-in risk policy
-            $signInRiskPolicy = Invoke-M365Read -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -ScriptBlock { Get-MgIdentityConditionalAccessPolicy -Filter "displayName eq 'Identity Protection - Sign-in risk policy'" }
-
-            if ($signInRiskPolicy) {
-                $obj = [PSCustomObject]@{
-                    Type = "Sign-in Risk Policy"
-                    Name = $signInRiskPolicy.DisplayName
-                    State = $signInRiskPolicy.State
-                    RiskLevel = "N/A"
-                    UserPrincipalName = "N/A"
-                    DetectionType = "N/A"
-                    RiskState = "N/A"
-                    Details = "Policy controls sign-in risk-based access"
-                    CreatedDateTime = $signInRiskPolicy.CreatedDateTime
-                    ModifiedDateTime = $signInRiskPolicy.ModifiedDateTime
-                }
-                $rows.Add($obj)
             }
 
             Write-Host "Retrieved Identity Protection policies.`n" -ForegroundColor Green
         }
         catch {
+            $policiesFailed = $true
             Add-M365ReadError -Source 'Identity Protection risk ilkeleri (Koşullu Erişim)' -Message $_.Exception.Message
         }
     }
@@ -199,6 +190,10 @@
 
     $notes = @('Riskli kullanıcıları ve algılamaları hemen inceleyin; şüpheli etkinliği araştırın.')
     if ($riskyUserCount -gt 0) { $notes += "$riskyUserCount riskli kullanıcı var (Entra ID P2 gerekir)." }
+
+    if ($ShowPolicies -and -not $policiesFailed) {
+        $notes += "Risk koşulu içeren $riskPolicyCount Koşullu Erişim kuralı bulundu (kullanıcı veya oturum riski). Entra ID Protection altında ayrı tanımlanan eski risk ilkeleri bu raporda okunmaz."
+    }
 
     return New-M365ReportResult -Rows $rows.ToArray() `
         -Summary ([ordered]@{ RiskyUserCount = $riskyUserCount; RiskDetectionCount = $riskDetectionCount; RiskyUsersFailed = $riskyUsersFailed; DetectionsFailed = $detectionsFailed }) `

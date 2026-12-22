@@ -649,6 +649,14 @@ function Resolve-M365OutputDirectory {
 # Hucre degeri donusumu
 #   Kind: s = metin, n = sayi, d = tarih
 # --------------------------------------------------------------------------------
+# CSV'yi acan Excel, = + - @ ile (veya sekme / satir basi ile) baslayan metni formul sayar. Kiracidaki bir gorunen
+# ad bunu tasiyabilir (SA-12, OWASP "CSV Injection"); basina tek tirnak eklenir. HTML ve XLSX etkilenmez (inlineStr).
+function Protect-M365CsvText {
+    param([string]$Text)
+    if ($Text -match '^[=+\-@\t\r]') { return "'" + $Text }
+    return $Text
+}
+
 function ConvertTo-M365Cell {
     param($Value)
     $cell = @{ Kind = 's'; Text = ''; Num = 0.0; Sort = ''; Raw = '' }
@@ -849,6 +857,7 @@ function Get-M365TenantInfo {
             $ctx = Get-MgContext -ErrorAction SilentlyContinue
             if ($ctx) {
                 $acc = Get-M365PropValue $ctx 'Account'
+                if (-not $acc -and [string](Get-M365PropValue $ctx 'AuthType') -eq 'AppOnly') { $acc = "Uygulama: $(Get-M365PropValue $ctx 'ClientId')" }
                 $ten = Get-M365PropValue $ctx 'TenantId'
                 return (@($acc, $ten) | Where-Object { $_ }) -join '  |  '
             }
@@ -972,15 +981,22 @@ return asc?r:-r});rows.forEach(function(r){tb.appendChild(r)})})});})();
             $null = $sb.Append("<th scope=""col"" data-type=""$dt""><button type=""button"">$(& $enc $c['Label'])</button></th>")
         }
         $null = $sb.AppendLine('</tr></thead><tbody>')
+        # Sicak dongu: hucre basina fonksiyon cagrisi en aza indirilir (binlerce satirda belirgin).
+        $colNames = @(foreach ($c in $Columns) { [string]$c['Name'] })
+        $hasRule = @(foreach ($cn in $colNames) { [bool]($BadgeRules -and $BadgeRules.ContainsKey($cn)) })
         foreach ($row in $rowsArr) {
             $null = $sb.Append('<tr>')
-            foreach ($c in $Columns) {
-                $cell = ConvertTo-M365Cell (Get-M365PropValue $row $c['Name'])
-                $tone = Get-M365Tone -BadgeRules $BadgeRules -ColumnName $c['Name'] -Cell $cell
-                $cls  = if ($cell.Kind -eq 'n') { ' class="n"' } else { '' }
-                $inner = & $enc $cell.Text
-                if ($tone) { $inner = "<span class=""badge $tone"">$inner</span>" }
-                $null = $sb.Append("<td$cls data-v=""$(& $enc $cell.Sort)"">$inner</td>")
+            for ($i = 0; $i -lt $colNames.Count; $i++) {
+                $p = if ($null -ne $row) { $row.PSObject.Properties[$colNames[$i]] }
+                $cell = ConvertTo-M365Cell $(if ($p) { , $p.Value })
+                $inner = [System.Net.WebUtility]::HtmlEncode([string]$cell.Text)
+                $sort = if ($cell.Sort -ceq $cell.Text) { $inner } else { [System.Net.WebUtility]::HtmlEncode([string]$cell.Sort) }
+                if ($hasRule[$i]) {
+                    $tone = Get-M365Tone -BadgeRules $BadgeRules -ColumnName $colNames[$i] -Cell $cell
+                    if ($tone) { $inner = "<span class=""badge $tone"">$inner</span>" }
+                }
+                $cls = if ($cell.Kind -eq 'n') { ' class="n"' } else { '' }
+                $null = $sb.Append("<td$cls data-v=""$sort"">$inner</td>")
             }
             $null = $sb.AppendLine('</tr>')
         }
@@ -1065,15 +1081,18 @@ function Write-M365XlsxReport {
     $null = $data.Append('</row>')
 
     $r = 1
+    $colNames = @(foreach ($c in $Columns) { [string]$c['Name'] })
+    $colLetters = @(for ($i = 1; $i -le $colCount; $i++) { ConvertTo-M365ColLetter $i })
+    $hasRule = @(foreach ($cn in $colNames) { [bool]($BadgeRules -and $BadgeRules.ContainsKey($cn)) })
     foreach ($row in $rowsArr) {
         $r++
         $null = $data.Append("<row r=""$r"">")
         for ($i = 0; $i -lt $colCount; $i++) {
-            $name = [string]$Columns[$i]['Name']
-            $cell = ConvertTo-M365Cell (Get-M365PropValue $row $name)
-            $tone = Get-M365Tone -BadgeRules $BadgeRules -ColumnName $name -Cell $cell
-            $style = Get-M365XlsxStyleIndex -Tone $tone -Kind $cell.Kind
-            $ref = (ConvertTo-M365ColLetter ($i + 1)) + $r
+            $p = if ($null -ne $row) { $row.PSObject.Properties[$colNames[$i]] }
+            $cell = ConvertTo-M365Cell $(if ($p) { , $p.Value })
+            $tone = if ($hasRule[$i]) { Get-M365Tone -BadgeRules $BadgeRules -ColumnName $colNames[$i] -Cell $cell } else { '' }
+            $style = if ($tone) { Get-M365XlsxStyleIndex -Tone $tone -Kind $cell.Kind } elseif ($cell.Kind -eq 'n') { 3 } elseif ($cell.Kind -eq 'd') { 4 } else { 2 }
+            $ref = $colLetters[$i] + $r
             $null = $data.Append((New-M365XlsxCellXml -Ref $ref -Cell $cell -Style $style))
             if ($r -le 500) {
                 $longest = 0
@@ -1298,6 +1317,79 @@ function Assert-M365Modules {
 #     $env:M365_GRAPH_TENANT_ID = '<kiraci GUID veya contoso.onmicrosoft.com>'
 #   Ayarlanmazsa Connect-MgGraph varsayilani (Microsoft Graph Command Line Tools) kullanilir.
 # --------------------------------------------------------------------------------
+# SKU kodu -> urun adi. Kaynak: Microsoft Learn, "Product names and service plan identifiers for licensing"
+# (2026-12-22). Kod urun adini anlatmaz: SPE_F1 = Microsoft 365 F3, O365_BUSINESS_PREMIUM = Business Standard.
+# Listede olmayan kod oldugu gibi gosterilir. "(eski)" eki Learn'de ayni adi tasiyan SMB_* kodlarini ayirir.
+$script:M365SkuNames = @{
+    'O365_BUSINESS_ESSENTIALS'       = 'Microsoft 365 Business Basic'
+    'O365_BUSINESS_PREMIUM'          = 'Microsoft 365 Business Standard'
+    'SPB'                            = 'Microsoft 365 Business Premium'
+    'O365_BUSINESS'                  = 'Microsoft 365 Apps for Business'
+    'OFFICESUBSCRIPTION'             = 'Microsoft 365 Apps for enterprise'
+    'SMB_BUSINESS'                   = 'Microsoft 365 Apps for Business (eski)'
+    'SMB_BUSINESS_ESSENTIALS'        = 'Microsoft 365 Business Basic (eski)'
+    'SMB_BUSINESS_PREMIUM'           = 'Microsoft 365 Business Standard (eski)'
+    'SPE_E3'                         = 'Microsoft 365 E3'
+    'SPE_E5'                         = 'Microsoft 365 E5'
+    'MICROSOFT_365_E7'               = 'Microsoft 365 E7'
+    'M365_F1'                        = 'Microsoft 365 F1'
+    'M365_F1_COMM'                   = 'Microsoft 365 F1'
+    'SPE_F1'                         = 'Microsoft 365 F3'
+    'DESKLESSPACK'                   = 'Office 365 F3'
+    'STANDARDPACK'                   = 'Office 365 E1'
+    'ENTERPRISEPACK'                 = 'Office 365 E3'
+    'ENTERPRISEPREMIUM'              = 'Office 365 E5'
+    'ENTERPRISEPREMIUM_NOPSTNCONF'   = 'Office 365 E5 without Audio Conferencing'
+    'M365_Copilot'                   = 'Microsoft Copilot for Microsoft 365'
+    'AAD_PREMIUM'                    = 'Microsoft Entra ID P1'
+    'AAD_PREMIUM_P2'                 = 'Microsoft Entra ID P2'
+    'Microsoft_Entra_ID_Governance'  = 'Microsoft Entra ID Governance'
+    'EMS'                            = 'Enterprise Mobility + Security E3'
+    'EMSPREMIUM'                     = 'Enterprise Mobility + Security E5'
+    'INTUNE_A'                       = 'Microsoft Intune Plan 1'
+    'Microsoft_Intune_Suite'         = 'Microsoft Intune Suite'
+    'IDENTITY_THREAT_PROTECTION'     = 'Microsoft Defender Suite'
+    'ATP_ENTERPRISE'                 = 'Microsoft Defender for Office 365 (Plan 1)'
+    'THREAT_INTELLIGENCE'            = 'Microsoft Defender for Office 365 (Plan 2)'
+    'MDE_SMB'                        = 'Microsoft Defender for Business'
+    'WIN_DEF_ATP'                    = 'Microsoft Defender for Endpoint'
+    'DEFENDER_ENDPOINT_P1'           = 'Microsoft Defender for Endpoint P1'
+    'EXCHANGESTANDARD'               = 'Exchange Online (Plan 1)'
+    'EXCHANGEENTERPRISE'             = 'Exchange Online (Plan 2)'
+    'EXCHANGEDESKLESS'               = 'Exchange Online Kiosk'
+    'SHAREPOINTSTANDARD'             = 'SharePoint Online (Plan 1)'
+    'SHAREPOINTENTERPRISE'           = 'SharePoint Online (Plan 2)'
+    'TEAMS_EXPLORATORY'              = 'Microsoft Teams Exploratory'
+    'Teams_Ess'                      = 'Microsoft Teams Essentials'
+    'Microsoft_Teams_Enterprise_New' = 'Microsoft Teams Enterprise'
+    'Microsoft_Teams_Premium'        = 'Microsoft Teams Premium Introductory Pricing'
+    'Microsoft_Teams_Rooms_Basic'    = 'Microsoft Teams Rooms Basic'
+    'Microsoft_Teams_Rooms_Pro'      = 'Microsoft Teams Rooms Pro'
+    'MCOEV'                          = 'Microsoft Teams Phone Standard'
+    'PHONESYSTEM_VIRTUALUSER'        = 'Microsoft Teams Phone Resource Account'
+    'MCOMEETADV'                     = 'Microsoft 365 Audio Conferencing'
+    'POWER_BI_STANDARD'              = 'Microsoft Fabric (Free)'
+    'POWER_BI_PRO'                   = 'Power BI Pro'
+    'PBI_PREMIUM_PER_USER'           = 'Power BI Premium Per User'
+    'PROJECT_P1'                     = 'Planner Plan 1'
+    'PROJECTPROFESSIONAL'            = 'Planner and Project Plan 3'
+    'PROJECTPREMIUM'                 = 'Project Online Premium'
+    'PROJECTESSENTIALS'              = 'Project Online Essentials'
+    'VISIOONLINE_PLAN1'              = 'Visio Plan 1'
+    'VISIOCLIENT'                    = 'Visio Plan 2'
+    'STREAM'                         = 'Microsoft Stream'
+    'FLOW_FREE'                      = 'Microsoft Power Automate Free'
+    'FLOW_PER_USER'                  = 'Power Automate per user plan'
+    'POWERAPPS_VIRAL'                = 'Microsoft Power Apps Plan 2 Trial'
+    'POWERAPPS_DEV'                  = 'Microsoft PowerApps for Developer'
+    'POWERAPPS_PER_USER'             = 'Power Apps Premium'
+}
+function Get-M365SkuName {
+    param([string]$PartNumber)
+    if ($PartNumber -and $script:M365SkuNames.ContainsKey($PartNumber)) { return $script:M365SkuNames[$PartNumber] }
+    return $PartNumber
+}
+
 function Get-M365GraphConnectionOption {
     [CmdletBinding()]
     param()
@@ -1320,7 +1412,32 @@ function Get-M365GraphConnectionOption {
         }
         $opts['TenantId'] = $t
     }
+    # Uygulama kimligiyle (app-only) oturum (IP-17). Learn: Connect-MgGraph -ClientId -TenantId -CertificateThumbprint
+    # ya da -Identity (kullanici atamali yonetilen kimlikte -ClientId). Parola/secret bilerek desteklenmez.
+    $thumb = ([string]$env:M365_GRAPH_CERT_THUMBPRINT) -replace '[\s\u200E\u200F]', ''   # certmgr kopyasi gizli isaret tasiyabilir
+    $mi = ([string]$env:M365_GRAPH_MANAGED_IDENTITY).Trim()
+    if ($mi -and $mi -notin @('0', '1')) { throw "M365_GRAPH_MANAGED_IDENTITY yalnizca 1 veya 0 olabilir: '$mi'." }
+    if ($thumb -and $mi -eq '1') { throw 'M365_GRAPH_CERT_THUMBPRINT ve M365_GRAPH_MANAGED_IDENTITY birlikte kullanilamaz.' }
+    if ($thumb) {
+        if ($thumb -notmatch '^[0-9A-Fa-f]{40}$') { throw 'M365_GRAPH_CERT_THUMBPRINT gecerli bir sertifika parmak izi degil (40 onaltilik karakter).' }
+        foreach ($need in @('ClientId', 'TenantId')) {
+            if (-not $opts.Contains($need)) { throw 'M365_GRAPH_CERT_THUMBPRINT icin M365_GRAPH_CLIENT_ID ve M365_GRAPH_TENANT_ID de gereklidir.' }
+        }
+        $opts['CertificateThumbprint'] = $thumb.ToUpperInvariant()
+    }
+    elseif ($mi -eq '1') { $opts['Identity'] = $true }
     return $opts
+}
+
+# App-only oturumda eksik izin etkilesimli oturumla tamamlanamaz. Daha genis bir izin (or. Directory.Read.All)
+# ayni isi gorebilir; bu yuzden durulmaz, uyarilir. Okunamayan kaynak raporda ayrica gorunur.
+function Write-M365AppRoleWarning {
+    param($Context, [string[]]$Scopes)
+    $have = @(Get-M365PropValue $Context 'Scopes' | Where-Object { $_ })
+    $missing = @($Scopes | Where-Object { $have -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        Write-Host "  UYARI: Uygulamada su application izinleri gorunmuyor: $($missing -join ', '). Daha genis bir izin yoksa ilgili veriler okunamaz." -ForegroundColor Yellow
+    }
 }
 
 function Connect-M365GraphService {
@@ -1329,6 +1446,7 @@ function Connect-M365GraphService {
         [Parameter(Mandatory = $true)][string[]]$Scopes
     )
     $connOpts = Get-M365GraphConnectionOption
+    $appOnly = $connOpts.Contains('CertificateThumbprint') -or $connOpts.Contains('Identity')
     $ctx = $null
     try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { Write-Verbose "Connect-M365GraphService: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
 
@@ -1343,12 +1461,19 @@ function Connect-M365GraphService {
             $cur = [string](Get-M365PropValue $ctx $k)
             if ($cur -ne $want) { $mismatch += $k }
         }
+        if ($appOnly -and [string](Get-M365PropValue $ctx 'AuthType') -ne 'AppOnly') { $mismatch += 'AuthType' }
+        elseif ($connOpts.Contains('CertificateThumbprint') -and [string](Get-M365PropValue $ctx 'CertificateThumbprint') -ne $connOpts['CertificateThumbprint']) { $mismatch += 'CertificateThumbprint' }
         if ($mismatch.Count -gt 0) {
             Write-Host "  Mevcut Microsoft Graph oturumu farkli $($mismatch -join '/') ile acilmis - yeniden yetkilendiriliyor." -ForegroundColor Yellow
             $ctx = $null
         }
     }
 
+    if ($ctx -and [string](Get-M365PropValue $ctx 'AuthType') -eq 'AppOnly') {
+        Write-Host "  Mevcut uygulama (app-only) oturumu kullaniliyor (AppId: $(Get-M365PropValue $ctx 'ClientId'))." -ForegroundColor Green
+        Write-M365AppRoleWarning -Context $ctx -Scopes $Scopes
+        return $ctx
+    }
     if ($ctx) {
         $have = @()
         try {
@@ -1371,6 +1496,15 @@ function Connect-M365GraphService {
         Write-Host "  Microsoft Graph oturumu aciliyor..." -ForegroundColor Cyan
     }
     if ($connOpts.Contains('ClientId')) { Write-Host "  Uygulama kaydi: $($connOpts['ClientId']) (M365_GRAPH_CLIENT_ID)" -ForegroundColor Cyan }
+    if ($appOnly) {
+        # -Identity ile -TenantId ve app-only ile -Scopes ayni parametre kumesinde degildir. Process: oturum profile yazilmaz.
+        if ($connOpts.Contains('Identity')) { $connOpts.Remove('TenantId') }
+        Write-Host "  Oturum turu: uygulama (app-only), $(if ($connOpts.Contains('Identity')) { 'yonetilen kimlik' } else { 'sertifika' })." -ForegroundColor Cyan
+        Connect-MgGraph @connOpts -ContextScope Process -NoWelcome -ErrorAction Stop
+        $ctx = Get-MgContext
+        Write-M365AppRoleWarning -Context $ctx -Scopes $Scopes
+        return $ctx
+    }
     Connect-MgGraph -Scopes $Scopes @connOpts -NoWelcome -ErrorAction Stop
     return (Get-MgContext)
 }
@@ -1871,17 +2005,20 @@ function Export-M365Report {
         if ($Formats -contains 'Csv') {
             $p = Join-Path $dir "$stem`_$stamp.csv"
             $names = @($cols | ForEach-Object { $_['Name'] })
-            $csvRows = if ($redact) {
-                foreach ($row in @($Data)) {
-                    $o = [ordered]@{}
-                    foreach ($nm in $names) {
-                        $v = Get-M365PropValue $row $nm
+            $csvRows = foreach ($row in @($Data)) {
+                $o = [ordered]@{}
+                foreach ($nm in $names) {
+                    $v = Get-M365PropValue $row $nm
+                    # Liste hucresi HTML/XLSX'teki gibi "; " ile yazilir (Export-Csv tur adini yazardi).
+                    $isText = $v -is [string] -or ($v -is [System.Collections.IEnumerable])
+                    if ($redact -or $isText) {
                         $c = ConvertTo-M365Cell $v
-                        $o[$nm] = if ($c.Kind -eq 's') { $c.Text } else { $v }
+                        if ($c.Kind -eq 's') { $v = Protect-M365CsvText $c.Text }
                     }
-                    [pscustomobject]$o
+                    $o[$nm] = $v
                 }
-            } else { @($Data) | Select-Object -Property $names }
+                [pscustomobject]$o
+            }
             @($csvRows) | Export-Csv -LiteralPath $p -NoTypeInformation -Encoding UTF8
             $result.Csv = $p
         }

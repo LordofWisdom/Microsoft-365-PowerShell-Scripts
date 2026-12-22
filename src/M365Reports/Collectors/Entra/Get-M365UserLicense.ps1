@@ -19,57 +19,6 @@
     Clear-M365ReadError
     $rows = New-Object System.Collections.Generic.List[object]
     $SkuLookup = @{}
-    # License SKU friendly name mapping
-    # NOT: SKU kodlari her zaman urun adiyla ayni degildir!
-    #   O365_BUSINESS_PREMIUM  = Microsoft 365 Business STANDARD (eski ad; icinde PREMIUM gecer)
-    #   SPB                    = Microsoft 365 Business PREMIUM
-    $skuMappings = @{
-        # --- Isletme (Business) paketleri ---
-        "O365_BUSINESS_ESSENTIALS" = "Microsoft 365 Business Basic"
-        "O365_BUSINESS_PREMIUM"    = "Microsoft 365 Business Standard"
-        "SPB"                      = "Microsoft 365 Business Premium"
-        "O365_BUSINESS"            = "Microsoft 365 Apps for business"
-        "SMB_BUSINESS"             = "Microsoft 365 Business (eski)"
-        "SMB_BUSINESS_ESSENTIALS"  = "Microsoft 365 Business Basic (eski)"
-        "SMB_BUSINESS_PREMIUM"     = "Microsoft 365 Business Premium (eski)"
-
-        # --- Kurumsal (Enterprise) paketleri ---
-        "SPE_E3"                   = "Microsoft 365 E3"
-        "SPE_E5"                   = "Microsoft 365 E5"
-        "SPE_F1"                   = "Microsoft 365 F1"
-        "DESKLESSPACK"             = "Microsoft 365 F3"
-        "ENTERPRISEPREMIUM"        = "Office 365 E5"
-        "ENTERPRISEPACK"           = "Office 365 E3"
-        "STANDARDPACK"             = "Office 365 E1"
-
-        # --- Guvenlik / kimlik ---
-        "AAD_PREMIUM"              = "Microsoft Entra ID P1"
-        "AAD_PREMIUM_P2"           = "Microsoft Entra ID P2"
-        "EMS"                      = "Enterprise Mobility + Security E3"
-        "EMSPREMIUM"               = "Enterprise Mobility + Security E5"
-        "INTUNE_A"                 = "Microsoft Intune Plan 1"
-        "ATP_ENTERPRISE"           = "Microsoft Defender for Office 365 P1"
-        "THREAT_INTELLIGENCE"      = "Microsoft Defender for Office 365 P2"
-
-        # --- Tekil servis paketleri ---
-        "EXCHANGESTANDARD"         = "Exchange Online (Plan 1)"
-        "EXCHANGEENTERPRISE"       = "Exchange Online (Plan 2)"
-        "SHAREPOINTSTANDARD"       = "SharePoint Online (Plan 1)"
-        "SHAREPOINTENTERPRISE"     = "SharePoint Online (Plan 2)"
-        "TEAMS_EXPLORATORY"        = "Microsoft Teams Exploratory"
-        "POWER_BI_PRO"             = "Power BI Pro"
-        "POWER_BI_PREMIUM_PER_USER" = "Power BI Premium Per User"
-        "POWER_BI_STANDARD"        = "Power BI Free"
-        "PROJECTPROFESSIONAL"      = "Project Plan 3"
-        "PROJECTPREMIUM"           = "Project Plan 5"
-        "PROJECTESSENTIALS"        = "Project Plan 1"
-        "VISIOCLIENT"              = "Visio Plan 2"
-        "VISIONLINE"               = "Visio Plan 1"
-        "STREAM"                   = "Microsoft Stream"
-        "FLOW_FREE"                = "Power Automate Free"
-        "POWERAPPS_VIRAL"          = "Power Apps Trial"
-    }
-
     # Retrieve organization license SKUs ONCE (critical: no API calls in loops)
     Write-Host "Retrieving organization license SKUs..." -ForegroundColor Cyan
 
@@ -133,11 +82,7 @@
                 if ($SkuLookup.ContainsKey($skuId)) {
                     $subscribedSku = $SkuLookup[$skuId]
                     $skuPartNumber = $subscribedSku.SkuPartNumber
-                    $friendlyName = if ($skuMappings.ContainsKey($skuPartNumber)) {
-                        $skuMappings[$skuPartNumber]
-                    } else {
-                        $skuPartNumber
-                    }
+                    $friendlyName = Get-M365SkuName $skuPartNumber
 
                     # Apply license filter if specified
                     # Accept either the SKU GUID (SkuId) or the SkuPartNumber (e.g. SPE_E5)
@@ -170,7 +115,22 @@
                     $rows.Add($obj)
                 }
                 else {
+                    # Kiraci SKU listesinde olmayan atama rapordan dusmez; adi ve adetleri bilinmez.
+                    if ($LicenseSkuId -and [string]$skuId -ne $LicenseSkuId) { continue }
                     Write-Warning "Unknown SKU ID for user $($user.UserPrincipalName): $skuId"
+                    $rows.Add([PSCustomObject]@{
+                        DisplayName = $user.DisplayName
+                        UserPrincipalName = $user.UserPrincipalName
+                        AccountEnabled = $user.AccountEnabled
+                        LicenseName = 'Bilinmeyen lisans'
+                        LicenseSKU = [string]$skuId
+                        SkuId = $skuId
+                        ServicePlans = ''
+                        ConsumedUnits = $null
+                        TotalUnits = $null
+                        AvailableUnits = $null
+                        ReportDate = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+                    })
                 }
             }
         }

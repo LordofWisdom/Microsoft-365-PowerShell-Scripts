@@ -200,8 +200,8 @@ Describe 'Graph izinleri (IP-12)' -Tag 'Static' {
         # Microsoft Learn permissions reference'ta var olan delegated izinler (Faz 5.2'de denetlendi).
         # Yeni izin eklerken once Learn'de dogrulayin, sonra buraya ve docs\permissions.md'ye ekleyin.
         $script:KnownScopes = @(
-            'AccessReview.Read.All', 'Analytics.Read', 'Application.Read.All', 'AttackSimulation.Read.All',
-            'AuditLog.Read.All', 'BackupRestore-Configuration.Read.All', 'ComplianceManager.Read.All',
+            'AccessReview.Read.All', 'Application.Read.All', 'AttackSimulation.Read.All',
+            'AuditLog.Read.All', 'BackupRestore-Configuration.Read.All', 'CallRecords.Read.All', 'ComplianceManager.Read.All',
             'DelegatedPermissionGrant.Read.All', 'DeviceManagementApps.Read.All',
             'DeviceManagementConfiguration.Read.All', 'DeviceManagementManagedDevices.Read.All',
             'Directory.Read.All', 'EntitlementManagement.Read.All', 'Group.Read.All', 'GroupMember.Read.All',
