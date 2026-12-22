@@ -12,6 +12,13 @@ Bu raporlar modülün döndürmediği alanları okuyordu; nesneler `Microsoft.Po
 - 62: her ilke "kiracı düzeyi" ve "0 kural" görünüyordu. Kapsam ortam filtresinden okunur; "Kural sayısı", "Ortam türü" ve "Açıklama" yerine kapsam, ortamlar, iş / iş dışı / engellenen bağlayıcı sayıları ve değiştiren.
 - 27: `Get-DlpDetailReport` Microsoft tarafından kullanımdan kaldırıldı; cmdlet yoksa rapor bunu ve yerine `Export-ActivityExplorerData` önerisini yazar. Varsa olay alanları Learn'deki adlarla okunur.
 
+### Saatler (D-038)
+- **Davranış değişikliği:** raporlardaki tüm saatler artık raporu çalıştıran bilgisayarın yerel saatidir ve üst bilgide "Saat dilimi" satırı vardır. Önceden Graph zamanları UTC, bazı Exchange zamanları yerel olarak, belirtilmeden yazılıyordu. Saat dilimi bilinmeyen değerlere dokunulmaz.
+- 08, 21, 24, 25, 26: denetim günlüğü aralığı UTC olarak gönderilir. Learn'e göre dilimi belirtilmeyen zaman UTC sayılır; Türkiye'de aralık 3 saat kayabilirdi. 38 de ileti izleme aralığını ve devam sorgusunu UTC ile gönderir.
+
+### Çıkış kodu
+- **Davranış değişikliği:** veri okunamadığı için rapor hiç oluşmadıysa script artık 0 yerine **1** ile çıkar. Önceden zamanlanmış görev bunu başarılı sayardı. Kısmi veriyle rapor oluşan çalıştırmalar 0 dönmeye devam eder.
+
 ### Exchange ve Purview raporları (D-037)
 Microsoft Learn'deki parametre ve alan adlarıyla karşılaştırılarak düzeltildi. Canlı kiracıda denenmedi.
 - 16: var olmayan `ModifySubject` alanı StrictMode altında raporu durduruyordu; kaldırıldı. CC, alıcı ekleme, bağlayıcı üzerinden yönlendirme, moderasyon ve şifreleme eylemleri eklendi. Kuralın tam metni yeni "Kural metni" sütununda; ayrıştırılamayan koşul artık "None" görünmez.
@@ -20,6 +27,10 @@ Microsoft Learn'deki parametre ve alan adlarıyla karşılaştırılarak düzelt
 - 36: eDiscovery Premium davaları da listelenir (önceden yalnızca Standard). Premium davalarda arama sayısı boş kalır.
 - 37: şifreleme, içerik işaretleme ve site/grup koruması `LabelActions` içinden okunur; önceden bu sütunlar canlıda boş, "Şifreleme" sayısı 0 olurdu. Etiketin yayımlandığı tüm ilkeler yazılır.
 - 26, 61: öncelik ve kapsam ilkeye bağlı kuraldan okunur; "Kural durumu" sütunu eklendi. Safe Links etkinliği `EnableSafeLinksForEmail` alanından gelir. 26'daki sabit "Policy Active" metni kaldırıldı. 61'de `RejectDirectSend` kuruluş yapılandırmasından okunur, kullanımdan kalkmış iki ayar çıkarıldı.
+- 27: hassas bilgi türleri kuralın gerçek biçiminden (hashtable, gruplu koşullar) okunur; canlıda bu sütun boş kalırdı. Endpoint, bulut uygulaması, şirket içi ve Power BI konumları eklendi; etkin/devre dışı sayıları `-Workload` filtresine uyar.
+- 48: var olmayan `Segment1`, `Segment2`, `AssignedSegments` yerine `AssignedSegment`, `SegmentsBlocked`, `SegmentsAllowed`.
+- 13: konuğun grup adları canlıda hep "None" görünürdü ve dizin rolleri de grup sayılırdı; adlar artık doğru yerden okunur, yalnızca gruplar sayılır.
+- 44 (Intune): profil türü canlıda hep "unknown", tüm cihazlara yapılan atama "None" görünürdü; ikisi de doğru yerden okunur. Hariç tutulan gruplar "Hariç:" ile yazılır.
 - 39: belgede olmayan üç alan nesnede yoksa rapor artık durmaz.
 
 ### Lisans, izin ve güvenlik düzeltmeleri

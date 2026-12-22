@@ -162,5 +162,5 @@ else {
     Write-Host "No attack simulations found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

@@ -275,5 +275,5 @@ else {
     Write-Host "  - Appropriate Graph API permissions`n" -ForegroundColor White
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

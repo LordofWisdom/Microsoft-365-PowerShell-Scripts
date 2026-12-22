@@ -130,7 +130,7 @@ try {
             $auditData = $record.AuditData | ConvertFrom-Json
             
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
                 TargetUser = Get-M365PropValue $auditData 'ObjectId'
@@ -182,7 +182,7 @@ else {
     Write-Host "No license changes found in the specified period." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

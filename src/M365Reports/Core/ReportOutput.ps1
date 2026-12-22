@@ -657,11 +657,29 @@ function Protect-M365CsvText {
     return $Text
 }
 
+# Exchange cmdlet'lerinin sonuc zamani (denetim gunlugu, ileti izleme) Learn'e gore UTC'dir, ama nesnede cogu kez
+# saat dilimi bilgisi olmadan gelir (Kind=Unspecified). Yerel saate cevirir; cozemedigi degeri aynen dondurur.
+function ConvertFrom-M365ServiceTime {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [System.DateTimeKind]::Unspecified) { $Value = [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) }
+        return $Value.ToLocalTime()
+    }
+    $dto = [DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse([string]$Value, $script:M365InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dto)) { return $dto.LocalDateTime }
+    return $Value
+}
+
 function ConvertTo-M365Cell {
     param($Value)
     $cell = @{ Kind = 's'; Text = ''; Num = 0.0; Sort = ''; Raw = '' }
     if ($null -eq $Value -or $Value -is [System.DBNull]) { return $cell }
+    # Raporda tek saat dilimi kullanilir: yerel (ust bilgide yazar). Graph zamanlari UTC gelir; Kind=Utc olan
+    # degerler ve "...Z" ile biten ISO 8601 metinleri cevrilir. Kind=Unspecified degerin dilimi bilinmez, dokunulmaz.
     if ($Value -is [System.DateTimeOffset]) { $Value = $Value.LocalDateTime }
+    elseif ($Value -is [datetime]) { if ($Value.Kind -eq [System.DateTimeKind]::Utc) { $Value = $Value.ToLocalTime() } }
+    elseif ($Value -is [string] -and $Value.Length -ge 20 -and $Value[10] -eq 'T' -and $Value -match '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$') { $Value = ConvertFrom-M365ServiceTime $Value }
     $cell.Raw = [string]$Value
 
     if ($Value -is [bool]) {
@@ -736,6 +754,19 @@ function Get-M365PropValue {
     if ($null -eq $Row) { return $null }
     $p = $Row.PSObject.Properties[$Name]
     if ($p) { return $p.Value }
+    return $null
+}
+
+# Graph SDK nesnesinde turu tanimsiz alanlar (@odata.type, turetilmis turlerin alanlari) AdditionalProperties
+# sozlugundedir. Once nesnenin kendisine, sonra sozluge bakar; sozluk anahtarinda buyuk/kucuk harf ayrilmaz.
+function Get-M365GraphField {
+    param($Object, [string]$Name)
+    $value = Get-M365PropValue $Object $Name
+    if ($null -ne $value) { return $value }
+    $extra = Get-M365PropValue $Object 'AdditionalProperties'
+    if ($extra -is [System.Collections.IDictionary]) {
+        foreach ($key in @($extra.Keys)) { if ([string]$key -eq $Name) { return $extra[$key] } }
+    }
     return $null
 }
 
@@ -842,6 +873,8 @@ function Get-M365ReportMeta {
     $meta = New-Object System.Collections.ArrayList
     $null = $meta.Add(@('Sınıflandırma', (Get-M365ReportClassification)))
     $null = $meta.Add(@('Rapor tarihi', (Get-Date).ToString('dd.MM.yyyy HH:mm')))
+    $offset = [System.TimeZoneInfo]::Local.GetUtcOffset([datetime]::Now)
+    $null = $meta.Add(@('Saat dilimi', ('Yerel saat (UTC{0}{1:00}:{2:00})' -f $(if ($offset -lt [timespan]::Zero) { '-' } else { '+' }), [math]::Abs($offset.Hours), [math]::Abs($offset.Minutes))))
     $null = $meta.Add(@('Raporu çalıştıran', "$([Environment]::UserDomainName)\$([Environment]::UserName)"))
     if ($User -and $User.Name -and ($User.Name -ne "$([Environment]::UserDomainName)\$([Environment]::UserName)")) {
         $null = $meta.Add(@('Rapor sahibi (oturum açık kullanıcı)', $User.Name))
@@ -1123,7 +1156,6 @@ function Write-M365XlsxReport {
 
     # ---- Ozet sayfasi ----
     $o = New-Object System.Text.StringBuilder
-    $rr = 0
     $addRow = {
         param([string]$A, [string]$B, [int]$StyleA, [int]$StyleB, [int]$Height = 0)
         $script:__rr++
@@ -1612,14 +1644,21 @@ function Connect-M365SharePoint {
 # --------------------------------------------------------------------------------
 function Close-M365Session {
     [CmdletBinding()]
-    param([switch]$Disconnect)
+    param(
+        [switch]$Disconnect,
+        # Rapor scriptlerinin son cagrisi: okuma hatasi yuzunden rapor cikmadiysa script 1 ile biter (zamanlanmis
+        # gorev 0 gorup "sorun yok" sanmasin). Hata dallarindaki cagrilar bunu vermez; onlar zaten 1 ile durur.
+        [switch]$FailIfUnread
+    )
     # Okuma hatasi var ama rapor yazilmadiysa "kayit yok" sonucuna guvenilmemeli.
-    if (@(Get-M365ReadError).Count -gt 0 -and -not $script:M365ReportWritten) {
+    $unreadWithoutReport = @(Get-M365ReadError).Count -gt 0 -and -not $script:M365ReportWritten
+    if ($unreadWithoutReport) {
         Write-Host "  DİKKAT: Bazı kaynaklar okunamadı ve rapor oluşturulmadı. Bu sonuç 'kayıt yok' anlamına gelmez:" -ForegroundColor Red
         foreach ($e in @(Get-M365ReadError)) { Write-Host ("    - {0}: {1}" -f $e.Source, $e.Message) -ForegroundColor Red }
     }
     if (-not $Disconnect) {
         Write-Host "  Baglantilar acik birakildi (sonraki raporlar icin yeniden giris gerekmez)." -ForegroundColor DarkGray
+        if ($FailIfUnread -and $unreadWithoutReport) { Stop-M365Script -Message 'Veri okunamadığı için rapor oluşturulmadı.' }
         return
     }
     Write-Host "  Baglantilar kapatiliyor..." -ForegroundColor Cyan
@@ -1631,6 +1670,7 @@ function Close-M365Session {
     try { if (Get-Command Disconnect-IPPSSession -ErrorAction SilentlyContinue) { Disconnect-IPPSSession -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     try { if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) { Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null } } catch { Write-Verbose "Close-M365Session: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     Write-Host "  Baglantilar kapatildi." -ForegroundColor Green
+    if ($FailIfUnread -and $unreadWithoutReport) { Stop-M365Script -Message 'Veri okunamadığı için rapor oluşturulmadı.' }
 }
 
 # --------------------------------------------------------------------------------
@@ -1825,6 +1865,10 @@ function Invoke-M365AuditLogSearch {
     $p = @{}
     foreach ($k in $Parameters.Keys) {
         if ($k -notin @('ResultSize', 'SessionId', 'SessionCommand')) { $p[$k] = $Parameters[$k] }
+    }
+    # Learn: saat dilimi verilmeyen StartDate/EndDate UTC sayilir. Yerel saat UTC'ye cevrilir; yoksa aralik kayar.
+    foreach ($k in 'StartDate', 'EndDate') {
+        if ($p[$k] -is [datetime]) { $p[$k] = $p[$k].ToUniversalTime() }
     }
     $p['ResultSize'] = $PageSize
     $p['SessionId'] = [guid]::NewGuid().ToString()

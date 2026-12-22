@@ -293,7 +293,8 @@ function Get-MgUserMemberOf {
     param($UserId, [switch]$All, $Property, $ErrorAction)
     Assert-MockItemRead 'Get-MgUserMemberOf'
     if ($UserId -eq 'g1') {
-        return @([pscustomobject]@{ Id = 'g1'; DisplayName = 'Satış Ekibi'; '@odata.type' = '#microsoft.graph.group' })
+        return @([pscustomobject]@{ Id = 'g1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.group'; displayName = 'Satış Ekibi' } },
+            [pscustomobject]@{ Id = 'r1'; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.directoryRole'; displayName = 'Rapor Okuyucusu' } })
     }
     return @()
 }
@@ -453,8 +454,8 @@ function Get-SupervisoryReviewPolicyV2 {
 function Get-InformationBarrierPolicy {
     param($ErrorAction)
     @(
-        [pscustomobject]@{ Name = 'Satış - Araştırma'; State = 'Active'; AssignedSegments = @('Satış', 'Araştırma'); Segment1 = 'Satış'; Segment2 = 'Araştırma'; Comment = 'Bilgi paylaşımı engeli'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-90); Guid = 'ibp-1' },
-        [pscustomobject]@{ Name = 'Eski Engel'; State = 'Inactive'; AssignedSegments = @('BT', 'Finans'); Segment1 = 'BT'; Segment2 = 'Finans'; Comment = 'Kullanım dışı'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-300); Guid = 'ibp-2' }
+        [pscustomobject]@{ Name = 'Satış - Araştırma'; State = 'Active'; AssignedSegment = 'Satış'; SegmentsBlocked = @('Araştırma'); SegmentsAllowed = @(); Comment = 'Bilgi paylaşımı engeli'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-90); Guid = 'ibp-1' },
+        [pscustomobject]@{ Name = 'Eski Engel'; State = 'Inactive'; AssignedSegment = 'BT'; SegmentsBlocked = @(); SegmentsAllowed = @('Finans'); Comment = 'Kullanım dışı'; CreatedBy = 'admin@contoso.com'; WhenCreated = (Get-Date).AddDays(-300); Guid = 'ibp-2' }
     )
 }
 function Disconnect-ExchangeOnline { param([switch]$Confirm, $ErrorAction) }
@@ -477,13 +478,14 @@ function Get-MessageTrace {
 #   M365_MOCK_PAGING=1: son 20 gune yayilmis 12.000 kayit (her 144 saniyede bir)
 function Get-MessageTraceV2 {
     param($StartDate, $EndDate, $ResultSize, $StartingRecipientAddress, $SenderAddress, $RecipientAddress, $Status, $MessageId, $MessageTraceId, $ErrorAction)
-    if (-not $StartDate) { $StartDate = (Get-Date).AddHours(-48) }
-    if (-not $EndDate) { $EndDate = Get-Date }
+    if (-not $StartDate) { $StartDate = (Get-Date).ToUniversalTime().AddHours(-48) }
+    if (-not $EndDate) { $EndDate = (Get-Date).ToUniversalTime() }
     if (([datetime]$EndDate - [datetime]$StartDate).TotalDays -gt 10.0001) { throw 'The date range must be 10 days or less per query.' }
     $size = if ($ResultSize) { [int]$ResultSize } else { 1000 }
     if ($size -lt 1 -or $size -gt 5000) { throw 'ResultSize must be between 1 and 5000.' }
     if (-not (Test-Path variable:global:M365MockTraceData)) {
-        $now = Get-Date
+        # Learn: cikti zamanlari UTC'dir; nesnede dilim bilgisi yoktur (Kind=Unspecified)
+        $now = [datetime]::SpecifyKind((Get-Date).ToUniversalTime(), 'Unspecified')
         if ($env:M365_MOCK_PAGING -eq '1') {
             $global:M365MockTraceData = @(for ($i = 0; $i -lt 12000; $i++) {
                     [pscustomobject]@{ Received = $now.AddSeconds(-144 * $i - 60); SenderAddress = "gonderen$($i % 40)@example.com"; RecipientAddress = "alici$($i % 7)@contoso.com"; Subject = "İleti $i"; Status = $(if ($i % 25 -eq 0) { 'Failed' } else { 'Delivered' }); FromIP = '203.0.113.5'; ToIP = ''; Size = 2048; MessageId = "<m$i@example.com>"; MessageTraceId = [guid]::NewGuid().ToString() }
@@ -723,7 +725,8 @@ function Search-UnifiedAuditLog {
     $last = [Math]::Min($offset + $size, $cap) - 1
     if ($SessionId) { $global:M365MockAuditSessions[$SessionId] = $last + 1 }
     $page = @($data[$offset..$last])
-    for ($i = 0; $i -lt $page.Count; $i++) { $page[$i].ResultIndex = $offset + $i + 1; $page[$i].ResultCount = $reported }
+    # Learn: kayit zamani UTC; nesnede dilim bilgisi yoktur
+    for ($i = 0; $i -lt $page.Count; $i++) { if ($page[$i].CreationDate.Kind -eq 'Local') { $page[$i].CreationDate = [datetime]::SpecifyKind($page[$i].CreationDate.ToUniversalTime(), 'Unspecified') } $page[$i].ResultIndex = $offset + $i + 1; $page[$i].ResultCount = $reported }
     return $page
 }
 function Get-MailboxPermission {
@@ -957,7 +960,7 @@ function Get-DlpCompliancePolicy {
         },
         [pscustomobject]@{
             Name = 'Test DLP'; Enabled = $false; Mode = 'TestWithNotifications'
-            ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsLocation = @('All')
+            ExchangeLocation = @(); SharePointLocation = @(); OneDriveLocation = @(); TeamsLocation = @('All'); EndpointDlpLocation = @('All')
             Priority = 1; CreatedBy = 'admin@contoso.com'; ModifiedBy = 'admin@contoso.com'
             WhenCreatedUTC = (Get-Date).AddDays(-100); WhenChangedUTC = (Get-Date).AddDays(-10)
             Comment = ''; Guid = 'dlp-2'
@@ -970,11 +973,11 @@ function Get-DlpComplianceRule {
     if ($Policy -eq 'Müşteri Verisi Koruması') {
         return @([pscustomobject]@{
             Name = 'Kredi Kartı Kuralı'
-            ContentContainsSensitiveInformation = @([pscustomobject]@{ Name = 'Kredi Kartı Numarası' }, [pscustomobject]@{ Name = 'Türkiye Kimlik Numarası' })
+            ContentContainsSensitiveInformation = @(@{ name = 'Kredi Kartı Numarası'; mincount = '1' }, @{ name = 'Türkiye Kimlik Numarası'; mincount = '1' })
             BlockAccess = $true; NotifyUser = 'NotifyUser'; GenerateIncidentReport = 'admin@contoso.com'; GenerateAlert = $true
         })
     }
-    return @([pscustomobject]@{ Name = 'Test Kuralı'; ContentContainsSensitiveInformation = @([pscustomobject]@{ Name = 'Hassas Bilgi' }); BlockAccess = $false; NotifyUser = 'NotifyUser'; GenerateIncidentReport = $null; GenerateAlert = $false })
+    return @([pscustomobject]@{ Name = 'Test Kuralı'; ContentContainsSensitiveInformation = @(@{ operator = 'And'; groups = @(@{ operator = 'Or'; name = 'Default'; sensitivetypes = @(@{ name = 'Hassas Bilgi' }) }) }); BlockAccess = $false; NotifyUser = 'NotifyUser'; GenerateIncidentReport = $null; GenerateAlert = $false })
 }
 # Learn: kullanimdan kaldirildi. M365_MOCK_DLPDETAIL_RETIRED=1 cmdlet'in artik bulunmadigi kiraciyi taklit eder.
 if ($env:M365_MOCK_DLPDETAIL_RETIRED -ne '1') {
@@ -1358,17 +1361,17 @@ function Get-MgDeviceManagementManagedDevice {
 function Get-MgDeviceManagementDeviceConfiguration {
     param([switch]$All, $Filter, $ErrorAction)
     @(
-        [pscustomobject]@{ Id = 'cfg-1'; DisplayName = 'Windows Güvenlik Temeli'; Description = 'Defender ve güncelleme ayarları'; CreatedDateTime = (Get-Date).AddDays(-300); LastModifiedDateTime = (Get-Date).AddDays(-15); Version = 3; '@odata.type' = '#microsoft.graph.windows10GeneralConfiguration' },
-        [pscustomobject]@{ Id = 'cfg-2'; DisplayName = 'iOS Kısıtlamaları'; Description = 'Kamera ve AirDrop kısıtları'; CreatedDateTime = (Get-Date).AddDays(-200); LastModifiedDateTime = (Get-Date).AddDays(-40); Version = 2; '@odata.type' = '#microsoft.graph.iosGeneralDeviceConfiguration' }
+        [pscustomobject]@{ Id = 'cfg-1'; DisplayName = 'Windows Güvenlik Temeli'; Description = 'Defender ve güncelleme ayarları'; CreatedDateTime = (Get-Date).AddDays(-300); LastModifiedDateTime = (Get-Date).AddDays(-15); Version = 3; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.windows10GeneralConfiguration' } },
+        [pscustomobject]@{ Id = 'cfg-2'; DisplayName = 'iOS Kısıtlamaları'; Description = 'Kamera ve AirDrop kısıtları'; CreatedDateTime = (Get-Date).AddDays(-200); LastModifiedDateTime = (Get-Date).AddDays(-40); Version = 2; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.iosGeneralDeviceConfiguration' } }
     )
 }
 function Get-MgDeviceManagementDeviceConfigurationAssignment {
     param($DeviceConfigurationId, [switch]$All, $ErrorAction)
     Assert-MockItemRead 'Get-MgDeviceManagementDeviceConfigurationAssignment'
     if ($DeviceConfigurationId -eq 'cfg-1') {
-        return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; GroupId = $null } })
+        return @([pscustomobject]@{ Target = [pscustomobject]@{ AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget' } } })
     }
-    return @([pscustomobject]@{ Target = [pscustomobject]@{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; GroupId = 'grp-mobil' } })
+    return @([pscustomobject]@{ Target = [pscustomobject]@{ AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'grp-mobil' } } })
 }
 # v1.0 userRegistrationDetails (Learn): devre disi ve gecici silinmis kullanicilar listelenmez
 # (mock: Mehmet '2' devre disi, listede yok). systemPreferredAuthenticationMethods degerleri

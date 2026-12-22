@@ -891,6 +891,51 @@ Describe 'Filtre kacisi ve UPN dogrulama (IP-21 / SA-11, Faz 5.3)' -Tag 'Unit' {
     }
 }
 
+Describe 'Get-M365GraphField' -Tag 'Unit' {
+    It 'alani nesneden, yoksa AdditionalProperties sozlugunden okur' {
+        $o = [pscustomobject]@{ Id = '1'; DisplayName = $null; AdditionalProperties = @{ '@odata.type' = '#microsoft.graph.group'; displayName = 'Ekip' } }
+        Get-M365GraphField $o 'Id' | Should -Be '1'
+        Get-M365GraphField $o 'DisplayName' | Should -Be 'Ekip'
+        Get-M365GraphField $o '@odata.type' | Should -Be '#microsoft.graph.group'
+        Get-M365GraphField $o 'yok' | Should -BeNullOrEmpty
+        Get-M365GraphField $null 'Id' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Raporda tek saat dilimi: yerel saat (D-038)' -Tag 'Unit' {
+    BeforeAll {
+        $script:utc = [datetime]::SpecifyKind([datetime]'2026-06-15T22:30:00', 'Utc')
+        $script:local = $script:utc.ToLocalTime()
+    }
+    It 'Kind=Utc ve "Z" ile biten metin ayni yerel saate cevrilir' {
+        (ConvertTo-M365Cell $script:utc).Text | Should -Be $script:local.ToString('yyyy-MM-dd HH:mm')
+        $c = ConvertTo-M365Cell '2026-06-15T22:30:00.123Z'
+        $c.Kind | Should -Be 'd'
+        $c.Text | Should -Be $script:local.ToString('yyyy-MM-dd HH:mm')
+    }
+    It 'saat dilimi bilinmeyen tarih ve tarih olmayan metin degismez' {
+        (ConvertTo-M365Cell ([datetime]'2026-06-15T22:30:00')).Text | Should -Be '2026-06-15 22:30'
+        (ConvertTo-M365Cell '2026-06-15').Text | Should -Be '2026-06-15'
+        (ConvertTo-M365Cell '2026-06-15T22:30:00').Kind | Should -Be 's'
+    }
+    It 'Exchange sonucundaki dilimsiz zaman UTC sayilir; yerel olan iki kez cevrilmez' {
+        ConvertFrom-M365ServiceTime ([datetime]'2026-06-15T22:30:00') | Should -Be $script:local
+        ConvertFrom-M365ServiceTime $script:local | Should -Be $script:local
+        ConvertFrom-M365ServiceTime 'bilinmiyor' | Should -Be 'bilinmiyor'
+        ConvertFrom-M365ServiceTime $null | Should -BeNullOrEmpty
+    }
+    It 'ust bilgide saat dilimi yazar' {
+        @(@(Get-M365ReportMeta) | Where-Object { $_[0] -eq 'Saat dilimi' })[0][1] | Should -Match '^Yerel saat \(UTC[+-]\d\d:\d\d\)$'
+    }
+    It 'denetim gunlugu sorgusu araligi UTC olarak gonderir' {
+        function Search-UnifiedAuditLog { param($StartDate, $EndDate, $ResultSize, $SessionId, $SessionCommand, $ErrorAction) $script:sent = @($StartDate, $EndDate); @() }
+        $null = Invoke-M365AuditLogSearch -Parameters @{ StartDate = $script:local; EndDate = $script:utc } -Source 'test'
+        $script:sent[0].Kind | Should -Be 'Utc'
+        $script:sent[0] | Should -Be $script:utc
+        $script:sent[1] | Should -Be $script:utc
+    }
+}
+
 Describe 'Ayar dosyasi kullanici profilinde (IP-22 / SA-06, Faz 5.4)' -Tag 'Unit' {
     BeforeAll {
         $script:SavedSettingsDir  = $script:M365SettingsDir

@@ -139,9 +139,9 @@ Describe 'Okunamadigi icin satir olamayan veri bildirilir' -Tag 'Contract' {
     It '14: uyeleri okunamayan rol bildirilir' {
         Text '14-uye' | Should -Match 'Okunamadı: Rol üyeleri'
     }
-    It '23: izinleri okunamayan kutular bildirilir (rapor olussa da olusmasa da basarisizlik gizlenmez)' {
-        $script:R['23'].Exit | Should -Be 0 -Because $script:R['23'].StdErr
-        if ($script:R['23'].Files -gt 0) { Text '23' | Should -Match 'Okunamadı: Posta kutusu izinleri' }
+    It '23: hicbir kutunun izni okunamazsa rapor olusmaz ve script 1 ile biter' {
+        $script:R['23'].Exit | Should -Be 1
+        $script:R['23'].Files | Should -Be 0
     }
 }
 

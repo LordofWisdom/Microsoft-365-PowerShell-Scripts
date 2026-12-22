@@ -79,15 +79,16 @@ try {
         $state = [string](Get-M365PropValue $p 'State')
         if ($EnabledOnly -and $state -ne 'Active') { continue }
 
-        $assigned = @(Get-M365PropValue $p 'AssignedSegments')
-        $assignedText = if ($assigned.Count -gt 0) { ($assigned -join ' -> ') } else { '' }
+        # Learn (New-/Get-InformationBarrierPolicy): AssignedSegment, SegmentsBlocked, SegmentsAllowed.
+        $blocked = @(Get-M365PropValue $p 'SegmentsBlocked' | Where-Object { $_ })
+        $allowed = @(Get-M365PropValue $p 'SegmentsAllowed' | Where-Object { $_ })
 
         $script:Results += [PSCustomObject]@{
             PolicyName = Get-M365PropValue $p 'Name'
             State = $state
-            AssignedSegments = $assignedText
-            Segment1 = Get-M365PropValue $p 'Segment1'
-            Segment2 = Get-M365PropValue $p 'Segment2'
+            AssignedSegment = (@(Get-M365PropValue $p 'AssignedSegment') -join '; ')
+            SegmentsBlocked = $blocked -join '; '
+            SegmentsAllowed = $allowed -join '; '
             Comment = Get-M365PropValue $p 'Comment'
             CreatedBy = Get-M365PropValue $p 'CreatedBy'
             WhenCreated = Get-M365PropValue $p 'WhenCreated'
@@ -116,9 +117,9 @@ if ($script:Results.Count -gt 0) {
     $ibCols = @(
         @{ Name='PolicyName'; Label='İlke adı' },
         @{ Name='State'; Label='Durum' },
-        @{ Name='Segment1'; Label='Segment 1' },
-        @{ Name='Segment2'; Label='Segment 2' },
-        @{ Name='AssignedSegments'; Label='Atanan segmentler' },
+        @{ Name='AssignedSegment'; Label='Atanan segment' },
+        @{ Name='SegmentsBlocked'; Label='Engellenen segmentler' },
+        @{ Name='SegmentsAllowed'; Label='İzin verilen segmentler' },
         @{ Name='Comment'; Label='Açıklama' },
         @{ Name='CreatedBy'; Label='Oluşturan' },
         @{ Name='WhenCreated'; Label='Oluşturulma' },
@@ -146,5 +147,5 @@ else {
     Write-Host "No information barrier policies found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

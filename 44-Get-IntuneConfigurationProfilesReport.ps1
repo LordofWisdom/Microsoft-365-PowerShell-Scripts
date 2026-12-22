@@ -73,8 +73,8 @@ try {
     $profileTotal = $profiles.Count
     Write-Host "Found $profileTotal configuration profile(s). Processing...`n" -ForegroundColor Green
 
-    foreach ($profile in $profiles) {
-        $odataType = [string](Get-M365PropValue $profile '@odata.type')
+    foreach ($configProfile in $profiles) {
+        $odataType = [string](Get-M365GraphField $configProfile '@odata.type')
         $profileType = if ($odataType) { $odataType -replace '^#microsoft\.graph\.', '' } else { 'unknown' }
 
         if ($profileType -like 'windows*') { $windowsCount++ } else { $otherCount++ }
@@ -83,16 +83,17 @@ try {
         $assignments = "Not Retrieved"
         if ($IncludeAssignments) {
             try {
-                $profileId = [string](Get-M365PropValue $profile 'Id')
+                $profileId = [string](Get-M365PropValue $configProfile 'Id')
                 $assignFailed = $false
                 $assign = @(Invoke-M365Read -Source 'Yapılandırma profili atamaları' -Failed ([ref]$assignFailed) -ScriptBlock { Get-MgDeviceManagementDeviceConfigurationAssignment -DeviceConfigurationId $profileId })
                 if (-not $assignFailed) { $assignmentCount = $assign.Count }
                 $targets = @()
                 foreach ($a in $assign) {
                     $target = Get-M365PropValue $a 'Target'
-                    $groupId = Get-M365PropPath $a 'Target.GroupId'
-                    $targetType = [string](Get-M365PropPath $a 'Target.@odata.type')
-                    if ($groupId) { $targets += $groupId }
+                    $groupId = Get-M365GraphField $target 'groupId'
+                    $targetType = [string](Get-M365GraphField $target '@odata.type')
+                    if ($groupId -and $targetType -like '*exclusionGroup*') { $targets += "Hariç: $groupId" }
+                    elseif ($groupId) { $targets += $groupId }
                     elseif ($targetType) { $targets += ($targetType -replace '^#microsoft\.graph\.', '') }
                 }
                 $assignments = if ($assignFailed) { 'Okunamadı' } elseif ($targets.Count -gt 0) { $targets -join "; " } else { "None" }
@@ -104,15 +105,15 @@ try {
         }
 
         $script:Results += [PSCustomObject]@{
-            ProfileName = Get-M365PropValue $profile 'DisplayName'
+            ProfileName = Get-M365PropValue $configProfile 'DisplayName'
             ProfileType = $profileType
-            Description = Get-M365PropValue $profile 'Description'
-            CreatedDateTime = Get-M365PropValue $profile 'CreatedDateTime'
-            LastModifiedDateTime = Get-M365PropValue $profile 'LastModifiedDateTime'
-            Version = Get-M365PropValue $profile 'Version'
+            Description = Get-M365PropValue $configProfile 'Description'
+            CreatedDateTime = Get-M365PropValue $configProfile 'CreatedDateTime'
+            LastModifiedDateTime = Get-M365PropValue $configProfile 'LastModifiedDateTime'
+            Version = Get-M365PropValue $configProfile 'Version'
             AssignmentCount = $assignmentCount
             Assignments = $assignments
-            ProfileId = Get-M365PropValue $profile 'Id'
+            ProfileId = Get-M365PropValue $configProfile 'Id'
         }
     }
 }
@@ -163,5 +164,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

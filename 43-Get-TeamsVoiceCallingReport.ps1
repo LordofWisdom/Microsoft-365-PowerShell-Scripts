@@ -174,7 +174,7 @@ else {
     Write-Host "No voice-enabled users found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 if ($Disconnect -and (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue)) {
     Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
 }

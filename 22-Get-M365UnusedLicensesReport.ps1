@@ -141,7 +141,7 @@ else {
     Write-Host "No unused licenses found." -ForegroundColor Green
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $EndTime = Get-Date
