@@ -44,7 +44,6 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $script:StartTime = Get-Date
-$script:Results = @()
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -99,54 +98,15 @@ catch {
     Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-# Search audit log
-Write-Host "Searching license change audit records..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $searchParams = @{
-        StartDate = $StartDate
-        EndDate = $EndDate
-        # Learn "Audit log activities" (User / Role administration). Islem adlari nokta ile biter.
-        # Onceden Msol cmdlet adlari tek bir virgullu dize olarak veriliyordu: hicbir kayitla eslesmezdi.
-        Operations = @('Change user license.', 'Set license properties.', 'Add member to role.', 'Remove member from role.')
-        ResultSize = 5000
-    }
-    
-    if ($UserPrincipalName) {
-        $searchParams.Add("ObjectIds", $UserPrincipalName)
-    }
-    
-    if ($AdminUser) {
-        $searchParams.Add("UserIds", $AdminUser)
-    }
-    
-    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (lisans/rol değişiklikleri)').Records)
-    
-    Write-Host "Found $(@($auditRecords).Count) audit record(s).`n" -ForegroundColor Green
-    
-    foreach ($record in $auditRecords) {
-        try {
-            $auditData = $record.AuditData | ConvertFrom-Json
-            
-            $script:Results += [PSCustomObject]@{
-                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
-                AdminUser = $record.UserIds
-                Operation = $record.Operations
-                TargetUser = Get-M365PropValue $auditData 'ObjectId'
-                Workload = Get-M365PropValue $auditData 'Workload'
-                ClientIP = Get-M365PropValue $auditData 'ClientIP'
-                ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
-            }
-        }
-        catch {
-            Write-Warning "Error parsing record: $_"
-        }
-    }
+    $report = Get-M365LicenseChange -StartDate $StartDate -EndDate $EndDate -UserPrincipalName $UserPrincipalName `
+        -AdminUser $AdminUser
 }
 catch {
     Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
+$script:Results = $report.Rows
 
 # Export
 if ($script:Results.Count -gt 0) {
@@ -176,6 +136,7 @@ if ($script:Results.Count -gt 0) {
         -Subtitle "Lisans değişiklikleri — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Lisans_Degisiklikleri' `
         -Columns $licCols -Summary $licSummary `
+        -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {

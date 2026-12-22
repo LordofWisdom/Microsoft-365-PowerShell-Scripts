@@ -136,8 +136,8 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
     It '<Name> okuma hatasini yutan catch icermez (D-032)' -ForEach $script:ReportCode {
         # Hata ya scripti durdurur, ya Add-M365ReadError ile rapora girer, ya da asagida gerekcelidir.
         $allowed = @(
-            '^03-.*Get-Recipient'                  # satirda "cozulemedi", Harici sayilir
-            '^03-.*ruleReadError'                  # satirda "Okunamadı", ozet karti var
+            '^Get-M365ExternalForwarding.*Get-Recipient'                  # satirda "cozulemedi", Harici sayilir
+            '^Get-M365ExternalForwarding.*ruleReadError'                  # satirda "Okunamadı", ozet karti var
             '^07-.*unreadSites'                    # dongu sonunda Add-M365ReadError
             '^10-.*\$ctx = \$null'                 # baglam yoksa ileride acik hata
             '^Get-M365MfaStatus.*firstReadError'    # dongu sonunda Add-M365ReadError
@@ -471,27 +471,43 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
     It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
         @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
             'Close-M365Session',
+            'Connect-M365ExchangeOnline',
             'Connect-M365GraphService',
             'Export-M365Report',
             'Get-M365AccessPackage',
             'Get-M365AccessReview',
+            'Get-M365AdminActivity',
             'Get-M365AppRegistration',
+            'Get-M365AuditLogRecord',
             'Get-M365AuthenticationRegistration',
             'Get-M365ConditionalAccessPolicy',
             'Get-M365ConditionalAccessSignIn',
+            'Get-M365EopPolicy',
             'Get-M365ExternalCollaboration',
+            'Get-M365ExternalForwarding',
+            'Get-M365FileDeletion',
             'Get-M365GroupExpiration',
             'Get-M365GroupMembership',
             'Get-M365GuestUser',
             'Get-M365HybridIdentity',
             'Get-M365IdentityRisk',
             'Get-M365InactiveUser',
+            'Get-M365JournalArchive',
+            'Get-M365LicenseChange',
             'Get-M365LicenseUsage',
+            'Get-M365MailboxDatabase',
+            'Get-M365MailboxPermission',
+            'Get-M365MailboxSize',
+            'Get-M365MailFlowRule',
+            'Get-M365MessageTrace',
             'Get-M365MfaStatus',
             'Get-M365PimAssignment',
             'Get-M365PrivilegedRoleAssignment',
+            'Get-M365QuarantineMessage',
             'Get-M365RiskySignIn',
+            'Get-M365RoomMailbox',
             'Get-M365ServicePrincipalPermission',
+            'Get-M365ThreatProtection',
             'Get-M365UnusedLicense',
             'Get-M365UserLicense'
         )
@@ -525,11 +541,18 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
         $passed = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.ParameterName })
         @($declared | Where-Object { $_ -notin $passed }) | Should -BeNullOrEmpty -Because 'iletilmeyen parametre scriptte sessizce etkisiz kalir'
         # Script artik kendisi veri okumaz; yardimda yazan izinler scriptin istedigi izinlerdir.
-        @($cAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } |
-            Where-Object { $_ -match '-Mg[A-Z]|^Get-M365GraphAll$|^Invoke-M365Read$' }) | Should -BeNullOrEmpty
+        # Izinli Get-*: yerel bilgi, oturum baglami, okuma hatasi listesi ve collector'in kendisi.
+        $callerCommands = @($cAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
+        @($callerCommands | Where-Object { $_ -match '^Get-|-Mg[A-Z]|^Invoke-(M365|Mg|RestMethod|WebRequest)|^Search-' } |
+            Where-Object { $_ -notin @('Get-Date', 'Get-Command', 'Get-MgContext', 'Get-M365ReadError', 'Get-M365PropValue', 'Get-M365SkuName', $Function) }) | Should -BeNullOrEmpty
+        # Yardimda yazan baglanti komutlari scriptin kullandiklariyla ayni olmali.
+        $helpText = [regex]::Match([IO.File]::ReadAllText($Path), '(?s)<#.*?#>').Value
+        $connects = @([regex]::Matches($helpText, '\bConnect-(M365\w+|MicrosoftTeams)') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        $used = @($callerCommands | Where-Object { $_ -match '^Connect-' } | Sort-Object -Unique)
+        ($connects -join ',') | Should -Be ($used -join ',')
         $scopeLine = [regex]::Match([IO.File]::ReadAllText($Path), '(?m)Connect-M365GraphService -Scopes (.+)$').Groups[1].Value
         $scopes = @([regex]::Matches($scopeLine, '[A-Za-z]+(\.[A-Za-z]+)+') | ForEach-Object { $_.Value })
-        $scopes.Count | Should -BeGreaterThan 0
+        if ($connects -contains 'Connect-M365GraphService') { $scopes.Count | Should -BeGreaterThan 0 }
         $callerText = [IO.File]::ReadAllText($callers[0].FullName)
         @($scopes | Where-Object { $callerText -notmatch [regex]::Escape($_) }) | Should -BeNullOrEmpty
     }

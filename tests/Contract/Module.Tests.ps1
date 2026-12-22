@@ -53,28 +53,33 @@ Describe 'M365Reports modulu (Faz 6.1)' -Tag 'Contract' {
     }
 }
 
-Describe 'Entra collectorlari modulden (Faz 6.2)' -Tag 'Contract' {
+BeforeDiscovery {
+    $collectorDir = Join-Path $PSScriptRoot '..\..\src\M365Reports\Collectors'
+    $script:Services = @(Get-ChildItem -LiteralPath $collectorDir -Directory | ForEach-Object { @{ Service = $_.Name } })
+}
+
+Describe 'Collectorlar modulden: <Service>' -Tag 'Contract' -ForEach $script:Services {
     BeforeAll {
         $q = $script:Root.Replace("'", "''")
-        $script:Entra = Invoke-TestChild -Name 'entra' -Body @(
+        $script:Run = Invoke-TestChild -Name "collector-$Service" -Body @(
             "Set-Location -LiteralPath '$q'"
+            '$env:M365_MOCK_APPONLY = ''1'''
             '. .\_Common\dev\mocks.ps1'
             '$ErrorActionPreference = ''Stop'''
             'Import-Module .\src\M365Reports\M365Reports.psd1'
-            '$null = Connect-M365GraphService -Scopes ''User.Read.All'''
-            'foreach ($f in Get-ChildItem .\src\M365Reports\Collectors\Entra\*.ps1) {'
+            "foreach (`$f in Get-ChildItem '.\src\M365Reports\Collectors\$Service\*.ps1') {"
             '    try {'
             '        $r = & $f.BaseName 6>$null 3>$null'
-            '        "R|$($f.BaseName)|$(@($r).Count)|$($r.PSObject.TypeNames[0])|$($r.Rows.Count)|$($r.Summary.Count)|$($r.ReadErrors.Count)"'
+            '        "R|$($f.BaseName)|$(@($r).Count)|$($r.PSObject.TypeNames[0])|$($r.Rows.Count)|$($r.Summary.GetType().Name)|$($r.ReadErrors.Count)"'
             '    } catch { "R|$($f.BaseName)|HATA|$($_.Exception.Message)" }'
             '}'
         )
-        $script:EntraNames = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src\M365Reports\Collectors\Entra') -Filter '*.ps1' | ForEach-Object { $_.BaseName })
+        $script:Names = @(Get-ChildItem -LiteralPath (Join-Path $script:Root "src\M365Reports\Collectors\$Service") -Filter '*.ps1' | ForEach-Object { $_.BaseName })
     }
     It 'her collector tek bir sonuc nesnesi, satir ve ozet dondurur; okunamayan kaynak yok' {
-        $lines = @($script:Entra.Text -split "`r?`n" | Where-Object { $_ -like 'R|*' })
-        $lines.Count | Should -Be $script:EntraNames.Count
-        @($lines | Where-Object { $_ -notmatch '^R\|[\w-]+\|1\|M365Reports\.ReportResult\|[1-9]\d*\|[1-9]\d*\|0$' }) | Should -BeNullOrEmpty
+        $lines = @($script:Run.Text -split "`r?`n" | Where-Object { $_ -like 'R|*' })
+        $lines.Count | Should -Be $script:Names.Count
+        @($lines | Where-Object { $_ -notmatch '^R\|[\w-]+\|1\|M365Reports\.ReportResult\|[1-9]\d*\|OrderedDictionary\|0$' }) | Should -BeNullOrEmpty
     }
 }
 
