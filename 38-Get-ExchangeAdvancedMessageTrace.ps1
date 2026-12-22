@@ -174,7 +174,7 @@ if ($script:Results.Count -gt 0) {
         -Title 'Exchange Online Gelişmiş İleti İzleme Raporu' `
         -Subtitle "İleti izleme — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'Exchange_Ileti_Izleme' `
-        -Columns $mtCols -Summary $mtSummary -Notes (@('Zaman damgaları UTC''dir (Get-MessageTraceV2).') + $traceNotes) `
+        -Columns $mtCols -Summary $mtSummary -Notes (@('Get-MessageTraceV2 zamanları UTC verir; raporda yerel saate çevrilir.') + $traceNotes) `
         -BadgeRules @{ Status = @{ 'Delivered' = 'ok'; 'Failed' = 'bad'; 'Pending' = 'warn' } } `
         -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt

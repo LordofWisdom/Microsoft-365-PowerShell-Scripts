@@ -483,6 +483,16 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 00 | Her zaman son sürümü kuruyordu; hiçbir raporun kullanmadığı beş modülü kuruyor, 52'nin istediği `Microsoft.Graph.Applications`'ı kurmuyordu. | `requirements.psd1`'deki sürümler. `PnP.PowerShell`, `Microsoft.PowerApps.PowerShell`, `Microsoft.Graph.Compliance`, `Microsoft.Graph.Security` ve `Microsoft.Graph.DeviceManagement.Enrolment` listeden çıktı (kurulu olanlar kaldırılmaz). |
 | 14 | `Microsoft.Graph.Groups` komutu kullanıyor ama modülü denetlemiyordu. | Modül denetleniyor. |
 
+**Modüle taşırken bulunanlar:**
+
+| Script | Sorun | Durum |
+|---|---|---|
+| 21, 24, 25, 26 | 90 günden uzun aralıkta başlangıç tarihi 90 güne kırpılıyor, uyarı yalnızca konsola yazılıyordu. Bitiş tarihi de eskiyse aralık tersine dönebiliyordu. | Tarih kırpılmaz. 180 günden eski aralıkta konsolda uyarı, raporda not vardır (08 ile aynı). |
+| 04 | `-QuotaWarningOnly` sınırsız kotalı kutuları da listeliyordu. Okunamayan kota "Unlimited" görünüyordu. | Yalnızca `Warning` ve `Critical` kutular listelenir. Okunamayan kota boş kalır ve "Okunamayan kaynak" olarak yazılır. |
+| 38 | Rapor notu saatlerin UTC olduğunu söylüyordu; tablo yerel saati gösteriyordu. | Not düzeltildi. |
+| 73 | İzin listesi `null` dönen hub site için izin sayısı 1 görünüyordu. | Sayı 0, izin "None" yazar. |
+| 17 | Alınma ve sona erme saatlerinin saat dilimi belirtilmiyordu. Microsoft belgelerinde de yazmıyor. | Değer olduğu gibi gösterilir; rapor notu UTC olabileceğini söyler. Gerçek kiracıda doğrulanmadı. |
+
 **Henüz düzeltilmeyenler (öncelikli):**
 
 - Throttling (HTTP 429): Microsoft Graph çağrıları SDK'nın yerleşik yeniden deneme mekanizmasını kullanır (varsayılan 3 deneme; `Set-MgRequestContext -MaxRetry` ile artırılabilir). Exchange Online, SharePoint Online ve Power Platform cmdlet'lerinin davranışı doğrulanmadı.

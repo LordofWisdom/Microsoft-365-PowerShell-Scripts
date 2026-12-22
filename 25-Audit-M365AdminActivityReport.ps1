@@ -71,11 +71,7 @@ if ($StartDate -gt $EndDate) {
     Stop-M365Script -Message "ERROR: Invalid date range."
 }
 
-$dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
-if ($dateRange -gt 90) {
-    Write-Host "WARNING: Adjusting to 90-day limit." -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-90)
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Cyan
 
@@ -133,6 +129,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Farklı işlem'; Value=@($script:Results | Select-Object -Unique Operation).Count; Tone='info' }
     )
     $admNotes = @('Yönetici etkinliklerini yetkisiz değişiklikler açısından düzenli olarak gözden geçirin.')
+    if ($retentionNote) { $admNotes += $retentionNote }
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Microsoft 365 Yönetici Etkinlikleri Denetimi' `

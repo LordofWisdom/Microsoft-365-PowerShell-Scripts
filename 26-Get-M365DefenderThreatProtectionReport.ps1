@@ -71,11 +71,7 @@ if ($StartDate -gt $EndDate) {
     Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
-$dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
-if ($dateRange -gt 90) {
-    Write-Host "WARNING: Date range exceeds 90 days. Adjusting start date." -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-90)
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
 Write-Host "  Start Date: $($StartDate.ToString('yyyy-MM-dd'))" -ForegroundColor White
@@ -156,6 +152,7 @@ if ($script:Results.Count -gt 0) {
     )
     $defNotes = @('Defender algılamalarını düzenli inceleyin ve ilkeleri ihtiyaca göre ayarlayın.',
         'İlke satırlarında öncelik ve kapsam, ilkeye bağlı kuraldan okunur. Hazır (preset) güvenlik ilkelerinin kuralları bu raporda okunmaz.')
+    if ($retentionNote) { $defNotes += $retentionNote }
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Microsoft Defender for Office 365 Tehdit Koruması Raporu' `

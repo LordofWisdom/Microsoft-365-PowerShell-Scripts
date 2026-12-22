@@ -27,7 +27,7 @@
             Write-Progress -Activity "Processing Hub Sites" -Status "Hub $progressCounter of $hubTotal" -PercentComplete (($progressCounter / $hubTotal) * 100)
         }
 
-        $permissions = @(Get-M365PropValue $hub 'Permissions')
+        $permissions = @(Get-M365PropValue $hub 'Permissions' | Where-Object { $null -ne $_ })
         $hubId = Get-M365PropValue $hub 'ID'
         if (-not $hubId) { $hubId = Get-M365PropValue $hub 'Id' }
 

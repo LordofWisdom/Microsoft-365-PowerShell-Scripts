@@ -82,18 +82,7 @@ if ($StartDate -gt $EndDate) {
 }
 $dateRangeDays = (New-TimeSpan -Start $StartDate -End $EndDate).Days
 
-# Saklama suresi lisansa ve ilkeye baglidir; script tarihi kirpmaz (Faz 4.4, IP-10).
-# Learn (audit-log-retention-policies): Audit (Standard) 180 gun (17 Ekim 2023 oncesi kayitlar 90 gun);
-# Audit (Premium) E5 kullanicilari icin Exchange/SharePoint/OneDrive/Entra kayitlarini 1 yil;
-# ozel ilke + 10 yil eklentisiyle 10 yila kadar. Daha eski kayitlar servisten donmez.
-$standardRetentionDays = 180
-$retentionNote = $null
-if ($StartDate -lt (Get-Date).AddDays(-$standardRetentionDays)) {
-    Write-Host "WARNING: StartDate is more than $standardRetentionDays days ago." -ForegroundColor Yellow
-    Write-Host "  Audit (Standard) keeps records for $standardRetentionDays days; older records are returned only" -ForegroundColor Yellow
-    Write-Host "  with Audit (Premium) / retention policies (1 year, up to 10 years with the add-on).`n" -ForegroundColor Yellow
-    $retentionNote = "Başlangıç tarihi $standardRetentionDays günden eski. Audit (Standard) kayıtları $standardRetentionDays gün saklar; daha eski kayıtlar yalnızca Audit (Premium) / saklama ilkesi kapsamındaysa döner (1 yıl; eklentiyle 10 yıla kadar). Bu aralıkta kayıt görünmemesi etkinlik olmadığı anlamına gelmeyebilir."
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
 Write-Host "  Start Date: $($StartDate.ToString('yyyy-MM-dd HH:mm:ss'))" -ForegroundColor White
@@ -182,7 +171,7 @@ if ($results.Count -gt 0) {
 else {
     Write-Host "No audit records found matching the search criteria." -ForegroundColor Yellow
     if ($retentionNote) {
-        Write-Host "  Note: part of the range is older than $standardRetentionDays days; records may have expired." -ForegroundColor Yellow
+        Write-Host "  Note: part of the range is older than 180 days; records may have expired." -ForegroundColor Yellow
     }
 }
 

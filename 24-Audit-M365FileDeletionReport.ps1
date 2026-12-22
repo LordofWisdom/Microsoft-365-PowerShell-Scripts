@@ -80,11 +80,7 @@ if ($StartDate -gt $EndDate) {
     Stop-M365Script -Message "ERROR: Start date after end date."
 }
 
-$dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
-if ($dateRange -gt 90) {
-    Write-Host "WARNING: Adjusting to 90-day limit." -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-90)
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Cyan
 
@@ -144,7 +140,7 @@ if ($script:Results.Count -gt 0) {
         -Title 'Microsoft 365 Dosya Silme Denetim Raporu' `
         -Subtitle "Dosya silme/geri dönüşüm olayları — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Dosya_Silme_Denetimi' `
-        -Columns $delCols -Summary $delSummary `
+        -Columns $delCols -Summary $delSummary -Notes @($retentionNote | Where-Object { $_ }) `
         -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

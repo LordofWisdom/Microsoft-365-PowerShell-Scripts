@@ -12,6 +12,13 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - Yeni `src/M365Reports/reports.json`: her raporun numarası, scripti, başlığı, modül fonksiyonu, hizmeti, bağlantı komutu, modülleri ve Graph izinleri. Statik test dosyayı scriptler, `docs/permissions.md` ve `requirements.psd1` ile karşılaştırır.
 - Modülden kullanım için `Connect-M365ExchangeOnline`, `Connect-M365SharePoint`, `Connect-M365Compliance`, `Connect-M365PowerPlatform` ve `Connect-M365PowerBI` dışa açıldı.
 
+### Düzeltmeler
+- 21, 24, 25, 26: başlangıç tarihi artık 90 güne kırpılmaz. Audit (Standard) kayıtları 180 gün saklar; daha eski aralıkta konsolda uyarı, raporda not vardır.
+- 04: `-QuotaWarningOnly` yalnızca `Warning` ve `Critical` kutuları listeler, sınırsız kotalı kutuları listelemez. Okunamayan kota "Unlimited" yerine boş görünür ve okunamayan kaynak olarak yazılır.
+- 38: rapor notu saatlerin UTC olduğunu söylüyordu; tablo yerel saati gösterir. Not düzeltildi.
+- 73: izin listesi `null` dönen hub site için izin sayısı 1 yerine 0 yazar.
+- 17: rapor notu, Microsoft belgelerinin karantina saatlerinin saat dilimini belirtmediğini söyler. Değerler değişmedi.
+
 ## [0.2.0-alpha] — 2026-12-22
 
 `v0.1.0-alpha` sonrasındaki bütün değişiklikler. Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.

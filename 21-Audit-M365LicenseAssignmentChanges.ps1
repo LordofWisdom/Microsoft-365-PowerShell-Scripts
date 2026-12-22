@@ -80,11 +80,7 @@ if ($StartDate -gt $EndDate) {
     Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
-$dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
-if ($dateRange -gt 90) {
-    Write-Host "WARNING: Audit log retention is 90 days. Adjusting start date." -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-90)
-}
+$retentionNote = New-M365AuditRetentionNote -StartDate $StartDate
 
 Write-Host "Search range: $($StartDate.ToString('yyyy-MM-dd')) to $($EndDate.ToString('yyyy-MM-dd'))`n" -ForegroundColor Cyan
 
@@ -135,7 +131,7 @@ if ($script:Results.Count -gt 0) {
         -Title 'Microsoft 365 Lisans Atama Değişiklikleri Denetimi' `
         -Subtitle "Lisans değişiklikleri — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Lisans_Degisiklikleri' `
-        -Columns $licCols -Summary $licSummary `
+        -Columns $licCols -Summary $licSummary -Notes @($retentionNote | Where-Object { $_ }) `
         -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }

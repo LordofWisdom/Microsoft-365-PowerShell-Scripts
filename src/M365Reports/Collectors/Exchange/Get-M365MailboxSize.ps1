@@ -84,9 +84,10 @@
             $quotaGB = 0
             $quotaStatus = "N/A"
             $percentUsed = 0
+            $quotaString = [string]$mailbox.ProhibitSendReceiveQuota
+            $quotaUnlimited = $quotaString -eq 'Unlimited'
 
-            if ($mailbox.ProhibitSendReceiveQuota -and $mailbox.ProhibitSendReceiveQuota -ne "Unlimited") {
-                $quotaString = $mailbox.ProhibitSendReceiveQuota.ToString()
+            if (-not $quotaUnlimited) {
                 $quotaGB = Convert-MailboxSize -SizeString $quotaString
 
                 if ($quotaGB -gt 0) {
@@ -104,6 +105,11 @@
                         $quotaStatus = "OK"
                     }
                 }
+                else {
+                    # Kota bos ya da taninmayan bicimde: "Unlimited" gibi gosterilmez.
+                    $percentUsed = $null
+                    Add-M365ReadError -Source 'Posta kutusu kotası' -Message "$($mailbox.PrimarySmtpAddress): kota degeri okunamadi ('$quotaString')."
+                }
             }
 
             # Apply filters
@@ -113,7 +119,7 @@
                 $includeMailbox = $false
             }
 
-            if ($QuotaWarningOnly -and $quotaStatus -eq "OK") {
+            if ($QuotaWarningOnly -and $quotaStatus -notin "Warning", "Critical") {
                 $includeMailbox = $false
             }
 
@@ -128,7 +134,7 @@
                     ItemCount = $stats.ItemCount
                     DeletedItemSizeGB = if ($stats.TotalDeletedItemSize) { [math]::Round((Convert-MailboxSize -SizeString $stats.TotalDeletedItemSize.ToString()), 2) } else { 0 }
                     DeletedItemCount = $stats.DeletedItemCount
-                    MailboxQuotaGB = if ($quotaGB -gt 0) { [math]::Round($quotaGB, 2) } else { "Unlimited" }
+                    MailboxQuotaGB = if ($quotaGB -gt 0) { [math]::Round($quotaGB, 2) } elseif ($quotaUnlimited) { "Unlimited" } else { $null }
                     PercentUsed = $percentUsed
                     QuotaStatus = $quotaStatus
                     LastLogonTime = $stats.LastLogonTime
