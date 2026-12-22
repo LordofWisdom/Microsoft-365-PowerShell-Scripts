@@ -17,6 +17,10 @@ jobs:
     runs-on: windows-latest
     # Tum testler tek surecte sirayla calisir; yerelde parcalarin toplami 20 dakikayi asiyor.
     timeout-minutes: 60
+    defaults:
+      run:
+        # Adimlarin shell alaninda matrix baglami kullanilamaz; burada kullanilabilir.
+        shell: ${{ matrix.shell }}
     strategy:
       fail-fast: false
       matrix:
@@ -36,14 +40,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Araclari kur (Pester 5.5+, PSScriptAnalyzer)
-        shell: ${{ matrix.shell }}
         run: |
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Install-Module PSScriptAnalyzer -MinimumVersion 1.21.0 -Scope CurrentUser -Force
 
       - name: Testleri calistir
-        shell: ${{ matrix.shell }}
         run: |
           $tags = '${{ matrix.tags }}'
           $a = @{ ResultPath = "$PWD\testResults-${{ matrix.shell }}.xml"; Output = 'Detailed' }
