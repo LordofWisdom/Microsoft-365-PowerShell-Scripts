@@ -4,6 +4,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Bağımsız proje
+- README projeyi fork yerine Ryan Adams'ın projesinden türetilmiş bağımsız bir proje olarak tanımlar. MIT lisansı ve özgün telif bildirimi değişmedi.
+
 ### Gerçek örnek çıktıyla karşılaştırma
 - 27: "Değiştiren" sütunu canlıda hep boş kalırdı; rapor gerçekte olmayan `ModifiedBy` alanını okuyordu. Artık `LastModifiedBy` okunur.
 - Yeni statik test: 03, 16, 19, 26, 27, 61 ve 74'ün okuduğu alanlar ve ilgili sahte veriler, ScubaGear'ın (CC0-1.0) yayımladığı gerçek kiracı çıktısındaki alan adlarıyla karşılaştırılır. Depoda yalnızca alan adları tutulur, değer tutulmaz.

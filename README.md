@@ -2,13 +2,13 @@
 
 Bu depo, Microsoft 365 kiracılarında yönetim, denetim ve raporlama amacıyla kullanılan PowerShell scriptlerini bir araya getirir. Numaralandırma `00`–`75` arasındadır ve toplam 76 dosya bulunur. Kapsam; Entra ID (Azure AD), Exchange Online, SharePoint/OneDrive, Microsoft Teams, Intune, Microsoft Defender, Microsoft Purview/Uyumluluk ve Power Platform hizmetlerine yayılır.
 
-Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts) deposundan türetilmiştir. Özgün projede scriptler raporları CSV olarak dışa aktarırken, bu fork'ta 75 rapor scriptinin tamamı HTML ve Excel (.xlsx) üreten ortak bir katmana bağlanmıştır. Scriptler canlı Microsoft 365 verisini okuyacak şekilde yazılmıştır; ancak bugüne kadar yalnızca sahte (mock) veriyle çalıştırılıp doğrulanmıştır. Gerçek bir kiracıda izin, lisans ve beta API davranışları henüz sınanmamıştır.
+Proje, Ryan Adams'ın [Microsoft-365-PowerShell-Scripts](https://github.com/Ryan-Adams57/Microsoft-365-PowerShell-Scripts) deposundan türetilmiştir. Özgün projede scriptler raporları CSV olarak dışa aktarırken, bu projede 75 rapor scriptinin tamamı HTML ve Excel (.xlsx) üreten ortak bir katmana bağlanmıştır. Scriptler canlı Microsoft 365 verisini okuyacak şekilde yazılmıştır; ancak bugüne kadar yalnızca sahte (mock) veriyle çalıştırılıp doğrulanmıştır. Gerçek bir kiracıda izin, lisans ve beta API davranışları henüz sınanmamıştır.
 
 > **Uyarı — ön sürüm:** Scriptler üretim ortamında test edilmemiştir. Gerçek kiracıda izin kapsamları, lisans gereksinimleri, istek sınırlaması (throttling) ve beta uç noktaları nedeniyle beklenmeyen hatalar oluşabilir. Üretimde kullanmadan önce her scripti ayrı ayrı inceleyin ve üretim dışı bir ortamda deneyin.
 
 > Scriptler "olduğu gibi" sunulur; kullanım sorumluluğu çalıştırana aittir.
 
-> **Fork notu:** Bu depo [Mustafa Gültekin (@LordofWisdom)](https://github.com/LordofWisdom) tarafından sürdürülmektedir. Özgün projenin yazarı Ryan Adams'tır ([Ryan-Adams57](https://github.com/Ryan-Adams57)). Fork'a eklenen ortak çıktı katmanı, raporları oturum açmış kullanıcının Masaüstüne yazar ve tüm rapor scriptlerini canlı veri kaynaklarına bağlar. Uygulama ayrıntıları ve script bazlı durum tablosu için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
+> **Köken:** Bu depo [Mustafa Gültekin (@LordofWisdom)](https://github.com/LordofWisdom) tarafından sürdürülmektedir. Özgün projenin yazarı Ryan Adams'tır ([Ryan-Adams57](https://github.com/Ryan-Adams57)). Bu projede eklenen ortak çıktı katmanı, raporları varsayılan olarak scripti çalıştıran hesabın Masaüstüne yazar ve tüm rapor scriptlerini canlı veri kaynaklarına bağlar. Uygulama ayrıntıları ve script bazlı durum tablosu için [HANDOVER.md](HANDOVER.md) dosyasına bakın.
 
 ## İçindekiler
 
@@ -52,7 +52,7 @@ Rapor scriptleri eksik modülü kendiliğinden **kurmaz**: bağlanmadan 1 ile du
 
 Her script, hedeflediği hizmete uygun bağlantı yöntemini kullanır: `Connect-MgGraph`, `Connect-ExchangeOnline`, `Connect-IPPSSession`, `Connect-MicrosoftTeams`, `Connect-SPOService`, `Connect-PowerBIServiceAccount` veya `Add-PowerAppsAccount`. Hangi scriptin hangi yöntemi kullandığı, aşağıdaki Script Dizini tablosunun **Bağlantı** sütununda belirtilmiştir.
 
-Fork'taki bağlantı yardımcıları (`Connect-M365GraphService`, `Connect-M365ExchangeOnline` vb.) açık bir oturumu yeniden kullanır; aynı oturumda birden fazla script çalıştırıldığında tekrar kimlik doğrulaması istenmez. Scriptler iş bitiminde oturumu kapatmaz. Kapatmak için `-Disconnect` parametresi verilmelidir.
+Ortak katmandaki bağlantı yardımcıları (`Connect-M365GraphService`, `Connect-M365ExchangeOnline` vb.) açık bir oturumu yeniden kullanır; aynı oturumda birden fazla script çalıştırıldığında tekrar kimlik doğrulaması istenmez. Scriptler iş bitiminde oturumu kapatmaz. Kapatmak için `-Disconnect` parametresi verilmelidir.
 
 Microsoft Graph scriptlerinin istediği izinler ve gerekçeleri [docs/permissions.md](docs/permissions.md) belgesindedir. Tüm izinler salt okunurdur; `Directory.Read.All` yalnızca daha dar bir iznin yetmediği scriptlerde istenir. Statik test, scriptlerin bu belgedeki izinleri birebir istediğini denetler.
 
@@ -144,7 +144,7 @@ Varsayılan kayıt yeri bilerek değiştirilmedi (Masaüstü): mevcut otomasyonl
 
 ## Script Dizini
 
-Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki durum bilgileri bu fork'un mevcut halini yansıtır; özgün projedeki eski sınıflandırma (Functional/Partial/Placeholder) kullanılmamıştır.
+Depoda `00`–`75` arası numaralandırılmış 76 script bulunur. Tablodaki durum bilgileri bu projenin mevcut halini yansıtır; özgün projedeki eski sınıflandırma (Functional/Partial/Placeholder) kullanılmamıştır.
 
 **Durum değerleri:**
 
@@ -500,7 +500,7 @@ Düzeltme veya geliştirme için **pull request** gönderebilirsiniz. Değişikl
 
 ## Geliştirme Notları
 
-Bu fork yapay zekâ desteğiyle geliştirilmiştir. Üretilen kod ve belgeler gözden geçirilmiş olup sorumluluğu bakımcıya aittir.
+Bu proje yapay zekâ desteğiyle geliştirilmiştir. Üretilen kod ve belgeler gözden geçirilmiş olup sorumluluğu bakımcıya aittir.
 
 - **Yapay zekâ kod asistanı:** Claude Code (Anthropic); model: `deepseek-v4.1-flash`
 - **Çalışma ortamı:** Windows PowerShell 5.1 ve PowerShell 7+
