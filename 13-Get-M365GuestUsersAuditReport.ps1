@@ -1,17 +1,48 @@
 ﻿<#
-====================================================================================
-Script Name: 13-Get-M365GuestUsersAuditReport.ps1
-Description: Guest user access and activity audit report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Konuk kullanıcıları ve son oturum açma tarihlerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Eşik günden uzun süredir oturum açmayan veya hiç oturum açmamış konukları hareketsiz olarak
+    işaretler.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER InactiveDays
+    Bu kadar gündür oturum açmayan konuk hareketsiz sayılır (1-3650). Varsayılan: 90.
+
+.PARAMETER IncludeGroupMemberships
+    Konukların grup üyeliklerini de okur. Konuk başına ayrı sorgu yapıldığı için süre uzar.
+
+.PARAMETER InactiveOnly
+    Yalnızca hareketsiz konukları listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\13-Get-M365GuestUsersAuditReport.ps1 -InactiveDays 180 -InactiveOnly
+
+    180 gündür oturum açmayan konukları listeler.
+
+.EXAMPLE
+    .\13-Get-M365GuestUsersAuditReport.ps1 -IncludeGroupMemberships
+
+    Bütün konukları grup üyelikleriyle listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Groups, Microsoft.Graph.Users
+    Graph izinleri: AuditLog.Read.All, Directory.Read.All, User.Read.All
 #>
 
 #Requires -Version 5.1

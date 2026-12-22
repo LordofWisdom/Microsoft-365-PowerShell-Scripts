@@ -1,17 +1,40 @@
 ﻿<#
-====================================================================================
-Script Name: 47-Get-InsiderRiskManagementReport.ps1
-Description: Purview Insider Risk Management uyarıları (Graph security/alerts_v2)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Insider Risk Management uyarılarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Microsoft.Graph.Authentication modülü
-• Graph izni: SecurityAlert.Read.All (v1.0 security/alerts_v2, en az yetki)
+.DESCRIPTION
+    Son günlerde oluşan iç risk uyarılarını Microsoft Graph güvenlik uyarılarından okur.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER AlertStatus
+    Yalnızca bu durumdaki uyarılar. Microsoft Graph'te dismissed durumu yoktur; bu değer boş rapor
+    verir. Varsayılan: All.
+
+.PARAMETER Days
+    Son kaç günde oluşan uyarılar okunsun (1-365). Varsayılan: 30.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\47-Get-InsiderRiskManagementReport.ps1 -AlertStatus new -Days 7
+
+    Son 7 günün yeni uyarılarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: SecurityAlert.Read.All
 #>
 
 #Requires -Version 5.1
@@ -22,7 +45,7 @@ param(
     [ValidateSet("All","new","inProgress","resolved","dismissed")]
     [string]$AlertStatus = "All",
 
-    [Parameter(Mandatory=$false, HelpMessage="Bu günden eski uyarıları getir")]
+    [Parameter(Mandatory=$false, HelpMessage="Son kaç günün uyarıları okunsun")]
     [ValidateRange(1, 365)]
     [int]$Days = 30,
 

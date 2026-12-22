@@ -1,17 +1,47 @@
 ﻿<#
-====================================================================================
-Script Name: 52-Get-AzureADAppRegistrationsReport.ps1
-Description: Microsoft Entra ID application registrations and credentials report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Entra ID uygulama kayıtlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Uygulamaların sahiplerini ve parola/sertifika bitiş tarihlerini yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER ExpiringCredentialsOnly
+    Yalnızca parolası veya sertifikası dolmuş ya da dolmak üzere olan uygulamaları listeler.
+
+.PARAMETER ExpiringInDays
+    Bitişine bu kadar gün kalan parola ve sertifikalar dolmak üzere sayılır (0-3650). Varsayılan:
+    30.
+
+.PARAMETER IncludePermissions
+    Uygulamanın istediği API izinlerini de yazar.
+
+.PARAMETER OrphanedAppsOnly
+    Yalnızca sahibi olmayan uygulamaları listeler. Sahipleri okunamayan uygulamalar da listede
+    kalır.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\52-Get-AzureADAppRegistrationsReport.ps1 -ExpiringCredentialsOnly -ExpiringInDays 60
+
+    60 gün içinde dolacak veya dolmuş parola ve sertifikaları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Applications
+    Graph izinleri: Application.Read.All
 #>
 
 #Requires -Version 5.1

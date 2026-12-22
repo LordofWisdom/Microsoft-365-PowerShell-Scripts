@@ -1,23 +1,56 @@
 ﻿<#
-====================================================================================
-Script Name: Get-M365MFAStatusReport.ps1
-Description: Multi-Factor Authentication status and enforcement report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-====================================================================================
+.SYNOPSIS
+    Kullanıcıların MFA kayıt durumunu listeler.
 
-SCRIPT HIGHLIGHTS:
-• Shows MFA registration status for all users
-• Identifies users without MFA enabled
-• Lists MFA methods configured per user
-• -PrivilegedUsersOnly: only users with an active Entra role assignment (direct or via group)
-• -UseRegistrationReport: one bulk report query instead of one call per user (up to 36 h
-  latency; disabled users not listed; AuditLog.Read.All + Reports Reader; may need Entra ID P1/P2)
-• Supports filtering by MFA status or method
-• Generates security compliance reports
-• Exports detailed MFA inventory
-• MFA-compatible Microsoft Graph authentication
+.DESCRIPTION
+    Her kullanıcının kayıtlı kimlik doğrulama yöntemlerini okur. Raporda yazan, MFA'nın zorunlu
+    tutulup tutulmadığı değil, kullanıcının MFA yöntemi kaydedip kaydetmediğidir. Okunamayan
+    kullanıcılar "Unknown" olarak kalır.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER UnregisteredOnly
+    Yalnızca MFA kaydı olmayan veya durumu okunamayan kullanıcıları listeler.
+
+.PARAMETER PrivilegedUsersOnly
+    Yalnızca etkin Entra rolü olan kullanıcıları inceler (doğrudan veya grup üzerinden). PIM uygun
+    atamaları dahil değildir.
+
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com).
+
+.PARAMETER UseRegistrationReport
+    Kullanıcı başına sorgu yerine tek toplu rapor okur; büyük kiracılarda hızlıdır. Veri 36 saate
+    kadar gecikebilir, devre dışı hesaplar "Unknown" görünür. AuditLog.Read.All izni ve Reports
+    Reader gibi bir rol ister; Entra ID P1/P2 gerekebilir.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\11-Get-M365MFAStatusReport.ps1 -PrivilegedUsersOnly -UnregisteredOnly
+
+    MFA kaydı olmayan yöneticileri listeler.
+
+.EXAMPLE
+    .\11-Get-M365MFAStatusReport.ps1 -UseRegistrationReport
+
+    Bütün kullanıcıları toplu rapordan okur.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.SignIns, Microsoft.Graph.Reports, Microsoft.Graph.Users
+    Graph izinleri: AuditLog.Read.All, Directory.Read.All, User.Read.All,
+        UserAuthenticationMethod.Read.All
 #>
 
 [CmdletBinding()]

@@ -4,6 +4,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Belgeler
+- Bütün scriptlere Türkçe yardım metni eklendi: `Get-Help .\NN-....ps1 -Full`. Eski başlıklar scriptlerde olmayan özellikleri anlatıyordu (CSV çıktısı, `-UseRPSSession`, maliyet tahmini). Yeni metinler koddan yazıldı; statik test parametreleri, örnekleri, modülleri ve izinleri kodla karşılaştırır.
+- 47, 71: `-Days` açıklaması "bu günden eski uyarıları getir" diyordu; script son N günün uyarılarını okur. Açıklama düzeltildi, davranış aynıdır.
+- `docs/compatibility.md`: hangi raporun Windows PowerShell 5.1 ve PowerShell 7 ile çalıştığı. README artık PowerShell 7'yi bütün raporlar için önermez.
+- `CONTRIBUTING.md`, issue ve pull request şablonları, `.editorconfig` eklendi.
+
 ### Düzeltmeler
 - Exchange raporları: aynı PowerShell oturumunda önce bir Purview raporu çalıştırıldıysa script açık Purview oturumunu Exchange Online oturumu sayıyor ve Exchange'e bağlanmıyordu. İki oturum artık ayrı ayrı tanınır.
 

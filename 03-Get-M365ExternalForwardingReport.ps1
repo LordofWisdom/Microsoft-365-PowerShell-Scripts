@@ -1,28 +1,59 @@
 ﻿<#
-====================================================================================
-Script Name: 3-Get-M365ExternalForwardingReport.ps1
-Description: Identifies mailboxes with external email forwarding configured
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Posta kutularındaki yönlendirmeleri listeler.
 
-SCRIPT HIGHLIGHTS:
-• Detects external SMTP forwarding on mailboxes
-• Identifies inbox rules forwarding to external domains
-• Shows both automatic and manual forwarding configurations
-• Highlights potential data exfiltration risks
-• Supports filtering by mailbox type (User, Shared, Room)
-• Generates security-focused recommendations
-• Exports detailed CSV reports with forwarding destinations
-• MFA-compatible Exchange Online authentication with -UseRPSSession
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long operations
+.DESCRIPTION
+    Posta kutusunun yönlendirme ayarını ve gelen kutusu kurallarını okur. Hedefin iç mi dış mı
+    olduğunu kiracının kabul edilen alan adlarına göre belirler. Okunamayan kurallar raporda ayrıca
+    yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-REQUIREMENTS:
-• ExchangeOnlineManagement module
-• Exchange Administrator role
+.PARAMETER MailboxType
+    Yalnızca bu türdeki posta kutularını inceler. -UserPrincipalName verilirse kullanılmaz.
+    Varsayılan: All.
 
-====================================================================================
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com). Biçimi bağlanmadan önce denetlenir.
+
+.PARAMETER InboxRulesOnly
+    Yalnızca gelen kutusu kurallarını inceler.
+
+.PARAMETER AutoForwardOnly
+    Yalnızca posta kutusunun yönlendirme ayarını inceler; gelen kutusu kurallarını okumaz.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.PARAMETER InternalOnly
+    Yalnızca iç yönlendirmeleri listeler.
+
+.PARAMETER ExternalOnly
+    Yalnızca dış yönlendirmeleri listeler. Kuralları okunamayan posta kutuları da listede kalır.
+
+.EXAMPLE
+    .\03-Get-M365ExternalForwardingReport.ps1 -ExternalOnly
+
+    Kurum dışına giden yönlendirmeleri listeler.
+
+.EXAMPLE
+    .\03-Get-M365ExternalForwardingReport.ps1 -MailboxType SharedMailbox -AutoForwardOnly
+
+    Paylaşılan posta kutularının yönlendirme ayarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

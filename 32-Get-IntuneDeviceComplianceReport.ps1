@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 32-Get-IntuneDeviceComplianceReport.ps1
-Description: Intune device compliance status and policy adherence report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Intune cihazlarının uyumluluk durumunu listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Cihazların uyumluluğunu, işletim sistemini ve son eşitleme tarihini yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER ComplianceState
+    Yalnızca bu uyumluluk durumu. Varsayılan: All.
+
+.PARAMETER DeviceOS
+    Yalnızca bu işletim sistemi. Varsayılan: All.
+
+.PARAMETER NonCompliantOnly
+    Uyumlu cihazları listelemez. Ek süredeki ve durumu bilinmeyen cihazlar listede kalır.
+
+.PARAMETER InactiveDays
+    Bu kadar gündür eşitlenmeyen cihaz hareketsiz olarak işaretlenir (1-3650). Cihazları süzmez.
+    Varsayılan: 30.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\32-Get-IntuneDeviceComplianceReport.ps1 -NonCompliantOnly -DeviceOS Windows
+
+    Uyumlu olmayan Windows cihazlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.DeviceManagement
+    Graph izinleri: DeviceManagementManagedDevices.Read.All
 #>
 
 #Requires -Version 5.1

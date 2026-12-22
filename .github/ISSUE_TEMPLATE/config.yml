@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Güvenlik açığı bildir
+    url: https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/security/advisories/new
+    about: Güvenlik açıklarını issue olarak açmayın; bu gizli formu kullanın.

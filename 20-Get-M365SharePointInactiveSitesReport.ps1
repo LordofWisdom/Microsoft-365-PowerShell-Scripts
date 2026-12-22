@@ -1,17 +1,47 @@
 ﻿<#
-====================================================================================
-Script Name: 20-Get-M365SharePointInactiveSitesReport.ps1
-Description: SharePoint inactive and orphaned sites report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Hareketsiz ve sahipsiz SharePoint sitelerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Eşik günden uzun süredir değişmeyen veya sahibi olmayan siteleri listeler. Diğer siteler raporda
+    yer almaz.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER InactiveDays
+    Bu kadar gündür değişmeyen site hareketsiz sayılır (1-3650). Varsayılan: 180.
+
+.PARAMETER OrphanedOnly
+    Yalnızca sahibi olmayan siteleri listeler.
+
+.PARAMETER MinimumStorageGB
+    Kullanımı bu değerin (GB) altındaki siteleri listelemez.
+
+.PARAMETER AdminUrl
+    SharePoint yönetim merkezi adresi (ör. https://contoso-admin.sharepoint.com). Verilmezse açık
+    oturum kullanılır; oturum yoksa adres Microsoft Graph'ten bulunur, bulunamazsa sorulur.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\20-Get-M365SharePointInactiveSitesReport.ps1 -InactiveDays 365 -MinimumStorageGB 10
+
+    Bir yıldır değişmeyen, 10 GB ve üzeri siteleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1
+    Modüller: Microsoft.Graph.Authentication, Microsoft.Online.SharePoint.PowerShell
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

@@ -1,17 +1,40 @@
 ﻿<#
-====================================================================================
-Script Name: 33-Get-IntuneAppProtectionPoliciesReport.ps1
-Description: Intune app protection policies (MAM) configuration report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Intune uygulama koruma ilkelerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    iOS ve Android ilkelerini yazar. Windows ilkeleri yalnızca Graph beta'da bulunduğu için okunmaz;
+    raporda "Okunamadı" görünür.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER Platform
+    Yalnızca bu platformun ilkeleri. Varsayılan: All.
+
+.PARAMETER IncludeAssignments
+    İlkelerin atandığı grupları da okur.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\33-Get-IntuneAppProtectionPoliciesReport.ps1 -Platform iOS -IncludeAssignments
+
+    iOS ilkelerini atamalarıyla listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: DeviceManagementApps.Read.All
 #>
 
 #Requires -Version 5.1

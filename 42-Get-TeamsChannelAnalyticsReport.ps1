@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 42-Get-TeamsChannelAnalyticsReport.ps1
-Description: Microsoft Teams channel inventory and engagement analytics
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Teams kanallarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Ekiplerin kanallarını türleriyle yazar. Kanal etkinliğini veya ileti sayısını okumaz.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER TeamName
+    Yalnızca bu addaki ekip.
+
+.PARAMETER PrivateChannelsOnly
+    Yalnızca özel kanalları listeler.
+
+.PARAMETER IncludeMemberCounts
+    Özel kanalların üye sayısını da okur. Diğer kanal türlerinde sayı boş kalır.
+
+.PARAMETER MinimumMembers
+    Üye sayısı bundan az olan veya bilinmeyen kanalları listelemez. -IncludeMemberCounts ile
+    kullanın.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\42-Get-TeamsChannelAnalyticsReport.ps1 -PrivateChannelsOnly -IncludeMemberCounts
+
+    Özel kanalları üye sayılarıyla listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.2+
+    Modüller: MicrosoftTeams
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

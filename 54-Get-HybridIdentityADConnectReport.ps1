@@ -1,17 +1,44 @@
 ﻿<#
-====================================================================================
-Script Name: 54-Get-HybridIdentityADConnectReport.ps1
-Description: Entra ID Connect sync status and hybrid identity configuration report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Dizin eşitleme durumunu ve hatalarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Entra Connect ile eşitlenen kullanıcı ve gruplardaki eşitleme hatalarını yazar. Hatası olan
+    nesneler her zaman listelenir.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER ErrorsOnly
+    Yalnızca eşitleme hatası olan nesneleri listeler.
+
+.PARAMETER IncludeSyncDetails
+    Hatası olmayan grupları da listeler.
+
+.PARAMETER DaysBack
+    Hatası olmayan kullanıcılardan son kaç günde eşitlenenler listelensin (1-3650). Varsayılan: 7.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\54-Get-HybridIdentityADConnectReport.ps1 -ErrorsOnly
+
+    Yalnızca eşitleme hatalarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Groups, Microsoft.Graph.Identity.DirectoryManagement,
+        Microsoft.Graph.Users
+    Graph izinleri: Directory.Read.All, Organization.Read.All
 #>
 
 #Requires -Version 5.1

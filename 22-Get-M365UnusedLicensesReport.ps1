@@ -1,17 +1,41 @@
 ﻿<#
-====================================================================================
-Script Name: 22-Get-M365UnusedLicensesReport.ps1
-Description: Unused and Available License Inventory Report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Satın alınmış ama atanmamış lisansları listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Her SKU için boşta kalan lisans sayısını yazar. Kullanılmayan ama bir kullanıcıya atanmış
+    lisansları göstermez; onlar için 02 numaralı scripti kullanın.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER ShowCostEstimates
+    Boştaki lisanslar için tahmini aylık tutar ekler. Tutarlar scriptin içindeki yaklaşık USD
+    fiyatlarından hesaplanır; sözleşme fiyatınız farklı olabilir.
+
+.PARAMETER MinimumUnused
+    Boşta kalan sayısı bundan az olan SKU'ları listelemez. Varsayılan: 1.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\22-Get-M365UnusedLicensesReport.ps1 -MinimumUnused 10
+
+    En az 10 lisansı boşta olan SKU'ları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.DirectoryManagement
+    Graph izinleri: LicenseAssignment.Read.All
 #>
 
 #Requires -Version 5.1

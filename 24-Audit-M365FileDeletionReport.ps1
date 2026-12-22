@@ -1,17 +1,51 @@
 ﻿<#
-====================================================================================
-Script Name: 24-Audit-M365FileDeletionReport.ps1
-Description: File and Document Deletion Audit Report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    SharePoint ve OneDrive dosya silme kayıtlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Dosya silme ve geri dönüşüm kutusu işlemlerini denetim günlüğünden okur.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER StartDate
+    Aralığın başlangıcı. Varsayılan: 7 gün önce. Audit (Standard) kayıtları 180 gün saklar; daha
+    eski bir başlangıçta konsolda uyarı, raporda not yer alır.
+
+.PARAMETER EndDate
+    Aralığın sonu. Varsayılan: şu an.
+
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcının sildikleri.
+
+.PARAMETER SiteUrl
+    Yalnızca bu sitedeki dosyalar (sitenin tam adresi).
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\24-Audit-M365FileDeletionReport.ps1 -UserPrincipalName ad.soyad@contoso.com
+
+    Bir kullanıcının son 7 günde sildiği dosyaları listeler.
+
+.EXAMPLE
+    .\24-Audit-M365FileDeletionReport.ps1 -SiteUrl https://contoso.sharepoint.com/sites/Finans
+
+    Tek sitedeki silme kayıtlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

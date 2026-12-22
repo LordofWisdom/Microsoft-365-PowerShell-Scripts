@@ -1,17 +1,37 @@
 ﻿<#
-====================================================================================
-Script Name: 60-Get-ServicePrincipalPermissionsReport.ps1
-Description: Service principal inventory and delegated/application permissions report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Servis sorumlularını ve izinlerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kiracıdaki uygulamaları (service principal) sahiplik türü ve temsili izinleriyle yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER IncludeAppRoles
+    Uygulama izinlerini (application permissions) de okur. Uygulama başına ayrı sorgu yapıldığı için
+    süre uzar.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\60-Get-ServicePrincipalPermissionsReport.ps1 -IncludeAppRoles
+
+    Temsili izinleri ve uygulama izinlerini listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: Application.Read.All, DelegatedPermissionGrant.Read.All, Directory.Read.All
 #>
 
 #Requires -Version 5.1

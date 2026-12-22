@@ -1,17 +1,52 @@
 ﻿<#
-====================================================================================
-Script Name: 51-Get-DefenderEndpointDeviceReport.ps1
-Description: Microsoft Defender for Endpoint device security report (via Intune managed devices)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Intune cihazlarının tehdit durumunu listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Cihaz risk düzeyini Intune'daki Mobile Threat Defense bildiriminden okur; Defender for Endpoint
+    portalındaki risk puanını okumaz. Bildirim yoksa risk düzeyi boş kalır.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER RiskLevel
+    Yalnızca bu risk düzeyi. Varsayılan: All.
+
+.PARAMETER Platform
+    Yalnızca bu işletim sistemi. Varsayılan: All.
+
+.PARAMETER ActiveThreatsOnly
+    Yalnızca etkin tehdit görülen cihazları listeler. -IncludeVulnerabilities ile kullanın; yoksa
+    tehditler sorgulanmaz.
+
+.PARAMETER IncludeVulnerabilities
+    Windows cihazlarda algılanan kötü amaçlı yazılımları da okur. Güvenlik açığı (CVE) listesi
+    vermez. Süre uzar.
+
+.PARAMETER InactiveDays
+    Bu kadar gündür görülmeyen cihaz hareketsiz olarak işaretlenir (1-3650). Cihazları süzmez.
+    Varsayılan: 30.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\51-Get-DefenderEndpointDeviceReport.ps1 -Platform Windows -IncludeVulnerabilities -ActiveThreatsOnly
+
+    Etkin tehdit görülen Windows cihazlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.DeviceManagement
+    Graph izinleri: DeviceManagementConfiguration.Read.All, DeviceManagementManagedDevices.Read.All
 #>
 
 #Requires -Version 5.1

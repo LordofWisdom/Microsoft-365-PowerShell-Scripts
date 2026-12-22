@@ -1,18 +1,50 @@
 ﻿<#
-====================================================================================
-Script Name: 10-Get-M365TeamsMeetingAttendanceReport.ps1
-Description: Teams toplantı/çağrı kayıtları (callRecords) katılım raporu
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Teams çağrı ve toplantı kayıtlarını katılımcı sayılarıyla listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
-• Graph izni: CallRecords.Read.All (Microsoft 365 E5 / Teams Premium gerekir)
+.DESCRIPTION
+    Microsoft Graph callRecords verisini okur. Bu veri kullanıcı oturumuyla okunamaz: script
+    uygulama (app-only) oturumu ister, kullanıcı oturumunda hatayla durur. Microsoft yalnızca son 30
+    günü verir.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER StartDate
+    Aralığın başlangıcı. Varsayılan: 7 gün önce. 30 günden eskisi okunamaz.
+
+.PARAMETER EndDate
+    Aralığın sonu. Varsayılan: şu an.
+
+.PARAMETER OrganizerEmail
+    Yalnızca bu düzenleyicinin kayıtları. Adın, e-postanın veya kimliğin bir bölümü yeterlidir.
+
+.PARAMETER ExternalParticipantsOnly
+    Yalnızca dış katılımcısı olan kayıtları listeler.
+
+.PARAMETER MinimumDurationMinutes
+    Bu süreden (dakika) kısa kayıtları listelemez (1-1440).
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\10-Get-M365TeamsMeetingAttendanceReport.ps1 -ExternalParticipantsOnly -MinimumDurationMinutes 15
+
+    Dış katılımcısı olan, en az 15 dakikalık kayıtları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: CallRecords.Read.All
 #>
 
 #Requires -Version 5.1

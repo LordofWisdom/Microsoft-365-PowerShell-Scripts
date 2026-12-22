@@ -1,17 +1,51 @@
 ﻿<#
-====================================================================================
-Script Name: 27-Get-M365DLPPolicyReport.ps1
-Description: Data Loss Prevention policy configuration and incidents report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Veri kaybı önleme (DLP) ilkelerini ve kurallarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Purview DLP ilkelerini konumları ve kurallarıyla yazar. Power Platform DLP ilkeleri için 62
+    numaralı scripti kullanın.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER Workload
+    Yalnızca bu konumu kapsayan ilkeler. Varsayılan: All.
+
+.PARAMETER EnabledOnly
+    Yalnızca etkin ilkeleri listeler.
+
+.PARAMETER IncludeIncidents
+    DLP olaylarını da okur.
+
+.PARAMETER IncidentStartDate
+    -IncludeIncidents ile okunacak olayların başlangıcı. Varsayılan: 7 gün önce.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\27-Get-M365DLPPolicyReport.ps1 -EnabledOnly
+
+    Etkin ilkeleri listeler.
+
+.EXAMPLE
+    .\27-Get-M365DLPPolicyReport.ps1 -IncludeIncidents -IncidentStartDate (Get-Date).AddDays(-14)
+
+    İlkeleri ve son 14 günün olaylarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

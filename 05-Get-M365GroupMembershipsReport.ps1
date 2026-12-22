@@ -1,17 +1,53 @@
 ﻿<#
-====================================================================================
-Script Name: 5-Get-M365GroupMembershipsReport.ps1
-Description: M365 reporting script (pre-release)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Grupların üye, sahip ve konuk sayılarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+.DESCRIPTION
+    Varsayılan olarak Microsoft 365 gruplarını inceler. Sahipsiz grupları işaretler.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER GroupDisplayName
+    Yalnızca bu addaki grubu raporlar. Ad tam eşleşmelidir.
+
+.PARAMETER IncludeSecurityGroups
+    Microsoft 365 grupları dışındaki grupları da ekler.
+
+.PARAMETER ShowGuestMembersOnly
+    Yalnızca konuk üyesi olan grupları listeler. Üyeleri okunamayan gruplar da listede kalır.
+
+.PARAMETER OrphanedGroupsOnly
+    Yalnızca sahibi olmayan grupları listeler.
+
+.PARAMETER MinimumMemberCount
+    Üye sayısı bundan az olan grupları listelemez.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\05-Get-M365GroupMembershipsReport.ps1 -OrphanedGroupsOnly
+
+    Sahipsiz Microsoft 365 gruplarını listeler.
+
+.EXAMPLE
+    .\05-Get-M365GroupMembershipsReport.ps1 -IncludeSecurityGroups -ShowGuestMembersOnly
+
+    Bütün grup türlerinde konuk üyesi olanları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Groups, Microsoft.Graph.Users
+    Graph izinleri: Group.Read.All, GroupMember.Read.All, User.Read.All
 #>
 
 #Requires -Version 5.1

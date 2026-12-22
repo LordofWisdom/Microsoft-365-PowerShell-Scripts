@@ -1,17 +1,48 @@
 ﻿<#
-====================================================================================
-Script Name: 15-Get-M365ConditionalAccessPoliciesReport.ps1
-Description: M365 reporting script (pre-release)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Koşullu Erişim ilkelerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+.DESCRIPTION
+    İlkelerin durumunu, kapsamını ve uyguladığı denetimleri yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER State
+    Yalnızca bu durumdaki ilkeler. enabledForReportingButNotEnforced yalnızca raporlama modudur.
+    Varsayılan: All.
+
+.PARAMETER PolicyName
+    Adında bu metin geçen ilkeler.
+
+.PARAMETER EnabledOnly
+    Yalnızca etkin ilkeleri listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\15-Get-M365ConditionalAccessPoliciesReport.ps1 -EnabledOnly
+
+    Etkin ilkeleri listeler.
+
+.EXAMPLE
+    .\15-Get-M365ConditionalAccessPoliciesReport.ps1 -State enabledForReportingButNotEnforced
+
+    Yalnızca raporlama modundaki ilkeleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.SignIns
+    Graph izinleri: Policy.Read.All
 #>
 
 #Requires -Version 5.1

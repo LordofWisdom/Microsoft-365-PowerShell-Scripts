@@ -1,17 +1,53 @@
 ﻿<#
-====================================================================================
-Script Name: 06-Get-M365OneDriveUsageReport.ps1
-Description: OneDrive for Business storage and usage analysis
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    OneDrive alanlarının kota kullanımını ve hareketsizliğini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Her OneDrive alanının boyutunu, kotasını ve son değişiklik tarihini yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com). Biçimi bağlanmadan önce denetlenir.
+
+.PARAMETER MinimumStorageGB
+    Kullanımı bu değerin (GB) altındaki alanları listelemez.
+
+.PARAMETER InactiveDays
+    Bu kadar gündür değişmeyen alan hareketsiz sayılır (1-3650). Varsayılan: 90.
+
+.PARAMETER InactiveSitesOnly
+    Yalnızca hareketsiz alanları listeler.
+
+.PARAMETER OverQuotaOnly
+    Yalnızca kotasını aşan alanları listeler.
+
+.PARAMETER AdminUrl
+    SharePoint yönetim merkezi adresi (ör. https://contoso-admin.sharepoint.com). Verilmezse açık
+    oturum kullanılır; oturum yoksa adres Microsoft Graph'ten bulunur, bulunamazsa sorulur.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\06-Get-M365OneDriveUsageReport.ps1 -InactiveSitesOnly -InactiveDays 180
+
+    180 gündür değişmeyen OneDrive alanlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1
+    Modüller: Microsoft.Graph.Authentication, Microsoft.Graph.Users,
+        Microsoft.Online.SharePoint.PowerShell
+    Graph izinleri: User.Read.All
 #>
 
 #Requires -Version 5.1

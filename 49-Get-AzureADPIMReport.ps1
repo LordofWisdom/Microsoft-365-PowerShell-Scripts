@@ -1,17 +1,37 @@
 ﻿<#
-====================================================================================
-Script Name: 49-Get-AzureADPIMReport.ps1
-Description: Entra ID Privileged Identity Management (PIM) rol atamaları
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    PIM rol atamalarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Microsoft.Graph.Authentication modülü
-• Graph izinleri: RoleManagement.Read.Directory, Directory.Read.All
+.DESCRIPTION
+    Etkin ve uygun (eligible) rol atamalarını başlangıç ve bitiş tarihleriyle yazar. PIM, Entra ID
+    P2 lisansı ister.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER AssignmentType
+    Yalnızca etkin (Active) veya uygun (Eligible) atamalar. Varsayılan: All.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\49-Get-AzureADPIMReport.ps1 -AssignmentType Eligible
+
+    Uygun atamaları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: Directory.Read.All, RoleManagement.Read.Directory
 #>
 
 #Requires -Version 5.1

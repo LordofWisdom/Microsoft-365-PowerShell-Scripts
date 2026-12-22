@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 18-Get-M365TeamsLifecycleReport.ps1
-Description: Microsoft Teams lifecycle, ownership and membership report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Teams ekiplerinin sahip, üye ve arşiv durumunu listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Sahipsiz ve arşivlenmiş ekipleri işaretler. Ekiplerin etkinliğini okumaz; hareketsiz ekipleri
+    bulmaz.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER InactiveDays
+    Etkisiz: ekip etkinliği okunmaz. Eski komutlar bozulmasın diye kabul edilir.
+
+.PARAMETER ArchivedOnly
+    Yalnızca arşivlenmiş ekipleri listeler.
+
+.PARAMETER OrphanedOnly
+    Yalnızca sahibi olmayan ekipleri listeler. Üyeleri okunamayan ekipler de listede kalır.
+
+.PARAMETER MinimumMembers
+    Üye sayısı bundan az olan ekipleri listelemez.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\18-Get-M365TeamsLifecycleReport.ps1 -OrphanedOnly
+
+    Sahipsiz ekipleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.2+
+    Modüller: MicrosoftTeams
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

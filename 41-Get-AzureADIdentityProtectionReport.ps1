@@ -1,17 +1,51 @@
 ﻿<#
-====================================================================================
-Script Name: 41-Get-AzureADIdentityProtectionReport.ps1
-Description: Azure AD Identity Protection policies and risk detections report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Entra ID Identity Protection risklerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Parametre verilmezse yalnızca riskli kullanıcı ve algılama sayılarını yazar. Ayrıntılar için
+    aşağıdaki anahtarları kullanın. Riskli kullanıcılar Entra ID P2 lisansı ister.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER RiskLevel
+    Yalnızca bu risk düzeyindeki kullanıcı ve algılamalar. Varsayılan: All.
+
+.PARAMETER IncludeRiskyUsers
+    Riskli kullanıcıları listeler.
+
+.PARAMETER IncludeRiskDetections
+    Risk algılamalarını listeler.
+
+.PARAMETER ShowPolicies
+    Kullanıcı veya oturum açma riski koşulu olan Koşullu Erişim ilkelerini listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\41-Get-AzureADIdentityProtectionReport.ps1 -IncludeRiskyUsers -RiskLevel High
+
+    Yüksek riskli kullanıcıları listeler.
+
+.EXAMPLE
+    .\41-Get-AzureADIdentityProtectionReport.ps1 -ShowPolicies -IncludeRiskyUsers -IncludeRiskDetections
+
+    Bütün bölümleri raporlar.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.SignIns
+    Graph izinleri: IdentityRiskEvent.Read.All, IdentityRiskyUser.Read.All, Policy.Read.All
 #>
 
 #Requires -Version 5.1

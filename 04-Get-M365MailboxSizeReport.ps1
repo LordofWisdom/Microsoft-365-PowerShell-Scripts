@@ -1,28 +1,54 @@
 ﻿<#
-====================================================================================
-Script Name: 4-Get-M365MailboxSizeReport.ps1
-Description: Comprehensive mailbox size, quota, and item count report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Posta kutusu boyutlarını ve kota kullanımını listeler.
 
-SCRIPT HIGHLIGHTS:
-• Retrieves mailbox size statistics for all mailbox types
-• Shows current quota usage and limits
-• Identifies mailboxes approaching quota limits
-• Displays item counts and folder statistics
-• Supports filtering by mailbox size threshold
-• Generates capacity planning recommendations
-• Exports detailed CSV reports with size trends
-• MFA-compatible Exchange Online authentication with -UseRPSSession
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long operations
+.DESCRIPTION
+    Her posta kutusunun boyutunu ve kotasının yüzde kaçının dolu olduğunu yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-REQUIREMENTS:
-• ExchangeOnlineManagement module
-• Exchange Administrator role
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com). Biçimi bağlanmadan önce denetlenir.
 
-====================================================================================
+.PARAMETER MailboxType
+    Yalnızca bu türdeki posta kutularını inceler. -UserPrincipalName verilirse kullanılmaz.
+    Varsayılan: All.
+
+.PARAMETER MinimumSizeGB
+    Bu boyuttan (GB) küçük posta kutularını listelemez.
+
+.PARAMETER QuotaWarningOnly
+    Yalnızca kota durumu Warning veya Critical olanları listeler.
+
+.PARAMETER WarningPercentage
+    Doluluk bu yüzdeye ulaşınca durum Warning olur. Varsayılan: 90.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\04-Get-M365MailboxSizeReport.ps1 -QuotaWarningOnly
+
+    Kotası dolmak üzere olan posta kutularını listeler.
+
+.EXAMPLE
+    .\04-Get-M365MailboxSizeReport.ps1 -MailboxType UserMailbox -MinimumSizeGB 50
+
+    50 GB ve üzeri kullanıcı posta kutularını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

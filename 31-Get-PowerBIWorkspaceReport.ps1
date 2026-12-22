@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 31-Get-PowerBIWorkspaceReport.ps1
-Description: Power BI workspace, dataset, and report inventory
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Power BI çalışma alanlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kurumdaki bütün çalışma alanlarını okur; bunun için Power BI yöneticisi olmak gerekir.
+    Yöneticisi olmayan alanları işaretler.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER WorkspaceType
+    Yalnızca bu türdeki çalışma alanları. Varsayılan: All.
+
+.PARAMETER IncludeDatasets
+    Çalışma alanlarındaki veri kümelerini de okur.
+
+.PARAMETER IncludeReports
+    Çalışma alanlarındaki raporları da okur.
+
+.PARAMETER OrphanedOnly
+    Yalnızca yöneticisi olmayan çalışma alanlarını listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\31-Get-PowerBIWorkspaceReport.ps1 -OrphanedOnly
+
+    Yöneticisi olmayan çalışma alanlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: MicrosoftPowerBIMgmt
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

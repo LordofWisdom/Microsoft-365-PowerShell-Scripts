@@ -1,34 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 9-Get-M365RoomMailboxUsageReport.ps1
-Description: Comprehensive room and resource mailbox usage analysis
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Toplantı odası ve ekipman posta kutularının ayarlarını listeler.
 
-SCRIPT HIGHLIGHTS:
-• Retrieves all room and equipment mailboxes
-• Shows booking policies and calendar processing settings
-• Displays room capacity and location information
-• Identifies misconfigured rooms (booking/processing settings)
-• Supports filtering by location (Get-Place City/Building) and minimum capacity
-• Does NOT read booking history; -ReportDays is accepted but has no effect
-• Exports detailed CSV reports
-• MFA-compatible Exchange Online authentication with -UseRPSSession
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long operations
+.DESCRIPTION
+    Rezervasyon ayarlarını, konumu ve kapasiteyi yazar. Rezervasyon geçmişini okumaz; adındaki
+    "Usage" ifadesine rağmen doluluk oranı vermez.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-REQUIREMENTS:
-• ExchangeOnlineManagement module
-• Exchange Administrator role
-• PowerShell 5.1 or higher
+.PARAMETER MailboxType
+    Oda (RoomMailbox), ekipman (EquipmentMailbox) veya ikisi (All). Varsayılan: RoomMailbox.
 
-USAGE EXAMPLES:
-  .\9-Get-M365RoomMailboxUsageReport.ps1
-  .\9-Get-M365RoomMailboxUsageReport.ps1 -Location "Building A"
-  .\9-Get-M365RoomMailboxUsageReport.ps1 -MinimumCapacity 10
+.PARAMETER Location
+    Yalnızca şehri veya binası bu değerle eşleşenler. Joker karakter (*) kullanılabilir.
 
-====================================================================================
+.PARAMETER MinimumCapacity
+    Kapasitesi bundan az olan veya kapasitesi yazılmamış odaları listelemez.
+
+.PARAMETER ReportDays
+    Etkisiz: rezervasyon geçmişi okunmaz. Eski komutlar bozulmasın diye kabul edilir.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\09-Get-M365RoomMailboxUsageReport.ps1 -Location 'İstanbul*' -MinimumCapacity 10
+
+    Şehri veya binası İstanbul ile başlayan, en az 10 kişilik odaları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

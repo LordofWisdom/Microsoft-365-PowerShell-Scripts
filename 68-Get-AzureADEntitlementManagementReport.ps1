@@ -1,17 +1,37 @@
 ﻿<#
-====================================================================================
-Script Name: 68-Get-AzureADEntitlementManagementReport.ps1
-Description: Entra ID Yetkilendirme Yönetimi (Entitlement Management) erişim paketleri
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Entra ID erişim paketlerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Microsoft.Graph.Authentication modülü
-• Graph izni: EntitlementManagement.Read.All
+.DESCRIPTION
+    Yetkilendirme yönetimindeki erişim paketlerini kataloglarıyla yazar. Gizli paketler varsayılan
+    olarak listelenmez.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER IncludeHidden
+    Gizli paketleri de listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\68-Get-AzureADEntitlementManagementReport.ps1 -IncludeHidden
+
+    Gizli olanlar dahil bütün paketleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: EntitlementManagement.Read.All
 #>
 
 #Requires -Version 5.1

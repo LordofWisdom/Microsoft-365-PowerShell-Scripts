@@ -1,17 +1,47 @@
 ﻿<#
-====================================================================================
-Script Name: 56-Get-VivaInsightsAdoptionReport.ps1
-Description: Microsoft 365 collaboration and adoption analytics (Viva Insights style)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Microsoft 365 iş birliği etkinliğini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kullanıcı etkinliği raporundan e-posta, toplantı ve mesaj sayılarını okur. Viva Insights
+    verisini okumaz; kişiler için iyilik veya tükenmişlik tahmini yapmaz.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER DaysBack
+    Rapor dönemi. Microsoft yalnızca 7, 30, 90 ve 180 günlük dönem verir; değer bir üst döneme
+    yuvarlanır, 90'ın üstü 180 olur. Varsayılan: 30.
+
+.PARAMETER IncludeWellbeingMetrics
+    Kaldırıldı: kişi bazlı iyilik tahmini üretilmez. Eski komutlar bozulmasın diye kabul edilir.
+
+.PARAMETER DetailedAnalytics
+    Etkisiz: ek analiz üretilmez. Eski komutlar bozulmasın diye kabul edilir.
+
+.PARAMETER TopUsers
+    Etkisiz: kişi sıralaması üretilmez (gizlilik). Eski komutlar bozulmasın diye kabul edilir.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\56-Get-VivaInsightsAdoptionReport.ps1 -DaysBack 90
+
+    Son 90 günün etkinliğini raporlar.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: Reports.Read.All
 #>
 
 #Requires -Version 5.1

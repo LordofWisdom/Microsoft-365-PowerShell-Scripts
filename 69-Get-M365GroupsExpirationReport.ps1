@@ -1,17 +1,37 @@
 ﻿<#
-====================================================================================
-Script Name: 69-Get-M365GroupsExpirationReport.ps1
-Description: Microsoft 365 group expiration policy and group expiry report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Microsoft 365 gruplarının süre sonunu listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kiracıdaki grup süre sonu ilkesini ve her grubun kalan gününü yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER ExpiringInDays
+    Bitişine bu kadar gün kalan gruplar süresi dolmak üzere sayılır (0-3650). Grupları süzmez.
+    Varsayılan: 30.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\69-Get-M365GroupsExpirationReport.ps1 -ExpiringInDays 60
+
+    60 gün içinde süresi dolacak grupları işaretler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Groups
+    Graph izinleri: Directory.Read.All, Group.Read.All
 #>
 
 #Requires -Version 5.1
