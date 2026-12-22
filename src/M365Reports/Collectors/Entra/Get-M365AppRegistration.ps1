@@ -86,7 +86,7 @@
         $credentialCount = $credentials.Count
 
         foreach ($cred in $credentials) {
-            $endDate = Get-M365PropValue $cred 'EndDateTime'
+            $endDate = ConvertFrom-M365ServiceTime (Get-M365PropValue $cred 'EndDateTime')
             if ($endDate) {
                 if ($endDate -lt (Get-Date)) {
                     $hasExpiredCreds = $true

@@ -93,7 +93,7 @@ try {
         $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
         $storageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
 
-        $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+        $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
         $lastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
         $daysSinceModified = if ($lastModifiedRaw) {
             (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days

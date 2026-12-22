@@ -91,7 +91,7 @@ try {
         $issueDate = $null
         if ($startRaw) {
             # Cozulemeyen tarih kaydi elemez; olay rapora girer.
-            try { $issueDate = [DateTime]$startRaw } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
+            try { $issueDate = [DateTime](ConvertFrom-M365ServiceTime $startRaw) } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         }
         if ($issueDate -and $issueDate -lt $startDate) { continue }
 

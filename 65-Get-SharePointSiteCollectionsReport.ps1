@@ -89,7 +89,7 @@ try {
 
         $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
         $storageQuotaMB = [double](Get-M365PropValue $site 'StorageQuota')
-        $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+        $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
         $template = [string](Get-M365PropValue $site 'Template')
 
         $script:Results += [PSCustomObject]@{

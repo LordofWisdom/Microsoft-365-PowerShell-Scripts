@@ -174,7 +174,7 @@ try {
             if ($ActiveThreatsOnly -and -not $hasActiveThreats) { continue }
 
             # Calculate days since last sync
-            $lastSyncRaw = Get-M365PropValue $device 'LastSyncDateTime'
+            $lastSyncRaw = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
             $daysSinceLastSeen = if ($lastSyncRaw) {
                 (New-TimeSpan -Start $lastSyncRaw -End (Get-Date)).Days
             } else {

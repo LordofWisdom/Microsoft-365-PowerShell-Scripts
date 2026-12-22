@@ -92,7 +92,7 @@ try {
         if ($OwnerType -ne "All" -and $owner -ne $OwnerType) { continue }
         if ($ManagementAgent -ne "All" -and $agent -ne $ManagementAgent) { continue }
 
-        $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
+        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
         $daysSinceSync = $null
         if ($lastSync) {
             try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = $null }

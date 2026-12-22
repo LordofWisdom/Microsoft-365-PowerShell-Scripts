@@ -307,6 +307,8 @@ Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPubli
 
 Scriptler hata durumunda varsayılan olarak `exit 1` ile çıkar. Görev Zamanlayıcı veya `powershell -File` ile çalıştıran otomasyonlar çıkış kodunu kontrol edebilir; başka bir scriptten `& .\NN-....ps1` ile çağıranlar `$LASTEXITCODE` değerine bakabilir.
 
+Veri okunamadığı için rapor hiç oluşmadıysa çıkış kodu yine `1`'dir. Rapor oluştu ama bazı kaynaklar okunamadıysa kod `0`'dır; eksikler raporda "Okunamayan kaynak" kartında ve notlarda yazar. Raporlardaki saatler, scripti çalıştıran bilgisayarın yerel saatidir (üst bilgideki "Saat dilimi" satırı).
+
 Hatayı `try/catch` ile yakalamak isteyen çağıranlar `M365_THROW_ON_ERROR` ortam değişkenini kullanabilir. Bu durumda script `exit` yerine istisna fırlatır; özgün hata `InnerException` içinde, çıkış kodu `Exception.Data['M365ExitCode']` içinde bulunur:
 
 ```powershell

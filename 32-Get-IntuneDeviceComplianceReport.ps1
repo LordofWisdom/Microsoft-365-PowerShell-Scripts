@@ -122,7 +122,7 @@ try {
         if ($DeviceOS -ne "All" -and $osName -ne $DeviceOS) { continue }
 
         # Calculate days since last sync
-        $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
+        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
         $daysSinceSync = if ($lastSync) {
             (New-TimeSpan -Start $lastSync -End (Get-Date)).Days
         } else {

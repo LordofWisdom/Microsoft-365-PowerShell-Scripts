@@ -230,7 +230,7 @@
             $endRaw = Get-M365PropValue $inst 'EndDateTime'
             $assignmentLabel = 'Eligible (PIM)'
             if ($scope -and $scope -ne '/') { $assignmentLabel += " · kapsam: $scope" }
-            if ($endRaw) { $assignmentLabel += " · bitiş: $(([datetime]$endRaw).ToString('yyyy-MM-dd'))" }
+            if ($endRaw) { $assignmentLabel += " · bitiş: $(([datetime](ConvertFrom-M365ServiceTime $endRaw)).ToString('yyyy-MM-dd'))" }
 
             $eligibleCount++
             if ($eligibleRoleName -eq 'Global Administrator') { $eligibleGlobalAdminCount++ }

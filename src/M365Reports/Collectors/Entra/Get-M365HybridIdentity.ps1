@@ -89,7 +89,7 @@
                     continue
                 }
 
-                $lastSyncTime = Get-M365PropValue $user 'OnPremisesLastSyncDateTime'
+                $lastSyncTime = ConvertFrom-M365ServiceTime (Get-M365PropValue $user 'OnPremisesLastSyncDateTime')
                 # Hatali nesne -DaysBack disinda kalsa da listelenir; yoksa kartta sayilir ama satiri gorunmez.
                 if (-not $hasSyncError -and $lastSyncTime -and $lastSyncTime -lt $startDate) {
                     continue
