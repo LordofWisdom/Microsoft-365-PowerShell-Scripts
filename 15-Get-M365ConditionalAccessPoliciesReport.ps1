@@ -66,7 +66,7 @@ catch {
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("Policy.Read.All")
+    $null = Connect-M365GraphService -Scopes @("Policy.Read.All")
 }
 catch {
     Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
@@ -143,5 +143,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

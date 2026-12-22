@@ -90,7 +90,8 @@ try {
         $startRaw = Get-M365PropValue $issue 'startDateTime'
         $issueDate = $null
         if ($startRaw) {
-            try { $issueDate = [DateTime]$startRaw } catch { }
+            # Cozulemeyen tarih kaydi elemez; olay rapora girer.
+            try { $issueDate = [DateTime]$startRaw } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         }
         if ($issueDate -and $issueDate -lt $startDate) { continue }
 
@@ -176,5 +177,5 @@ else {
     Write-Host "No service health issues found." -ForegroundColor Green
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

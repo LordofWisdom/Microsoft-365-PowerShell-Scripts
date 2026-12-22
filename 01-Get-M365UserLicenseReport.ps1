@@ -160,7 +160,7 @@ else {
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
 Write-Host ""
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 Write-Host "`nScript completed successfully.`n" -ForegroundColor Green
 exit 0

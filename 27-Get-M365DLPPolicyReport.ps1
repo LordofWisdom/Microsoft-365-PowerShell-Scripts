@@ -83,6 +83,19 @@ function Test-M365DlpLocation {
     return (@($value).Count -gt 0)
 }
 
+# Learn (New-DlpComplianceRule): kosul PswsHashtable[] turundedir. Basit bicim @{Name=...}, gruplu bicim
+# @{operator; groups=@(@{operator; name; sensitivetypes=@(@{name=...}); labels=@(@{name=...})})}. Grup adi
+# ("Default" gibi) bilgi turu degildir; yalnizca icindeki tur ve etiket adlari alinir.
+function Get-M365DlpConditionName {
+    param($Condition)
+    foreach ($item in @($Condition | Where-Object { $null -ne $_ })) {
+        $read = { param($Key) if ($item -is [System.Collections.IDictionary]) { foreach ($k in @($item.Keys)) { if ([string]$k -eq $Key) { return $item[$k] } } } else { Get-M365PropValue $item $Key } }
+        $children = @('groups', 'sensitivetypes', 'labels' | ForEach-Object { & $read $_ } | Where-Object { $null -ne $_ })
+        if ($children.Count -gt 0) { Get-M365DlpConditionName $children }
+        else { $n = [string](& $read 'name'); if ($n) { $n } }
+    }
+}
+
 # Retrieve DLP policies
 Write-Host "Retrieving DLP policies..." -ForegroundColor Cyan
 $script:Results = @()
@@ -113,9 +126,6 @@ try {
             continue
         }
 
-        # Count by status
-        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
-
         # Get policy rules
         $policyName = [string](Get-M365PropValue $policy 'Name')
         $rulesFailed = $false
@@ -127,6 +137,10 @@ try {
         if (Test-M365DlpLocation $policy 'SharePointLocation') { $locations += "SharePoint" }
         if (Test-M365DlpLocation $policy 'OneDriveLocation') { $locations += "OneDrive" }
         if (Test-M365DlpLocation $policy 'TeamsLocation') { $locations += "Teams" }
+        if (Test-M365DlpLocation $policy 'EndpointDlpLocation') { $locations += "Endpoint" }
+        if (Test-M365DlpLocation $policy 'ThirdPartyAppDlpLocation') { $locations += "Cloud Apps" }
+        if (Test-M365DlpLocation $policy 'OnPremisesScannerDlpLocation') { $locations += "On-premises" }
+        if (Test-M365DlpLocation $policy 'PowerBIDlpLocation') { $locations += "Power BI" }
 
         $locationsStr = $locations -join ", "
 
@@ -140,15 +154,11 @@ try {
             }
         }
 
+        # Sayilar rapordaki satirlarla ayni kumeyi saysin (-Workload filtresinden sonra)
+        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
+
         # Get sensitive information types
-        $sensitiveTypes = @()
-        foreach ($rule in $policyRules) {
-            $content = @(Get-M365PropValue $rule 'ContentContainsSensitiveInformation' | Where-Object { $null -ne $_ })
-            foreach ($sensitiveInfo in $content) {
-                $typeName = Get-M365PropValue $sensitiveInfo 'Name'
-                if ($typeName) { $sensitiveTypes += $typeName }
-            }
-        }
+        $sensitiveTypes = @(foreach ($rule in $policyRules) { Get-M365DlpConditionName (Get-M365PropValue $rule 'ContentContainsSensitiveInformation') })
         $sensitiveTypesStr = ($sensitiveTypes | Select-Object -Unique) -join "; "
 
         # Parse actions
@@ -296,5 +306,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -64,10 +64,12 @@
                 $groupNames = 'Okunamadı'
             }
             else {
+                # memberOf dizin rollerini ve yönetim birimlerini de döndürür; yalnızca gruplar sayılır.
+                $memberships = @($memberships | Where-Object { [string](Get-M365GraphField $_ '@odata.type') -in @('', '#microsoft.graph.group') })
                 $groupCount = $memberships.Count
                 $names = @()
                 foreach ($m in $memberships) {
-                    $dn = Get-M365PropValue $m 'DisplayName'
+                    $dn = Get-M365GraphField $m 'displayName'
                     if ($dn) { $names += $dn }
                 }
                 $groupNames = if ($names.Count -gt 0) { $names -join "; " } else { "None" }

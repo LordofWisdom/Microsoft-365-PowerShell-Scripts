@@ -12,6 +12,7 @@ BeforeAll {
         @{ Id = '05'; Script = '05'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '05-hepsi'; Script = '05'; ArgText = '-IncludeSecurityGroups'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
         @{ Id = '69'; Script = '69'; MockEnv = @{ M365_MOCK_EDGE_CASES = '1' } }
+        @{ Id = '13'; Script = '13'; ArgText = '-IncludeGroupMemberships' }
         @{ Id = '34'; Script = '34' }
         @{ Id = '33'; Script = '33' }
         @{ Id = '53'; Script = '53' }
@@ -77,6 +78,14 @@ Describe '05, 69: grup turu groupTypes ile belirlenir' -Tag 'Contract' {
         $script:R['69'].Exit | Should -Be 0 -Because $script:R['69'].StdErr
         Row '69' 'Duyuru Listesi' | Should -Match '\|Dağıtım\|'
         Row '69' 'Proje Ekibi' | Should -Match '\|Microsoft 365\|'
+    }
+}
+
+Describe '13: konugun gruplari' -Tag 'Contract' {
+    It 'grup adini AdditionalProperties icinden okur, dizin rolunu grup saymaz' {
+        $script:R['13'].Exit | Should -Be 0 -Because $script:R['13'].StdErr
+        Text '13' | Should -Match 'Satış Ekibi'
+        Text '13' | Should -Not -Match 'Rapor Okuyucusu'
     }
 }
 

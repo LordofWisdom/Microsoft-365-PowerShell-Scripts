@@ -131,7 +131,7 @@ try {
             $auditData = $record.AuditData | ConvertFrom-Json
             
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 User = $record.UserIds
                 Operation = $record.Operations
                 FileName = Get-M365PropValue $auditData 'SourceFileName'
@@ -196,7 +196,7 @@ else {
     Write-Host "No file deletions found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

@@ -335,7 +335,7 @@ try {
 catch {
     Write-Host "Error retrieving mailboxes or rules: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Checking Mailbox Forwarding" -Completed
-    try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } catch {}
+    try { Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     Stop-M365Script -Message "Error retrieving mailboxes or rules: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
@@ -393,7 +393,7 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 Write-Host "`nScript completed successfully.`n" -ForegroundColor Green
 exit 0

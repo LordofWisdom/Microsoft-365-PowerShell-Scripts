@@ -127,12 +127,6 @@ try {
     $recordTypeMap = [ordered]@{ AntiPhish = 'ThreatIntelligence'; SafeLinks = 'ThreatIntelligenceUrl'; SafeAttachments = 'ThreatIntelligenceAtpContent' }
     $urlClickActions = @{ '2' = 'Blockpage'; '3' = 'PendingDetonationPage'; '4' = 'BlockPageOverride'; '5' = 'PendingDetonationPageOverride' }
     $sourceWorkloads = @{ '0' = 'SharePoint Online'; '1' = 'OneDrive for Business'; '2' = 'Microsoft Teams' }
-    # AuditData olay zamanlari (MessageTime, TimeOfClick) UTC ISO 8601 metindir; CreationDate ile ayni bicimde gostermek icin yerel saate cevrilir
-    $toLocalTime = {
-        param($Value)
-        $dto = [DateTimeOffset]::MinValue
-        if ([DateTimeOffset]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$dto)) { $dto.LocalDateTime } else { $Value }
-    }
     $auditUnreadable = $false
     $auditRecordCount = 0
 
@@ -150,7 +144,7 @@ try {
             try {
                 $auditData = $record.AuditData | ConvertFrom-Json
                 $row = [ordered]@{
-                    DetectionTime = $record.CreationDate; ProtectionType = $protection
+                    DetectionTime = ConvertFrom-M365ServiceTime $record.CreationDate; ProtectionType = $protection
                     RecipientAddress = $null; SenderAddress = $null; Subject = $null; ThreatType = $null
                     Action = $null; FileName = $null; URL = $null
                     DetectionMethod = Get-M365PropValue $auditData 'DetectionMethod'
@@ -167,7 +161,7 @@ try {
                         $row.Verdict = Get-M365PropValue $auditData 'Verdict'
                         $row.ClientIP = Get-M365PropValue $auditData 'SenderIp'
                         $mt = Get-M365PropValue $auditData 'MessageTime'
-                        if ($mt) { $row.DetectionTime = & $toLocalTime $mt }
+                        if ($mt) { $row.DetectionTime = ConvertFrom-M365ServiceTime $mt }
                     }
                     'SafeLinks' {
                         $row.RecipientAddress = Get-M365PropValue $auditData 'UserId'
@@ -176,7 +170,7 @@ try {
                         $row.Action = if ($urlClickActions.ContainsKey($act)) { $urlClickActions[$act] } else { $act }
                         $row.ClientIP = Get-M365PropValue $auditData 'UserIp'
                         $toc = Get-M365PropValue $auditData 'TimeOfClick'
-                        if ($toc) { $row.DetectionTime = & $toLocalTime $toc }
+                        if ($toc) { $row.DetectionTime = ConvertFrom-M365ServiceTime $toc }
                     }
                     'SafeAttachments' {
                         $row.RecipientAddress = Get-M365PropValue $auditData 'LastModifiedBy'
@@ -348,5 +342,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -173,7 +173,7 @@ try {
 
             $params = Get-M365PropValue $auditData 'Parameters'
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
                 Workload = Get-M365PropValue $auditData 'Workload'
@@ -240,5 +240,5 @@ else {
     Write-Host "No admin activities found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

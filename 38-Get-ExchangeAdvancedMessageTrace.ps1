@@ -113,7 +113,7 @@ try {
 }
 
 # Get-MessageTraceV2 (Learn): son 90 gun; sorgu basina en fazla 10 gun ve 5000 sonuc; sayfalama
-# yok, devam sorgusu son kaydin RecipientAddress ve Received degerleriyle
+# yok (cikti zamanlari UTC'dir; sorgu da UTC ile gonderilir), devam sorgusu son kaydin RecipientAddress ve Received degerleriyle
 # (-StartingRecipientAddress, -EndDate). Eski Get-MessageTrace kullanimdan kalkiyor.
 # >10 gun icin onceden Start-HistoricalSearch cagriliyordu: kiracida is OLUSTURAN bir islem;
 # kaldirildi, aralik 10 gunluk pencerelere bolunuyor.
@@ -149,8 +149,8 @@ try {
         if ($windowStart -lt $StartDate) { $windowStart = $StartDate }
 
         $traceParams = @{
-            StartDate = $windowStart
-            EndDate = $windowEnd
+            StartDate = $windowStart.ToUniversalTime()
+            EndDate = $windowEnd.ToUniversalTime()
             ResultSize = $traceResultSize
         }
         if ($SenderAddress) { $traceParams['SenderAddress'] = $SenderAddress }
@@ -169,7 +169,7 @@ try {
             if ($batch.Count -lt $traceResultSize) { break }
             # Devam sorgusu: son kaydin alicisi ve alinma zamani (Learn)
             $lastMsg = $batch[$batch.Count - 1]
-            $traceParams['EndDate'] = [datetime](Get-M365PropValue $lastMsg 'Received')
+            $traceParams['EndDate'] = (ConvertFrom-M365ServiceTime (Get-M365PropValue $lastMsg 'Received')).ToUniversalTime()
             $traceParams['StartingRecipientAddress'] = [string](Get-M365PropValue $lastMsg 'RecipientAddress')
             Write-Progress -Activity "Message trace" -Status "$($traceList.Count) records ($queryCount queries)" -PercentComplete -1
         }
@@ -184,7 +184,7 @@ try {
     Write-Host "Found $($traceList.Count) message(s) in $queryCount quer$(if ($queryCount -eq 1) { 'y' } else { 'ies' }). Processing...`n" -ForegroundColor Green
     $script:Results = foreach ($msg in $traceList) {
         [PSCustomObject]@{
-            Received = Get-M365PropValue $msg 'Received'
+            Received = ConvertFrom-M365ServiceTime (Get-M365PropValue $msg 'Received')
             SenderAddress = Get-M365PropValue $msg 'SenderAddress'
             RecipientAddress = Get-M365PropValue $msg 'RecipientAddress'
             Subject = Get-M365PropValue $msg 'Subject'
@@ -237,7 +237,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "No messages found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date

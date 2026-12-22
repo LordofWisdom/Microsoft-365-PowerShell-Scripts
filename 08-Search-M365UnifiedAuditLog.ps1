@@ -179,7 +179,7 @@ try {
             $auditInfo = $record.AuditData | ConvertFrom-Json
 
             $obj = [PSCustomObject]@{
-                CreationDate = $record.CreationDate
+                CreationDate = ConvertFrom-M365ServiceTime $record.CreationDate
                 UserIds = $record.UserIds
                 Operations = $record.Operations
                 RecordType = $record.RecordType
@@ -274,5 +274,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

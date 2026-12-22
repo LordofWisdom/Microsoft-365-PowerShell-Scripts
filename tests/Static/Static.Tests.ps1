@@ -38,6 +38,9 @@ Describe 'Rapor scripti deseni' -Tag 'Static' {
         $text | Should -Match '\[CmdletBinding\('
         $text | Should -Match 'Set-StrictMode\s+-Version'
     }
+    It '<Name> son cagrisi Close-M365Session -FailIfUnread' -ForEach @($script:ReportScripts | Where-Object { $_.Name -notmatch '^(00|58)-' }) {
+        [System.IO.File]::ReadAllText($Path) | Should -Match '(?m)^Close-M365Session -Disconnect:\$Disconnect -FailIfUnread\r?$'
+    }
     It '<Name> var olmayan Get-MgRiskySignIn cmdlet''ini cagirmaz' -ForEach $script:ReportCode {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$tokens, [ref]$errors)

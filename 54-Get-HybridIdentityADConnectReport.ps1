@@ -130,5 +130,5 @@ else {
     Write-Host "No objects match the selected criteria (use -DaysBack to widen the window)." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

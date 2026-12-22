@@ -80,7 +80,7 @@ if ($StartDate -gt $EndDate) {
 # Connect (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Policy.Read.All")
+    $null = Connect-M365GraphService -Scopes @("AuditLog.Read.All", "Policy.Read.All")
 }
 catch {
     Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
@@ -151,5 +151,5 @@ else {
     Write-Host "No sign-in logs found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

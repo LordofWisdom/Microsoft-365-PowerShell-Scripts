@@ -14,6 +14,10 @@ BeforeAll {
         @{ Id = '37'; Script = '37' }
         @{ Id = '39'; Script = '39'; ArgText = '-ShowJournalingRules' }
         @{ Id = '61'; Script = '61' }
+        @{ Id = '44'; Script = '44'; ArgText = '-IncludeAssignments' }
+        @{ Id = '39-unread'; Script = '39'; ArgText = '-ShowJournalingRules'; MockEnv = @{ M365_MOCK_ITEM_READ_FAIL = 'Get-JournalRule' } }
+        @{ Id = '27'; Script = '27' }
+        @{ Id = '48'; Script = '48' }
         @{ Id = '26'; Script = '26'; ArgText = '-RecipientAddress yok@contoso.com' }
     )
     function script:Get-Text([string]$Id) { [System.Net.WebUtility]::HtmlDecode($script:R[$Id].Html) }
@@ -21,7 +25,7 @@ BeforeAll {
 }
 
 Describe 'Exchange ve Purview nesneleri' -Tag 'Contract' {
-    It '<_> rapor uretir' -ForEach '16', '17', '17-phish', '35', '35-spo', '36', '37', '39', '61', '26' {
+    It '<_> rapor uretir' -ForEach '16', '17', '17-phish', '35', '35-spo', '36', '37', '39', '61', '26', '27', '48' {
         $script:R[$_].Exit | Should -Be 0 -Because $script:R[$_].StdErr
         Get-Text $_ | Should -Not -Match 'Okunamayan kaynak'
     }
@@ -60,6 +64,24 @@ Describe 'Exchange ve Purview nesneleri' -Tag 'Contract' {
         Get-Row $_ 'Default SafeAttachments' | Should -Match '>Disabled<'
         Get-Text $_ | Should -Match 'Varsayılan \(başka ilkenin'
         Get-Text $_ | Should -Not -Match 'Policy Active'
+    }
+    It '27: hassas bilgi turleri hashtable ve gruplu bicimden okunur; Endpoint konumu gorunur' {
+        Get-Row '27' 'Müşteri Verisi Koruması' | Should -Match 'Kredi Kartı Numarası; Türkiye Kimlik Numarası'
+        $row = Get-Row '27' 'Test DLP'
+        $row | Should -Match '>Hassas Bilgi<'
+        $row | Should -Match 'Teams, Endpoint'
+    }
+    It '48: atanan ve engellenen segmentler Learn alan adlarindan okunur' {
+        Get-Row '48' 'Satış - Araştırma' | Should -Match '>Satış</td>\s*<td[^>]*>Araştırma<'
+    }
+    It 'okunamayan veri yuzunden rapor cikmazsa script 1 ile biter (39)' {
+        $script:R['39-unread'].Exit | Should -Be 1
+        $script:R['39-unread'].Html | Should -BeNullOrEmpty
+    }
+    It '44: profil turu ve atama hedefi SDK nesnesinin AdditionalProperties sozlugunden okunur' {
+        Get-Text '44' | Should -Not -Match '>unknown<'
+        Get-Text '44' | Should -Match '>allDevicesAssignmentTarget<'
+        Get-Text '44' | Should -Match '>grp-mobil<'
     }
     It '61: Safe Links etkinligi ve RejectDirectSend dogru kaynaktan okunur' {
         Get-Row '61' 'Default SafeLinks' | Should -Match '>Evet<'
