@@ -1,6 +1,6 @@
 ﻿@{
     RootModule           = 'M365Reports.psm1'
-    ModuleVersion        = '0.7.0'
+    ModuleVersion        = '0.2.0'
     GUID                 = '988d6df8-a91e-4df8-801c-04195d29dd5d'
     Author               = 'LordofWisdom'
     Copyright            = '(c) 2026 Ryan Adams; (c) 2026 Mustafa Gültekin (değişiklik ve eklemeler). MIT License.'
@@ -44,7 +44,7 @@
 
     PrivateData          = @{
         PSData = @{
-            Prerelease = 'preview'
+            Prerelease = 'alpha'
             Tags       = @('Microsoft365', 'EntraID', 'Reporting')
             LicenseUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/blob/main/LICENSE'
             ProjectUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts'

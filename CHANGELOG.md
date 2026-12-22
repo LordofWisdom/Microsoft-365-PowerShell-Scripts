@@ -4,6 +4,20 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+## [0.2.0-alpha] — 2026-12-22
+
+`v0.1.0-alpha` sonrasındaki bütün değişiklikler. Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.
+
+### Yükseltmeden önce
+- Scriptleri kopyalayarak kullananlar `_Common` ile birlikte `src` klasörünü de almalı.
+- Eksik modül otomatik kurulmaz; önce `00-Install-M365Modules.ps1` çalıştırılmalı.
+- Veri okunamadığı için rapor oluşmazsa script 1 ile çıkar.
+- Saatler yerel saattir. Okunamayan sayı 0 yerine boş hücredir. Bazı raporlarda sütunlar değişti veya kaldırıldı (ör. 18, 28, 29, 30, 43, 49, 62, 63, 64).
+- Raporlar scripti çalıştıran hesabın Masaüstüne yazılır; başka oturumdaki kullanıcıya yazmak açık tercih ister.
+- Kayıtlı klasör ve NAS yolu bir kez yeniden seçilmeli.
+- 10 yalnızca app-only oturumla, 55 yalnızca `-Experimental` ile çalışır.
+- Bazı scriptlerin Graph izinleri değişti; yönetici onayı yeniden istenebilir (`docs/permissions.md`).
+
 ### Bağımsız proje
 - README projeyi fork yerine Ryan Adams'ın projesinden türetilmiş bağımsız bir proje olarak tanımlar. MIT lisansı ve özgün telif bildirimi değişmedi.
 
@@ -158,16 +172,16 @@ MicrosoftTeams 8.1.0 türlerine ve Learn'e göre düzeltildi. Canlı kiracıda d
 - 74 scriptte ortak katman yüklendikten sonraki 222 `Write-Host ... ; exit 1` bloğu `Stop-M365Script` çağrısına çevrildi. Çıkış kodları ve ekran çıktısı değişmedi (74 scriptin taraması önceki sürümle aynı).
 - 11, 12, 75'e ön sürüm etiketi eklendi; 05, 08, 14, 15, 16, 17 ve 38'deki kalan "Production-ready" ifadeleri kaldırıldı.
 
-## [0.2.0] — Faz 1 (yerel dal, etiketlenmedi)
+### İlk düzeltmeler (Faz 1)
 
-### Düzeltilenler
+#### Düzeltilenler
 - **12:** Graph SDK'da bulunmayan `Get-MgRiskySignIn` yerine `Get-MgAuditLogSignIn` (v1.0, yalnızca `AuditLog.Read.All`). Entra ID P2 yoksa açık hata.
 - **10:** callRecords yalnızca app-only oturumda çalışır; delegated oturumda açık hata. v1.0 ve 30 günlük saklama sınırı.
 - **03:** Alan adı tam eşleşmeyle ve `Get-AcceptedDomain` ile karşılaştırılıyor. Posta kişisi ve `[EX:]` hedefleri çözülüyor. Okunamayan kurallar `Unknown`.
 - **Ortak katman:** Varsayılan çıktı hedefi scripti çalıştıran hesap. Oturumdaki kullanıcıya yazmak yalnızca açık tercihle (`M365_DELIVER_TO_INTERACTIVE_USER=1` veya menü).
 - **11:** `[CmdletBinding()]` ve `Set-StrictMode` eklendi.
 
-### Değişenler
+#### Değişenler
 - **55:** Doğrulanamayan uç nokta nedeniyle varsayılan olarak devre dışı; `-Experimental` ile çalışır.
 - **56:** Kişi bazlı iyilik / tükenmişlik tahminleri kaldırıldı (KVKK/GDPR). `-IncludeWellbeingMetrics` yalnızca uyarı verir.
 - Script başlıklarındaki "Version 2.0 - Production Ready" ifadesi ön sürüm etiketiyle değiştirildi.

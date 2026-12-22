@@ -286,7 +286,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 └── LICENSE
 ```
 
-**Modül olarak kullanım (ön sürüm).** Raporlar adım adım `src/M365Reports` modülüne taşınıyor; şu an yalnızca 13 ve 12 taşındı. Numaralı scriptler aynı parametrelerle çalışmaya devam eder. Fonksiyonlar dosya yazmak yerine nesne döndürür: `Rows` (satırlar), `Summary` (sayılar), `Notes` ve `ReadErrors` (okunamayan kaynaklar; boş değilse `Rows` eksiktir).
+**Modül olarak kullanım (ön sürüm).** Raporlar adım adım `src/M365Reports` modülüne taşınıyor; şu an 21 Entra raporu taşındı. Numaralı scriptler aynı parametrelerle çalışmaya devam eder. Fonksiyonlar dosya yazmak yerine nesne döndürür: `Rows` (satırlar), `Summary` (sayılar), `Notes` ve `ReadErrors` (okunamayan kaynaklar; boş değilse `Rows` eksiktir).
 
 ```powershell
 Import-Module .\src\M365Reports\M365Reports.psd1
