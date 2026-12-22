@@ -270,6 +270,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 ├── src/M365Reports/            # PowerShell modülü (ön sürüm)
 │   ├── M365Reports.psd1  .psm1
 │   ├── requirements.psd1       # Gerekli modüller ve sabit sürümleri
+│   ├── reports.json            # Rapor kataloğu: script, fonksiyon, modül, izin
 │   ├── Core/                   # Bağlantı, okuma, HTML/XLSX üretimi
 │   └── Collectors/             # Nesne döndüren veri toplama fonksiyonları
 ├── tests/                      # Pester 5.5+ testleri (gerçek kiracıya bağlanmaz)
@@ -294,6 +295,8 @@ Connect-M365GraphService -Scopes 'User.Read.All','AuditLog.Read.All','Directory.
 $konuklar = Get-M365GuestUser -InactiveDays 180 -InactiveOnly
 $konuklar.Rows | Select-Object UserPrincipalName, DaysSinceSignIn
 ```
+
+Hangi raporun hangi fonksiyonu, bağlantı komutunu, modülü ve Graph iznini kullandığı [reports.json](src/M365Reports/reports.json) dosyasındadır. Modül ve izin listeleri, yalnızca isteğe bağlı anahtarların gerektirdiklerini de içerir.
 
 `_Common/dev` altındaki araçlar geliştirme içindir: `mocks.ps1` sahte Graph/Exchange cmdlet'lerini tanımlar, `parse-check.ps1` tüm scriptlerin sözdizimini denetler, `smoke-test.ps1` ortak katmanı sınar. Üretim kullanımı için gerekli değildirler.
 

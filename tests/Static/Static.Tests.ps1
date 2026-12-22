@@ -605,3 +605,77 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
         @($calls | Where-Object { $_ -match '^(Stop-M365Script|Assert-M365|Read-Host$|Connect-|Disconnect-|Close-M365|Export-)' }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Rapor katalogu (Faz 6.8)' -Tag 'Static' {
+    BeforeAll {
+        $script:CatRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+        $script:CatFile = Join-Path $script:CatRoot 'src\M365Reports\reports.json'
+        # PS 5.1'de ConvertFrom-Json diziyi tek nesne olarak verir; once degiskene alinir.
+        $parsed = [IO.File]::ReadAllText($script:CatFile) | ConvertFrom-Json
+        $script:Catalog = @($parsed)
+        $script:CatById = @{}
+        foreach ($r in $script:Catalog) { $script:CatById[$r.Id] = $r }
+        $script:CatScripts = @(Get-ChildItem -LiteralPath $script:CatRoot -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d-' -and $_.Name -notlike '00-*' } | Sort-Object Name)
+        $script:CatCollectors = @{}
+        foreach ($f in Get-ChildItem -LiteralPath (Join-Path $script:CatRoot 'src\M365Reports\Collectors') -Recurse -File -Filter '*.ps1') { $script:CatCollectors[$f.BaseName] = $f.Directory.Name }
+        # Script numarasi -> AST'ten okunan baglanti komutlari, moduller, cagrilan collector ve rapor basligi
+        $script:CatActual = @{}
+        foreach ($f in $script:CatScripts) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+            $cmds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+            $names = @($cmds | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
+            $src = @($cmds | Where-Object { $_.GetCommandName() -eq 'Assert-M365Modules' })
+            $src += @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$requiredModules' }, $true))
+            $title = $null
+            foreach ($c in @($cmds | Where-Object { $_.GetCommandName() -eq 'Export-M365Report' })) {
+                $els = @($c.CommandElements)
+                for ($i = 1; $i -lt $els.Count - 1; $i++) { if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -eq 'Title') { $title = $els[$i + 1].Value } }
+            }
+            $script:CatActual[$f.Name.Substring(0, 2)] = [pscustomobject]@{
+                Title = $title
+                Function = @($names | Where-Object { $script:CatCollectors.ContainsKey($_) } | Sort-Object -Unique)
+                Connect = @($names | Where-Object { $_ -match '^Connect-(M365|MicrosoftTeams$)' } | Sort-Object -Unique)
+                Modules = @($src | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.StringConstantType -ne 'BareWord' }, $true) } | ForEach-Object { $_.Value } | Sort-Object -Unique)
+            }
+        }
+        $script:CatDocScopes = @{}
+        foreach ($line in [IO.File]::ReadAllLines((Join-Path $script:CatRoot 'docs\permissions.md'))) {
+            if ($line -notmatch '^\|\s*(\d\d(?:,\s*\d\d)*)\s*\|([^|]*)\|') { continue }
+            $ids = $Matches[1] -split ',\s*'
+            $scopes = @([regex]::Matches($Matches[2], '`([^`]+)`') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+            foreach ($id in $ids) { $script:CatDocScopes[$id] = $scopes }
+        }
+    }
+    It 'her rapor scripti katalogda bir kez ve dosya adiyla yer alir' {
+        @($script:Catalog | ForEach-Object { $_.Script }) | Should -Be @($script:CatScripts | ForEach-Object { $_.Name })
+        @($script:Catalog | Where-Object { $_.Id -ne $_.Script.Substring(0, 2) }) | Should -BeNullOrEmpty
+    }
+    It 'baslik, baglanti komutu ve moduller scriptle aynidir' {
+        $diff = foreach ($r in $script:Catalog) {
+            $a = $script:CatActual[$r.Id]
+            if ($r.Title -cne $a.Title) { "$($r.Id) Title" }
+            if ((@($r.Connect) -join ',') -ne ($a.Connect -join ',')) { "$($r.Id) Connect: $($a.Connect -join ',')" }
+            if ((@($r.Modules) -join ',') -ne ($a.Modules -join ',')) { "$($r.Id) Modules: $($a.Modules -join ',')" }
+        }
+        @($diff) | Should -BeNullOrEmpty
+    }
+    It 'fonksiyon ve hizmet modulle aynidir; fonksiyonu olmayan tek rapor 55''tir' {
+        $diff = foreach ($r in $script:Catalog) {
+            $a = $script:CatActual[$r.Id]
+            if (([string]$r.Function) -ne ($a.Function -join ',')) { "$($r.Id) Function: $($a.Function -join ',')" }
+            elseif ($r.Function -and $r.Service -ne $script:CatCollectors[$r.Function]) { "$($r.Id) Service" }
+        }
+        @($diff) | Should -BeNullOrEmpty
+        @($script:Catalog | Where-Object { -not $_.Function } | ForEach-Object { $_.Id }) | Should -Be @('55')
+        @($script:Catalog | Where-Object { $_.Function } | ForEach-Object { $_.Function } | Sort-Object) | Should -Be @($script:CatCollectors.Keys | Sort-Object)
+    }
+    It 'Graph izinleri docs\permissions.md ile, moduller requirements.psd1 ile aynidir' {
+        $diff = foreach ($r in $script:Catalog) {
+            $doc = @(if ($script:CatDocScopes.ContainsKey($r.Id)) { $script:CatDocScopes[$r.Id] })
+            if ((@($r.GraphScopes) -join ',') -ne ($doc -join ',')) { "$($r.Id) katalog=[$(@($r.GraphScopes) -join ',')] belge=[$($doc -join ',')]" }
+        }
+        @($diff) | Should -BeNullOrEmpty
+        $pins = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:CatRoot 'src\M365Reports\requirements.psd1')).Modules
+        @($script:Catalog | ForEach-Object { $_.Modules } | Sort-Object -Unique) | Should -Be @($pins.Keys | Sort-Object)
+    }
+}
