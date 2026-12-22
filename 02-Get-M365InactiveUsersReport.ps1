@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 2-Get-M365InactiveUsersReport.ps1
 Description: Identifies inactive Microsoft 365 users based on last sign-in activity
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -25,7 +25,7 @@ REQUIREMENTS:
 • Microsoft.Graph.Identity.DirectoryManagement module
 • User.Read.All permission
 • AuditLog.Read.All permission
-• Directory.Read.All permission
+• LicenseAssignment.Read.All permission
 
 ====================================================================================
 #>
@@ -69,14 +69,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
-$script:Results = @()
-$script:SkuLookup = @{}
-$script:InactiveCount = 0
-$script:NeverSignedInCount = 0
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Inactive Users Report Generator" -ForegroundColor Green
-Write-Host "Version 2.0 - Production Ready" -ForegroundColor White
+Write-Host "Pre-release (v0.x) - see README: Bilinen sorunlar" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
 # Module validation (eksikse otomatik kurulur)
@@ -85,8 +81,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Users", "Microsoft.Graph.Reports", "Microsoft.Graph.Identity.DirectoryManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host ""
@@ -94,187 +89,42 @@ Write-Host ""
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "Directory.Read.All")
+    $context = Connect-M365GraphService -Scopes @("User.Read.All", "AuditLog.Read.All", "LicenseAssignment.Read.All")
     Write-Host "Tenant ID: $($context.TenantId)" -ForegroundColor White
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
-
-# Calculate threshold date
-$thresholdDate = (Get-Date).AddDays(-$InactiveDays)
-Write-Host "Identifying users inactive since: $($thresholdDate.ToString('yyyy-MM-dd'))" -ForegroundColor Cyan
-Write-Host "Threshold: $InactiveDays days`n" -ForegroundColor Cyan
-
-# Retrieve all SKUs ONCE (critical: no API calls in loops)
-Write-Host "Retrieving organization license SKUs..." -ForegroundColor Cyan
 
 try {
-    $subscribedSkus = Get-MgSubscribedSku -All -ErrorAction Stop
-    Write-Host "Retrieved $($subscribedSkus.Count) license SKU(s)." -ForegroundColor Green
-    
-    # Create hashtable for FAST lookups
-    foreach ($sku in $subscribedSkus) {
-        $script:SkuLookup[$sku.SkuId] = $sku
-    }
-    
-    Write-Host "SKU lookup table created for optimized processing.`n" -ForegroundColor Green
-}
-catch {
-    Write-Host "Error retrieving license SKUs: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "Continuing without license information..." -ForegroundColor Yellow
-}
-
-# Build user filter
-$filter = "accountEnabled eq true"
-if ($Department) {
-    $filter += " and department eq '$Department'"
-}
-if ($LicensedOnly) {
-    $filter += " and assignedLicenses/`$count ne 0"
-}
-
-# Retrieve users
-Write-Host "Retrieving user accounts..." -ForegroundColor Cyan
-
-try {
-    $properties = @(
-        "DisplayName",
-        "UserPrincipalName", 
-        "AccountEnabled",
-        "SignInActivity",
-        "CreatedDateTime",
-        "AssignedLicenses",
-        "Department",
-        "JobTitle",
-        "OfficeLocation",
-        "Mail"
-    )
-    
-    $users = Get-MgUser -Filter $filter `
-        -ConsistencyLevel eventual `
-        -CountVariable userCount `
-        -All `
-        -Property $properties `
-        -ErrorAction Stop
-    
-    Write-Host "Retrieved $(@($users).Count) user account(s)." -ForegroundColor Green
-    Write-Host "Analyzing activity...`n" -ForegroundColor Cyan
-    
-    $progressCounter = 0
-    
-    foreach ($user in $users) {
-        $progressCounter++
-        Write-Progress -Activity "Analyzing User Activity" `
-            -Status "User $progressCounter of $(@($users).Count): $($user.UserPrincipalName)" `
-            -PercentComplete (($progressCounter / @($users).Count) * 100)
-        
-        $lastSignIn = $null
-        $lastNonInteractiveSignIn = $null
-        $daysSinceSignIn = $null
-        $status = "Active"
-        $mostRecentSignIn = $null
-        
-        if ($user.SignInActivity) {
-            $lastSignIn = $user.SignInActivity.LastSignInDateTime
-            $lastNonInteractiveSignIn = $user.SignInActivity.LastNonInteractiveSignInDateTime
-            
-            # Determine most recent sign-in
-            if ($lastSignIn -and $lastNonInteractiveSignIn) {
-                $mostRecentSignIn = if ($lastSignIn -gt $lastNonInteractiveSignIn) { $lastSignIn } else { $lastNonInteractiveSignIn }
-            }
-            elseif ($lastSignIn) {
-                $mostRecentSignIn = $lastSignIn
-            }
-            elseif ($lastNonInteractiveSignIn) {
-                $mostRecentSignIn = $lastNonInteractiveSignIn
-            }
-            
-            if ($mostRecentSignIn) {
-                $daysSinceSignIn = (New-TimeSpan -Start $mostRecentSignIn -End (Get-Date)).Days
-                
-                if ($mostRecentSignIn -lt $thresholdDate) {
-                    $status = "Inactive"
-                    $script:InactiveCount++
-                }
-            }
-            else {
-                $status = "Never Signed In"
-                $script:NeverSignedInCount++
-                $daysSinceSignIn = (New-TimeSpan -Start $user.CreatedDateTime -End (Get-Date)).Days
-            }
-        }
-        else {
-            $status = "Never Signed In"
-            $script:NeverSignedInCount++
-            if ($user.CreatedDateTime) {
-                $daysSinceSignIn = (New-TimeSpan -Start $user.CreatedDateTime -End (Get-Date)).Days
-            }
-        }
-        
-        # Filter based on status
-        if ($status -eq "Inactive" -or ($status -eq "Never Signed In" -and $IncludeNeverSignedIn)) {
-            $licenseCount = if ($user.AssignedLicenses) { $user.AssignedLicenses.Count } else { 0 }
-            $licenseNames = @()
-            
-            # Use hashtable lookup (FAST - no API call)
-            if ($licenseCount -gt 0 -and $script:SkuLookup.Count -gt 0) {
-                foreach ($license in $user.AssignedLicenses) {
-                    if ($script:SkuLookup.ContainsKey($license.SkuId)) {
-                        $licenseNames += $script:SkuLookup[$license.SkuId].SkuPartNumber
-                    }
-                }
-            }
-            
-            $obj = [PSCustomObject]@{
-                DisplayName = $user.DisplayName
-                UserPrincipalName = $user.UserPrincipalName
-                Mail = $user.Mail
-                Department = $user.Department
-                JobTitle = $user.JobTitle
-                OfficeLocation = $user.OfficeLocation
-                Status = $status
-                LastInteractiveSignIn = if ($lastSignIn) { $lastSignIn.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
-                LastNonInteractiveSignIn = if ($lastNonInteractiveSignIn) { $lastNonInteractiveSignIn.ToString('yyyy-MM-dd HH:mm:ss') } else { "Never" }
-                DaysSinceLastActivity = $daysSinceSignIn
-                AccountCreated = if ($user.CreatedDateTime) { $user.CreatedDateTime.ToString('yyyy-MM-dd') } else { "Unknown" }
-                LicenseCount = $licenseCount
-                AssignedLicenses = if ($licenseNames.Count -gt 0) { $licenseNames -join "; " } else { "None" }
-                ReportDate = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
-            }
-            
-            $script:Results += $obj
-        }
-    }
-    
-    Write-Progress -Activity "Analyzing User Activity" -Completed
-    
-    Write-Host "`nAnalysis completed successfully." -ForegroundColor Green
+    $report = Get-M365InactiveUser -InactiveDays $InactiveDays -Department $Department -LicensedOnly:$LicensedOnly -IncludeNeverSignedIn:$IncludeNeverSignedIn
 }
 catch {
     Write-Host "Error retrieving or analyzing users: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Analyzing User Activity" -Completed
     # oturum acik birakilir (hata olsa da tekrar giris gerekmesin)
-    exit 1
+    Stop-M365Script -Message "Error retrieving or analyzing users: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-# Export and display results
-if ($script:Results.Count -gt 0) {
+$inactiveCount = $report.Summary.InactiveCount
+$neverSignedInCount = $report.Summary.NeverSignedInCount
+$licensedInactive = $report.Summary.LicensedInactive
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Inactive User Analysis Summary:" -ForegroundColor Green
-    Write-Host "  Total Inactive Users: $script:InactiveCount" -ForegroundColor White
-    Write-Host "  Users Never Signed In: $script:NeverSignedInCount" -ForegroundColor White
-    Write-Host "  Licensed Inactive Users: $(@($script:Results | Where-Object { $_.LicenseCount -gt 0 }).Count)" -ForegroundColor Yellow
-    Write-Host "  Total Results Exported: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Inactive Users: $InactiveCount" -ForegroundColor White
+    Write-Host "  Users Never Signed In: $NeverSignedInCount" -ForegroundColor White
+    Write-Host "  Licensed Inactive Users: $(@($report.Rows | Where-Object { $_.LicenseCount -gt 0 }).Count)" -ForegroundColor Yellow
+    Write-Host "  Total Results Exported: $($report.Rows.Count)" -ForegroundColor White
     
     
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     
     # Display sample results
     Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $script:Results | Select-Object -First 10 | 
+    $report.Rows | Select-Object -First 10 | 
         Format-Table DisplayName, UserPrincipalName, Status, DaysSinceLastActivity, LicenseCount -AutoSize
     
     $inactiveCols = @(
@@ -291,21 +141,18 @@ if ($script:Results.Count -gt 0) {
         @{ Name = 'LicenseCount';             Label = 'Lisans sayısı' },
         @{ Name = 'AssignedLicenses';         Label = 'Atanmış lisanslar' }
     )
-    $licensedInactive = @($script:Results | Where-Object { $_.LicenseCount -gt 0 }).Count
     $inactiveSummary = @(
-        @{ Label = "Pasif kullanıcı ($InactiveDays gün+)"; Value = $script:InactiveCount; Tone = $(if ($script:InactiveCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label = 'Hiç giriş yapmamış';        Value = $script:NeverSignedInCount },
+        @{ Label = "Pasif kullanıcı ($InactiveDays gün+)"; Value = $InactiveCount; Tone = $(if ($InactiveCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label = 'Hiç giriş yapmamış';        Value = $NeverSignedInCount },
         @{ Label = 'Lisanslı pasif kullanıcı'; Value = $licensedInactive; Tone = $(if ($licensedInactive -gt 0) { 'bad' } else { 'ok' }) },
-        @{ Label = 'Rapordaki kayıt';           Value = $script:Results.Count }
+        @{ Label = 'Rapordaki kayıt';           Value = $report.Rows.Count }
     )
-    $inactiveNotes = @()
-    if ($licensedInactive -gt 0) { $inactiveNotes += "Lisanslı $licensedInactive pasif hesap var; lisanslar geri alınarak maliyet azaltılabilir." }
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Pasif Kullanıcı Raporu' `
         -Subtitle "Son $InactiveDays gündür oturum açmayan hesaplar" `
         -BaseName 'M365_Pasif_Kullanicilar' `
-        -Columns $inactiveCols -Summary $inactiveSummary -Notes $inactiveNotes `
+        -Columns $inactiveCols -Summary $inactiveSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ Status = @{ 'Inactive' = 'warn'; 'Never Signed In' = 'bad'; 'Active' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
@@ -315,7 +162,7 @@ else {
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
 Write-Host ""
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 Write-Host "`nScript completed successfully.`n" -ForegroundColor Green
 exit 0

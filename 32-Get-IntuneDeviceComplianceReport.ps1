@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 32-Get-IntuneDeviceComplianceReport.ps1
 Description: Intune device compliance status and policy adherence report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -30,6 +30,7 @@ param(
     [switch]$NonCompliantOnly,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -63,19 +64,17 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect
 Write-Host "Connecting to Microsoft Graph (Intune)..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All','Directory.Read.All')
+    $null = Connect-M365GraphService -Scopes @('DeviceManagementManagedDevices.Read.All')
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve devices
@@ -92,7 +91,6 @@ try {
     Write-Host "Found $deviceTotal device(s). Checking compliance...`n" -ForegroundColor Green
 
     $progressCounter = 0
-    $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 
     foreach ($device in $devices) {
         $progressCounter++
@@ -101,7 +99,8 @@ try {
         }
 
         $deviceCompliance = [string](Get-M365PropValue $device 'ComplianceState')
-        $deviceOS = [string](Get-M365PropValue $device 'OperatingSystem')
+        # Ad -DeviceOS parametresiyle ayni olmamali: degisken adlari buyuk/kucuk harf duyarsizdir.
+        $osName = [string](Get-M365PropValue $device 'OperatingSystem')
 
         # Count by compliance state
         switch ($deviceCompliance) {
@@ -120,23 +119,23 @@ try {
         if ($NonCompliantOnly -and $deviceCompliance -eq "compliant") { continue }
 
         # Filter by OS
-        if ($DeviceOS -ne "All" -and $deviceOS -ne $DeviceOS) { continue }
+        if ($DeviceOS -ne "All" -and $osName -ne $DeviceOS) { continue }
 
         # Calculate days since last sync
-        $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
+        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
         $daysSinceSync = if ($lastSync) {
             (New-TimeSpan -Start $lastSync -End (Get-Date)).Days
         } else {
-            999
+            $null
         }
 
-        $isInactive = ($daysSinceSync -gt $InactiveDays)
+        $isInactive = ($null -eq $daysSinceSync -or $daysSinceSync -gt $InactiveDays)
 
         $obj = [PSCustomObject]@{
             DeviceName = Get-M365PropValue $device 'DeviceName'
             UserPrincipalName = Get-M365PropValue $device 'UserPrincipalName'
             ComplianceState = $deviceCompliance
-            OperatingSystem = $deviceOS
+            OperatingSystem = $osName
             OSVersion = Get-M365PropValue $device 'OsVersion'
             Model = Get-M365PropValue $device 'Model'
             Manufacturer = Get-M365PropValue $device 'Manufacturer'
@@ -158,8 +157,7 @@ try {
     Write-Progress -Activity "Processing Devices" -Completed
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export
@@ -222,5 +220,5 @@ else {
     Write-Host "No devices found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

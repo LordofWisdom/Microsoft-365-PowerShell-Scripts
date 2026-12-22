@@ -1,8 +1,8 @@
 ﻿<#
 ====================================================================================
 Script Name: 5-Get-M365GroupMembershipsReport.ps1
-Description: Production-ready M365 reporting script
-Version: 2.0 - Production Ready
+Description: M365 reporting script (pre-release)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -65,160 +65,37 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Groups", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("Group.Read.All", "GroupMember.Read.All", "User.Read.All")
+    $null = Connect-M365GraphService -Scopes @("Group.Read.All", "GroupMember.Read.All", "User.Read.All")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
-
-# Build filter
-$filter = "mailEnabled eq true and securityEnabled eq false"
-if ($IncludeSecurityGroups) {
-    $filter = $null
-}
-
-# Retrieve groups
-Write-Host "Retrieving Microsoft 365 Groups..." -ForegroundColor Cyan
-$results = @()
-$orphanedCount = 0
-$guestMemberCount = 0
 
 try {
-    if ($GroupDisplayName) {
-        $groups = Get-MgGroup -Filter "displayName eq '$GroupDisplayName'" -All
-    }
-    elseif ($filter) {
-        $groups = Get-MgGroup -Filter $filter -All
-    }
-    else {
-        $groups = Get-MgGroup -All
-    }
-    
-    Write-Host "Found $(@($groups).Count) group(s). Retrieving membership details...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($group in $groups) {
-        $progressCounter++
-        Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $(@($groups).Count): $($group.DisplayName)" -PercentComplete (($progressCounter / @($groups).Count) * 100)
-        
-        try {
-            # Get members
-            $members = Get-MgGroupMember -GroupId $group.Id -All
-            $memberCount = @($members).Count
-            
-            # Get owners
-            $owners = Get-MgGroupOwner -GroupId $group.Id -All
-            $ownerCount = @($owners).Count
-            
-            # Check for orphaned groups
-            $isOrphaned = ($ownerCount -eq 0)
-            if ($isOrphaned) {
-                $orphanedCount++
-            }
-            
-            # Skip if filters don't match
-            if ($OrphanedGroupsOnly -and -not $isOrphaned) {
-                continue
-            }
-            
-            if ($MinimumMemberCount -and $memberCount -lt $MinimumMemberCount) {
-                continue
-            }
-            
-            # Process members
-            $guestMembers = @()
-            $memberDetails = @()
-            
-            foreach ($member in $members) {
-                try {
-                    $memberUser = Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, UserType -ErrorAction SilentlyContinue
-                    
-                    if ($memberUser) {
-                        $memberDetails += "$($memberUser.DisplayName) ($($memberUser.UserPrincipalName))"
-                        
-                        if ($memberUser.UserType -eq "Guest") {
-                            $guestMembers += $memberUser.UserPrincipalName
-                            $guestMemberCount++
-                        }
-                    }
-                }
-                catch {
-                    # Member might not be a user (could be another group or service principal)
-                    $memberDetails += $member.Id
-                }
-            }
-            
-            # Skip if showing guest members only
-            if ($ShowGuestMembersOnly -and $guestMembers.Count -eq 0) {
-                continue
-            }
-            
-            # Process owners
-            $ownerDetails = @()
-            foreach ($owner in $owners) {
-                try {
-                    $ownerUser = Get-MgUser -UserId $owner.Id -Property DisplayName, UserPrincipalName -ErrorAction SilentlyContinue
-                    if ($ownerUser) {
-                        $ownerDetails += "$($ownerUser.DisplayName) ($($ownerUser.UserPrincipalName))"
-                    }
-                }
-                catch {
-                    $ownerDetails += $owner.Id
-                }
-            }
-            
-            $obj = [PSCustomObject]@{
-                GroupName = $group.DisplayName
-                GroupEmail = $group.Mail
-                GroupType = if ($group.MailEnabled -and -not $group.SecurityEnabled) { "Microsoft 365" } 
-                           elseif ($group.SecurityEnabled -and -not $group.MailEnabled) { "Security" }
-                           else { "Mail-Enabled Security" }
-                Description = $group.Description
-                MemberCount = $memberCount
-                OwnerCount = $ownerCount
-                GuestMemberCount = $guestMembers.Count
-                IsOrphaned = $isOrphaned
-                Owners = ($ownerDetails -join "; ")
-                Members = ($memberDetails -join "; ")
-                GuestMembers = ($guestMembers -join "; ")
-                CreatedDateTime = $group.CreatedDateTime
-                Visibility = $group.Visibility
-                GroupId = $group.Id
-            }
-            
-            $results += $obj
-        }
-        catch {
-            Write-Warning "Error processing group $($group.DisplayName): $_"
-        }
-    }
-    
-    Write-Progress -Activity "Processing Groups" -Completed
+    $report = Get-M365GroupMembership -GroupDisplayName $GroupDisplayName -IncludeSecurityGroups:$IncludeSecurityGroups -ShowGuestMembersOnly:$ShowGuestMembersOnly -OrphanedGroupsOnly:$OrphanedGroupsOnly -MinimumMemberCount $MinimumMemberCount
 }
 catch {
     Write-Host "Error retrieving groups: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    Close-M365Session -Disconnect:$Disconnect
+    Stop-M365Script -Message "Error retrieving groups: $_" -Quiet -ErrorRecord $_
 }
 
-# Export and display results
-if ($results.Count -gt 0) {
+$orphanedCount = $report.Summary.OrphanedCount
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Group Membership Analysis Summary:" -ForegroundColor Green
-    Write-Host "  Total Groups Analyzed: $($results.Count)" -ForegroundColor White
-    Write-Host "  Total Members Across All Groups: $(($results | Measure-Object -Property MemberCount -Sum).Sum)" -ForegroundColor White
+    Write-Host "  Total Groups Analyzed: $($report.Rows.Count)" -ForegroundColor White
+    Write-Host "  Total Members Across All Groups: $(($report.Rows | Measure-Object -Property MemberCount -Sum).Sum)" -ForegroundColor White
     Write-Host "  Groups Without Owners (Orphaned): $orphanedCount" -ForegroundColor Yellow
-    Write-Host "  Total Guest Members: $(($results | Measure-Object -Property GuestMemberCount -Sum).Sum)" -ForegroundColor White
-    Write-Host "  Average Members Per Group: $([math]::Round((($results | Measure-Object -Property MemberCount -Average).Average), 2))" -ForegroundColor White
+    Write-Host "  Total Guest Members: $(($report.Rows | Measure-Object -Property GuestMemberCount -Sum).Sum)" -ForegroundColor White
+    Write-Host "  Average Members Per Group: $([math]::Round((($report.Rows | Measure-Object -Property MemberCount -Average).Average), 2))" -ForegroundColor White
     
     if ($orphanedCount -gt 0) {
         Write-Host "WARNING: $orphanedCount group(s) without owners!" -ForegroundColor Red
@@ -239,20 +116,18 @@ if ($results.Count -gt 0) {
         @{ Name='GuestMembers'; Label='Konuk üyeler' }
     )
     $groupSummary = @(
-        @{ Label='Grup'; Value=$results.Count },
-        @{ Label='Toplam üye'; Value=([int](($results | Measure-Object -Property MemberCount -Sum).Sum)) },
+        @{ Label='Grup'; Value=$report.Rows.Count },
+        @{ Label='Toplam üye'; Value=([int](($report.Rows | Measure-Object -Property MemberCount -Sum).Sum)) },
         @{ Label='Sahipsiz grup'; Value=$orphanedCount; Tone=$(if ($orphanedCount -gt 0) { 'bad' } else { 'ok' }) },
-        @{ Label='Konuk üye'; Value=([int](($results | Measure-Object -Property GuestMemberCount -Sum).Sum)) }
+        @{ Label='Konuk üye'; Value=([int](($report.Rows | Measure-Object -Property GuestMemberCount -Sum).Sum)) }
     )
-    $groupNotes = @()
-    if ($orphanedCount -gt 0) { $groupNotes += "Sahibi olmayan $orphanedCount grup var; en az bir sahip atanmalı." }
 
-    $null = Export-M365Report -Data $results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Grup Üyelikleri Raporu' `
         -Subtitle 'Microsoft 365 grupları, üye/sahip dağılımı ve konuk erişimi' `
         -BaseName 'M365_Grup_Uyelikleri' `
-        -Columns $groupCols -Summary $groupSummary -Notes $groupNotes `
-        -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn' } } `
+        -Columns $groupCols -Summary $groupSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
+        -BadgeRules @{ IsOrphaned = @{ 'True' = 'bad'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Security' = 'ok'; 'Mail-Enabled Security' = 'warn'; 'Distribution' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
@@ -260,5 +135,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

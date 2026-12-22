@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 55-Get-ComplianceManagerAssessmentsReport.ps1
 Description: Microsoft Purview Compliance Manager compliance score report (Graph beta)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -18,14 +18,14 @@ REQUIREMENTS:
 
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: rapor değerlendirme listesi değil, tek bir uyumluluk puanı okur (geriye uyumluluk için kabul edilir)")]
     [ValidateSet("Active","Completed","All")]
     [string]$Status = "All",
 
     [Parameter(Mandatory=$false)]
     [switch]$IncludeImprovementActions,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ayrıntılı değerlendirme verisi okunmaz (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedOutput,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -35,7 +35,10 @@ param(
     [switch]$NoPrompt,
 
     [Parameter(Mandatory=$false, HelpMessage="Script sonunda Graph oturumunu kapat")]
-    [switch]$Disconnect
+    [switch]$Disconnect,
+
+    [Parameter(Mandatory=$false, HelpMessage="Dogrulanmamis beta ucunu yine de dene (desteklenmez)")]
+    [switch]$Experimental
 )
 
 Set-StrictMode -Version Latest
@@ -49,16 +52,35 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    Status         = 'Rapor değerlendirme (assessment) listesi okumaz; yalnızca genel uyumluluk puanını okur, filtrelenecek değerlendirme durumu yoktur.'
+    DetailedOutput = 'Ayrıntılı değerlendirme / kontrol verisi okunmaz; Microsoft Purview portalını kullanın.'
+})
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Purview Compliance Manager Score Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+
+# DENEYSEL / DEVRE DISI: Bu script beta '/security/complianceScore' ucunu ve
+# 'ComplianceManager.Read.All' iznini kullanir. Ikisi de Microsoft Graph PowerShell
+# SDK metadata'sinda (Find-MgGraphCommand / Find-MgGraphPermission) ve Microsoft Learn
+# belgelerinde bulunamadi. Var olmayan bir izin icin onay istememek ve yaniltici sonuc
+# uretmemek icin script varsayilan olarak calismaz. Ucun tenant'inizda calistigini
+# dogruladiysaniz -Experimental ile yine de calistirabilirsiniz.
+if (-not $Experimental) {
+    Write-Host "This report is DISABLED: the Compliance Manager score endpoint and its" -ForegroundColor Yellow
+    Write-Host "permission could not be verified in Microsoft Graph documentation or SDK metadata." -ForegroundColor Yellow
+    Write-Host "Use the Microsoft Purview portal (Compliance Manager) for the compliance score." -ForegroundColor Yellow
+    Write-Host "To try anyway (unsupported), run again with -Experimental." -ForegroundColor Gray
+    Stop-M365Script -Message "This report is DISABLED (run with -Experimental to try anyway)." -Quiet
+}
+Write-Host "WARNING: Running in -Experimental mode; endpoint and permission are unverified." -ForegroundColor Yellow
 
 try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -67,8 +89,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
@@ -109,7 +130,7 @@ try {
 catch {
     Write-Host "Error retrieving compliance score: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving compliance score: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -161,5 +182,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

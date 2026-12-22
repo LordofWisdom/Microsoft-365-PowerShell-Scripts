@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 18-Get-M365TeamsLifecycleReport.ps1
 Description: Microsoft Teams lifecycle, ownership and membership report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -19,7 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 
 param(
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ekip etkinlik verisi okunmaz (geriye uyumluluk için kabul edilir)")]
     [int]$InactiveDays = 90,
 
     [Parameter(Mandatory=$false)]
@@ -52,6 +52,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    InactiveDays = 'Bu rapor ekip etkinlik verisi (son etkinlik tarihi) okumaz; hareketsiz ekipler belirlenmez. Durum yalnızca arşiv ve sahip bilgisinden gelir.'
+})
+
 # Module validation and installation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Teams Lifecycle Report" -ForegroundColor Green
@@ -61,8 +65,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Teams
@@ -72,8 +75,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve Teams
@@ -90,7 +92,6 @@ try {
     Write-Host "Found $teamTotal team(s). Analyzing lifecycle data...`n" -ForegroundColor Green
 
     $progressCounter = 0
-    $thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 
     foreach ($team in $teams) {
         $progressCounter++
@@ -102,17 +103,23 @@ try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
 
             # Get team details
-            $teamChannels = @(Get-TeamChannel -GroupId $groupId -ErrorAction SilentlyContinue)
-            $teamUsers = @(Get-TeamUser -GroupId $groupId -ErrorAction SilentlyContinue)
+            $channelsFailed = $false
+            $usersFailed = $false
+            $teamChannels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -Failed ([ref]$channelsFailed) -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -Failed ([ref]$usersFailed) -ScriptBlock { Get-TeamUser -GroupId $groupId })
 
             $ownerCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Owner" }).Count
             $memberCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Member" }).Count
             $guestCount = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Guest" }).Count
             $totalUsers = $teamUsers.Count
 
-            # Check if orphaned
+            # Check if orphaned (uyeler okunamadiysa bilinmiyor; "sahipsiz" sayilmaz)
             $isOrphaned = ($ownerCount -eq 0)
-            if ($isOrphaned) { $orphanedCount++ }
+            if ($usersFailed) {
+                $ownerCount = $memberCount = $guestCount = $totalUsers = $null
+                $isOrphaned = 'Okunamadı'
+            }
+            elseif ($isOrphaned) { $orphanedCount++ }
 
             # Check if archived
             $isArchived = [bool](Get-M365PropValue $team 'Archived')
@@ -121,18 +128,10 @@ try {
             # Apply filters
             if ($ArchivedOnly -and -not $isArchived) { continue }
             if ($OrphanedOnly -and -not $isOrphaned) { continue }
-            if ($MinimumMembers -and $totalUsers -lt $MinimumMembers) { continue }
+            if ($MinimumMembers -and -not $usersFailed -and $totalUsers -lt $MinimumMembers) { continue }
 
             # Get channel count
-            $channelCount = $teamChannels.Count
-
-            # Calculate team age
-            $createdRaw = Get-M365PropValue $team 'CreatedDateTime'
-            $teamAgeDays = if ($createdRaw) {
-                (New-TimeSpan -Start $createdRaw -End (Get-Date)).Days
-            } else {
-                "Unknown"
-            }
+            $channelCount = if ($channelsFailed) { $null } else { $teamChannels.Count }
 
             $results += [PSCustomObject]@{
                 TeamName = Get-M365PropValue $team 'DisplayName'
@@ -145,16 +144,14 @@ try {
                 GuestCount = $guestCount
                 TotalUsers = $totalUsers
                 ChannelCount = $channelCount
-                CreatedDateTime = $createdRaw
-                TeamAgeDays = $teamAgeDays
                 MailNickName = Get-M365PropValue $team 'MailNickName'
                 Classification = Get-M365PropValue $team 'Classification'
                 GroupId = $groupId
-                Status = if ($isArchived) { "Archived" } elseif ($isOrphaned) { "Orphaned" } else { "Active" }
+                Status = if ($isArchived) { "Archived" } elseif ($usersFailed) { "Okunamadı" } elseif ($isOrphaned) { "Orphaned" } else { "Active" }
             }
         }
         catch {
-            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen ekip' -Message "$(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
 
@@ -163,14 +160,12 @@ try {
 catch {
     Write-Host "Error retrieving teams: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving teams: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
 if ($results.Count -gt 0) {
     $avgSize = [math]::Round((($results | Measure-Object -Property TotalUsers -Average).Average), 2)
-    $ageValues = @($results | Where-Object { $_.TeamAgeDays -ne 'Unknown' } | ForEach-Object { [double]$_.TeamAgeDays })
-    $avgAge = if ($ageValues.Count -gt 0) { [math]::Round(($ageValues | Measure-Object -Average).Average, 0) } else { 0 }
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Teams Lifecycle Summary:" -ForegroundColor Green
@@ -179,7 +174,6 @@ if ($results.Count -gt 0) {
     Write-Host "  Archived Teams: $archivedCount" -ForegroundColor Yellow
     Write-Host "  Orphaned Teams (No Owners): $orphanedCount" -ForegroundColor Red
     Write-Host "  Average Team Size: $avgSize users" -ForegroundColor White
-    Write-Host "  Average Team Age: $avgAge days" -ForegroundColor White
 
     if ($orphanedCount -gt 0) {
         Write-Host "`nWARNING: $orphanedCount orphaned team(s) detected without owners!" -ForegroundColor Red
@@ -196,8 +190,6 @@ if ($results.Count -gt 0) {
         @{ Name='GuestCount'; Label='Konuk sayısı' },
         @{ Name='TotalUsers'; Label='Toplam kullanıcı' },
         @{ Name='ChannelCount'; Label='Kanal sayısı' },
-        @{ Name='CreatedDateTime'; Label='Oluşturulma' },
-        @{ Name='TeamAgeDays'; Label='Ekip yaşı (gün)' },
         @{ Name='MailNickName'; Label='Posta takma adı' },
         @{ Name='Classification'; Label='Sınıflandırma' },
         @{ Name='GroupId'; Label='Grup kimliği' },
@@ -211,7 +203,7 @@ if ($results.Count -gt 0) {
     )
     $teamNotes = @(
         'Sahipsiz ekiplere en kısa sürede sahip atayın; arşivlenmiş ekipleri kullanım durumuna göre gözden geçirin.',
-        'Ekip yaşı yalnızca oluşturulma tarihi erişilebilen ekipler için hesaplanır.'
+        'Get-Team oluşturulma tarihini döndürmez; ekiplerin oluşturulma tarihi 05 (grup raporu) çıktısındadır.'
     )
 
     $null = Export-M365Report -Data $results `
@@ -227,5 +219,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

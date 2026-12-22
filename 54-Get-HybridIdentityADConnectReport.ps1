@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 54-Get-HybridIdentityADConnectReport.ps1
 Description: Entra ID Connect sync status and hybrid identity configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -25,6 +25,7 @@ param(
     [switch]$IncludeSyncDetails,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$DaysBack = 7,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -56,8 +57,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement","Microsoft.Graph.Users","Microsoft.Graph.Groups")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -66,150 +66,31 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
-}
-
-$script:Results = @()
-$syncErrorCount = 0
-$syncSuccessCount = 0
-$directorySyncEnabled = $false
-$lastDirSyncTime = $null
-
-Write-Host "Retrieving Entra ID Connect sync status..." -ForegroundColor Cyan
-
-function Get-M365SyncErrorText {
-    param($Object)
-    $errors = @(Get-M365PropValue $Object 'OnPremisesProvisioningErrors' | Where-Object { $null -ne $_ })
-    if ($errors.Count -eq 0) { return "" }
-    return (@($errors | ForEach-Object { Get-M365PropValue $_ 'ErrorDetail' }) | Where-Object { $_ }) -join "; "
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 try {
-    # Get organization details for directory sync info
-    $org = @(Get-MgOrganization -ErrorAction Stop) | Select-Object -First 1
-
-    if ($org) {
-        $syncValue = Get-M365PropValue $org 'OnPremisesSyncEnabled'
-        $directorySyncEnabled = [bool]$syncValue
-        $lastDirSyncTime = Get-M365PropValue $org 'OnPremisesLastSyncDateTime'
-
-        Write-Host "Directory Sync Enabled: $directorySyncEnabled" -ForegroundColor $(if ($directorySyncEnabled) { "Green" } else { "Yellow" })
-
-        if ($directorySyncEnabled) {
-            Write-Host "Last Sync Time: $lastDirSyncTime`n" -ForegroundColor Green
-
-            # Get on-premises synced objects
-            Write-Host "Retrieving synced objects..." -ForegroundColor Cyan
-
-            $syncedUsers = @(Get-MgUser -Filter "onPremisesSyncEnabled eq true" -All -ErrorAction SilentlyContinue)
-            $syncedGroups = @(Get-MgGroup -Filter "onPremisesSyncEnabled eq true" -All -ErrorAction SilentlyContinue)
-            $userTotal = $syncedUsers.Count
-
-            Write-Host "Found $userTotal synced users" -ForegroundColor White
-            Write-Host "Found $($syncedGroups.Count) synced groups`n" -ForegroundColor White
-
-            # Process synced users
-            $progressCounter = 0
-            $startDate = (Get-Date).AddDays(-$DaysBack)
-
-            foreach ($user in $syncedUsers) {
-                $progressCounter++
-
-                if ($progressCounter % 100 -eq 0 -and $userTotal -gt 0) {
-                    Write-Progress -Activity "Processing Synced Users" -Status "User $progressCounter of $userTotal" -PercentComplete (($progressCounter / $userTotal) * 100)
-                }
-
-                $syncErrors = Get-M365SyncErrorText -Object $user
-                $hasSyncError = -not [string]::IsNullOrWhiteSpace($syncErrors)
-
-                if ($hasSyncError) { $syncErrorCount++ } else { $syncSuccessCount++ }
-
-                if ($ErrorsOnly -and -not $hasSyncError) {
-                    continue
-                }
-
-                $lastSyncTime = Get-M365PropValue $user 'OnPremisesLastSyncDateTime'
-                if ($lastSyncTime -and $lastSyncTime -lt $startDate) {
-                    continue
-                }
-
-                $script:Results += [PSCustomObject]@{
-                    ObjectType = "User"
-                    DisplayName = Get-M365PropValue $user 'DisplayName'
-                    UserPrincipalName = Get-M365PropValue $user 'UserPrincipalName'
-                    OnPremisesSyncEnabled = Get-M365PropValue $user 'OnPremisesSyncEnabled'
-                    LastSyncDateTime = $lastSyncTime
-                    HasSyncError = $hasSyncError
-                    SyncErrors = $syncErrors
-                    OnPremisesDomainName = Get-M365PropValue $user 'OnPremisesDomainName'
-                    OnPremisesSamAccountName = Get-M365PropValue $user 'OnPremisesSamAccountName'
-                    OnPremisesDistinguishedName = Get-M365PropValue $user 'OnPremisesDistinguishedName'
-                    ImmutableId = Get-M365PropValue $user 'OnPremisesImmutableId'
-                }
-            }
-
-            Write-Progress -Activity "Processing Synced Users" -Completed
-
-            # Process synced groups if requested
-            if ($IncludeSyncDetails) {
-                Write-Host "Processing synced groups..." -ForegroundColor Cyan
-
-                foreach ($group in $syncedGroups) {
-                    $syncErrors = Get-M365SyncErrorText -Object $group
-                    $hasSyncError = -not [string]::IsNullOrWhiteSpace($syncErrors)
-                    if ($hasSyncError) { $syncErrorCount++ } else { $syncSuccessCount++ }
-
-                    if ($ErrorsOnly -and -not $hasSyncError) {
-                        continue
-                    }
-
-                    $script:Results += [PSCustomObject]@{
-                        ObjectType = "Group"
-                        DisplayName = Get-M365PropValue $group 'DisplayName'
-                        UserPrincipalName = "N/A"
-                        OnPremisesSyncEnabled = Get-M365PropValue $group 'OnPremisesSyncEnabled'
-                        LastSyncDateTime = Get-M365PropValue $group 'OnPremisesLastSyncDateTime'
-                        HasSyncError = $hasSyncError
-                        SyncErrors = $syncErrors
-                        OnPremisesDomainName = Get-M365PropValue $group 'OnPremisesDomainName'
-                        OnPremisesSamAccountName = Get-M365PropValue $group 'OnPremisesSamAccountName'
-                        OnPremisesDistinguishedName = Get-M365PropValue $group 'OnPremisesDistinguishedName'
-                        ImmutableId = Get-M365PropValue $group 'OnPremisesSecurityIdentifier'
-                    }
-                }
-            }
-        }
-        else {
-            Write-Host "Directory synchronization is not enabled for this tenant.`n" -ForegroundColor Yellow
-            $script:Results += [PSCustomObject]@{
-                ObjectType = "DirectorySync"
-                DisplayName = "Kiracı"
-                UserPrincipalName = "N/A"
-                OnPremisesSyncEnabled = $false
-                LastSyncDateTime = $null
-                HasSyncError = $false
-                SyncErrors = "Directory synchronization is not enabled"
-                OnPremisesDomainName = "N/A"
-                OnPremisesSamAccountName = "N/A"
-                OnPremisesDistinguishedName = "N/A"
-                ImmutableId = "N/A"
-            }
-        }
-    }
+    $report = Get-M365HybridIdentity -ErrorsOnly:$ErrorsOnly -IncludeSyncDetails:$IncludeSyncDetails -DaysBack $DaysBack
 }
 catch {
     Write-Host "Error retrieving AD Connect data: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving AD Connect data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
+$syncErrorCount = $report.Summary.SyncErrorCount
+$syncSuccessCount = $report.Summary.SyncSuccessCount
+$usersFailed = $report.Summary.UsersFailed
+$groupsFailed = $report.Summary.GroupsFailed
+$directorySyncEnabled = $report.Summary.DirectorySyncEnabled
+$lastDirSyncTime = $report.Summary.LastDirSyncTime
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Hybrid Identity Summary:" -ForegroundColor Green
     Write-Host "  Directory Sync Enabled: $directorySyncEnabled" -ForegroundColor White
     Write-Host "  Last Sync Time: $lastDirSyncTime" -ForegroundColor White
-    Write-Host "  Total Synced Objects: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Synced Objects: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Objects with Sync Errors: $syncErrorCount" -ForegroundColor Red
     Write-Host "  Successfully Synced: $syncSuccessCount" -ForegroundColor Green
 
@@ -232,26 +113,22 @@ if ($script:Results.Count -gt 0) {
     )
     $hybridSummary = @(
         @{ Label='Eşitleme etkin'; Value=$directorySyncEnabled; Tone=$(if ($directorySyncEnabled) { 'ok' } else { 'warn' }) },
-        @{ Label='Son eşitleme'; Value=$(if ($lastDirSyncTime) { ([datetime]$lastDirSyncTime).ToString('dd.MM.yyyy HH:mm') } else { 'N/A' }); Tone='info' },
-        @{ Label='Nesne'; Value=$script:Results.Count },
-        @{ Label='Hatalı'; Value=$syncErrorCount; Tone=$(if ($syncErrorCount -gt 0) { 'bad' } else { 'ok' }) }
-    )
-    $hybridNotes = @(
-        'Eşitleme hatalarını Entra Connect Health ve Synchronization Service Manager üzerinden inceleyin.',
-        "Son $DaysBack gün içinde eşitlenmiş nesneler listelenmiştir (filtre kaldırmak için -DaysBack değerini artırın)."
+        @{ Label='Son eşitleme'; Value=$(if ($lastDirSyncTime) { ([datetime](ConvertFrom-M365ServiceTime $lastDirSyncTime)).ToString('dd.MM.yyyy HH:mm') } else { 'N/A' }); Tone='info' },
+        @{ Label='Nesne'; Value=$report.Rows.Count },
+        @{ Label='Hatalı'; Value=$(if ($syncErrorCount -eq 0 -and ($usersFailed -or $groupsFailed)) { 'Okunamadı' } else { $syncErrorCount }); Tone=$(if ($syncErrorCount -gt 0) { 'bad' } elseif ($usersFailed -or $groupsFailed) { 'warn' } else { 'ok' }) }
     )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Hibrit Kimlik ve Entra ID Connect Raporu' `
         -Subtitle 'Dizin eşitleme durumu ve eşitlenen nesneler' `
         -BaseName 'Hibrit_Kimlik_EntraConnect' `
-        -Columns $hybridCols -Summary $hybridSummary -Notes $hybridNotes `
+        -Columns $hybridCols -Summary $hybridSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ HasSyncError = @{ 'True' = 'bad'; 'False' = 'ok' }; ObjectType = @{ 'User' = 'info'; 'Group' = 'info'; 'DirectorySync' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
-    Write-Host "No synced objects found." -ForegroundColor Yellow
+    Write-Host "No objects match the selected criteria (use -DaysBack to widen the window)." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

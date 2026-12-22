@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 53-Get-ServiceHealthIncidentsReport.ps1
 Description: Microsoft 365 service health incidents and advisories report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -27,6 +27,7 @@ param(
     [string]$Status = "All",
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$DaysBack = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -58,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -68,8 +68,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
@@ -91,7 +90,8 @@ try {
         $startRaw = Get-M365PropValue $issue 'startDateTime'
         $issueDate = $null
         if ($startRaw) {
-            try { $issueDate = [DateTime]$startRaw } catch { }
+            # Cozulemeyen tarih kaydi elemez; olay rapora girer.
+            try { $issueDate = [DateTime](ConvertFrom-M365ServiceTime $startRaw) } catch { Write-Verbose "yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
         }
         if ($issueDate -and $issueDate -lt $startDate) { continue }
 
@@ -99,7 +99,9 @@ try {
         if ($IssueType -ne "All" -and $issueClassification -ne $IssueType) { continue }
 
         $issueStatus = [string](Get-M365PropValue $issue 'status')
-        $isResolved = ($issueStatus -in @('serviceRestored','resolved','falsePositive'))
+        # Learn serviceHealthIssue: isResolved. Alan yoksa durumdan cikarilir.
+        $resolvedRaw = Get-M365PropValue $issue 'isResolved'
+        $isResolved = if ($null -ne $resolvedRaw) { [bool]$resolvedRaw } else { $issueStatus -in @('serviceRestored','postIncidentReviewPublished','resolved','falsePositive') }
         if ($Status -eq "Active" -and $isResolved) { continue }
         if ($Status -eq "Resolved" -and -not $isResolved) { continue }
 
@@ -125,7 +127,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -175,5 +177,5 @@ else {
     Write-Host "No service health issues found." -ForegroundColor Green
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

@@ -1,0 +1,92 @@
+﻿#requires -Version 5.1
+# Modul ayri surecte, mock'larla ice aktarilir (Faz 6.1). Gercek tenant'a baglanilmaz.
+
+BeforeAll {
+    $script:Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+    $script:Engine = if ($env:M365_TEST_ENGINE) { $env:M365_TEST_ENGINE } else { 'powershell.exe' }
+    function Invoke-TestChild([string[]]$Body, [string]$Name) {
+        $file = Join-Path $TestDrive "$Name.ps1"
+        [IO.File]::WriteAllLines($file, $Body, (New-Object Text.UTF8Encoding($true)))
+        $ErrorActionPreference = 'Continue'   # PS 5.1: 2>&1 ile gelen stderr 'Stop' altinda hata firlatir
+        $out = & $script:Engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file 2>&1
+        [pscustomobject]@{ Exit = $LASTEXITCODE; Text = ($out | Out-String) }
+    }
+}
+
+Describe 'M365Reports modulu (Faz 6.1)' -Tag 'Contract' {
+    BeforeAll {
+        $q = $script:Root.Replace("'", "''")
+        $rep = (Join-Path $TestDrive 'rapor').Replace("'", "''")
+        $script:Run = Invoke-TestChild -Name 'modul' -Body @(
+            "Set-Location -LiteralPath '$q'"
+            '. .\_Common\dev\mocks.ps1'
+            '$ErrorActionPreference = ''Stop'''
+            'Import-Module .\src\M365Reports\M365Reports.psd1'
+            '"EXPORT=" + ((Get-Command Export-M365Report).Module.ExportedFunctions.Keys -join '','')'
+            '"CORE=" + [bool](Get-Command Stop-M365Script -ErrorAction SilentlyContinue)'
+            '$null = Connect-M365GraphService -Scopes ''User.Read.All'''
+            '$g = Get-M365GuestUser -InactiveOnly'
+            '"GUEST=$($g.Rows.Count)/$($g.Summary.GuestTotal)"'
+            '"RISK=" + (Get-M365RiskySignIn).Rows.Count'
+            "`$f = Export-M365Report -Data `$g.Rows -Title 'T' -BaseName 'T' -Notes `$g.Notes -ReadErrors `$g.ReadErrors -OutputDirectory '$rep' -NoPrompt"
+            '"FILES=" + ((Test-Path $f.Html) -and (Test-Path $f.Xlsx))'
+            '$env:M365_MOCK_RISK_HIDDEN = ''1'''
+            'try { $null = Get-M365RiskySignIn; ''HIDDEN=yok'' } catch { ''HIDDEN=hata'' }'
+            '"SON"'
+        )
+    }
+    It 'yalnizca genel API''yi acar' {
+        $script:Run.Text | Should -Match 'EXPORT=\S*Get-M365GuestUser'
+        $script:Run.Text | Should -Match 'CORE=False'
+    }
+    It 'collector satir ve filtre oncesi toplam dondurur' {
+        $script:Run.Text | Should -Match 'GUEST=(\d+)/(\d+)'
+        $null = $script:Run.Text -match 'GUEST=(\d+)/(\d+)'
+        [int]$Matches[2] | Should -BeGreaterThan ([int]$Matches[1])
+        $script:Run.Text | Should -Match 'RISK=[1-9]'
+    }
+    It 'modulden HTML ve XLSX uretilir' { $script:Run.Text | Should -Match 'FILES=True' }
+    It 'collector hatasi cagiranin oturumunu kapatmaz' {
+        $script:Run.Text | Should -Match 'HIDDEN=hata'
+        $script:Run.Text | Should -Match 'SON'
+        $script:Run.Exit | Should -Be 0
+    }
+}
+
+Describe 'Entra collectorlari modulden (Faz 6.2)' -Tag 'Contract' {
+    BeforeAll {
+        $q = $script:Root.Replace("'", "''")
+        $script:Entra = Invoke-TestChild -Name 'entra' -Body @(
+            "Set-Location -LiteralPath '$q'"
+            '. .\_Common\dev\mocks.ps1'
+            '$ErrorActionPreference = ''Stop'''
+            'Import-Module .\src\M365Reports\M365Reports.psd1'
+            '$null = Connect-M365GraphService -Scopes ''User.Read.All'''
+            'foreach ($f in Get-ChildItem .\src\M365Reports\Collectors\Entra\*.ps1) {'
+            '    try {'
+            '        $r = & $f.BaseName 6>$null 3>$null'
+            '        "R|$($f.BaseName)|$(@($r).Count)|$($r.PSObject.TypeNames[0])|$($r.Rows.Count)|$($r.Summary.Count)|$($r.ReadErrors.Count)"'
+            '    } catch { "R|$($f.BaseName)|HATA|$($_.Exception.Message)" }'
+            '}'
+        )
+        $script:EntraNames = @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'src\M365Reports\Collectors\Entra') -Filter '*.ps1' | ForEach-Object { $_.BaseName })
+    }
+    It 'her collector tek bir sonuc nesnesi, satir ve ozet dondurur; okunamayan kaynak yok' {
+        $lines = @($script:Entra.Text -split "`r?`n" | Where-Object { $_ -like 'R|*' })
+        $lines.Count | Should -Be $script:EntraNames.Count
+        @($lines | Where-Object { $_ -notmatch '^R\|[\w-]+\|1\|M365Reports\.ReportResult\|[1-9]\d*\|[1-9]\d*\|0$' }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Uyumluluk katmani (Faz 6.1)' -Tag 'Contract' {
+    It 'src klasoru kopyalanmamissa script acik bir mesajla 1 ile durur' {
+        $dst = Join-Path $TestDrive 'kopya'
+        $null = New-Item -ItemType Directory -Path "$dst\_Common" -Force
+        Copy-Item -LiteralPath (Join-Path $script:Root '13-Get-M365GuestUsersAuditReport.ps1') -Destination $dst
+        Copy-Item -LiteralPath (Join-Path $script:Root '_Common\M365-ReportOutput.ps1') -Destination "$dst\_Common"
+        $ErrorActionPreference = 'Continue'   # PS 5.1: 2>&1 ile gelen stderr 'Stop' altinda hata firlatir
+        $out = & $script:Engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$dst\13-Get-M365GuestUsersAuditReport.ps1" -NoPrompt 2>&1
+        $LASTEXITCODE | Should -Be 1
+        (($out | Out-String) -replace '\s+', ' ') | Should -Match "src"
+    }
+}

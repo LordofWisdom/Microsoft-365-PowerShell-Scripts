@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 69-Get-M365GroupsExpirationReport.ps1
 Description: Microsoft 365 group expiration policy and group expiry report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -19,6 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(0, 3650)]
     [int]$ExpiringInDays = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -50,8 +51,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Groups")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -60,113 +60,28 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
-
-# Read group expiration policy (Group.Unified directory setting)
-$expirationEnabled = $false
-$lifetimeDays = $null
 
 try {
-    $settings = @(Get-MgGroupSetting -All -ErrorAction SilentlyContinue)
-    foreach ($setting in $settings) {
-        $settingName = [string](Get-M365PropValue $setting 'DisplayName')
-        if ($settingName -ne 'Group.Unified') { continue }
-
-        $values = @(Get-M365PropValue $setting 'Values' | Where-Object { $null -ne $_ })
-        foreach ($v in $values) {
-            $name = [string](Get-M365PropValue $v 'Name')
-            $value = Get-M365PropValue $v 'Value'
-            if ($name -eq 'ExpirationRequired') {
-                $expirationEnabled = ("$value" -eq 'True' -or "$value" -eq 'true')
-            }
-            elseif ($name -eq 'GroupLifetimeInDays') {
-                $parsed = 0
-                if ([int]::TryParse([string]$value, [ref]$parsed)) { $lifetimeDays = $parsed }
-            }
-        }
-        break
-    }
-}
-catch {
-    Write-Warning "Grup süre sonu ilkesi okunamadı: $($_.Exception.Message)"
-}
-
-Write-Host "Group expiration enabled: $expirationEnabled (lifetime: $lifetimeDays days)" -ForegroundColor Cyan
-
-$script:Results = @()
-$groupsTotal = 0
-$expiredCount = 0
-$expiringCount = 0
-$noExpiryCount = 0
-
-try {
-    $groups = @(Get-MgGroup -All -Property Id, DisplayName, Description, Mail, MailEnabled, SecurityEnabled, Visibility, CreatedDateTime, ExpirationDateTime -ErrorAction Stop)
-    $groupsTotal = $groups.Count
-    Write-Host "Found $groupsTotal group(s). Processing...`n" -ForegroundColor Green
-
-    $progressCounter = 0
-
-    foreach ($group in $groups) {
-        $progressCounter++
-        if ($groupsTotal -gt 0) {
-            Write-Progress -Activity "Processing Groups" -Status "Group $progressCounter of $groupsTotal" -PercentComplete (($progressCounter / $groupsTotal) * 100)
-        }
-
-        $groupType = "Diğer"
-        $mailEnabled = [bool](Get-M365PropValue $group 'MailEnabled')
-        $securityEnabled = [bool](Get-M365PropValue $group 'SecurityEnabled')
-        if ($mailEnabled -and -not $securityEnabled) { $groupType = "Microsoft 365" }
-        elseif ($securityEnabled) { $groupType = "Güvenlik" }
-        elseif ($mailEnabled) { $groupType = "Dağıtım" }
-
-        $createdRaw = Get-M365PropValue $group 'CreatedDateTime'
-        $expiryRaw = Get-M365PropValue $group 'ExpirationDateTime'
-
-        # If the group has no explicit expiry, derive from policy + creation date
-        if (-not $expiryRaw -and $createdRaw -and $lifetimeDays) {
-            $expiryRaw = ([datetime]$createdRaw).AddDays([double]$lifetimeDays)
-        }
-
-        $daysLeft = $null
-        $isExpired = $false
-        $isExpiring = $false
-        if ($expiryRaw) {
-            $daysLeft = (New-TimeSpan -Start (Get-Date) -End ([datetime]$expiryRaw)).Days
-            $isExpired = ($daysLeft -lt 0)
-            $isExpiring = (-not $isExpired -and $daysLeft -le $ExpiringInDays)
-            if ($isExpired) { $expiredCount++ } elseif ($isExpiring) { $expiringCount++ }
-        }
-        else {
-            $noExpiryCount++
-        }
-
-        $script:Results += [PSCustomObject]@{
-            GroupName = Get-M365PropValue $group 'DisplayName'
-            GroupType = $groupType
-            Mail = Get-M365PropValue $group 'Mail'
-            Visibility = Get-M365PropValue $group 'Visibility'
-            CreatedDateTime = $createdRaw
-            ExpirationDateTime = $expiryRaw
-            DaysLeft = if ($null -ne $daysLeft) { $daysLeft } else { "N/A" }
-            IsExpired = $isExpired
-            IsExpiring = $isExpiring
-            HasExpiry = ($null -ne $expiryRaw)
-            Description = Get-M365PropValue $group 'Description'
-            GroupId = Get-M365PropValue $group 'Id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Groups" -Completed
+    $report = Get-M365GroupExpiration -ExpiringInDays $ExpiringInDays
 }
 catch {
     Write-Host "Error retrieving groups: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving groups: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
+$groupsTotal = $report.Summary.GroupsTotal
+$expiredCount = $report.Summary.ExpiredCount
+$expiringCount = $report.Summary.ExpiringCount
+$noExpiryCount = $report.Summary.NoExpiryCount
+$expirationEnabled = $report.Summary.ExpirationEnabled
+$lifetimeDays = $report.Summary.LifetimeDays
+$managedGroupTypes = $report.Summary.ManagedGroupTypes
+$policyFailed = $report.Summary.PolicyFailed
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Groups Expiration Summary:" -ForegroundColor Green
     Write-Host "  Total Groups: $groupsTotal" -ForegroundColor White
@@ -192,18 +107,14 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Grup'; Value=$groupsTotal },
         @{ Label='Süresi geçmiş'; Value=$expiredCount; Tone=$(if ($expiredCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Yakında dolacak'; Value=$expiringCount; Tone=$(if ($expiringCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label='İlke'; Value=$(if ($expirationEnabled) { "$lifetimeDays gün" } else { 'Kapalı' }); Tone=$(if ($expirationEnabled) { 'ok' } else { 'info' }) }
-    )
-    $grpNotes = @(
-        'Süresi dolan grupların içeriğini yedekleyin; sahipleriyle iletişime geçerek süreyi uzatın veya grubu kapatın.',
-        'Süre sonu ilkesi Group.Unified dizin ayarından okunur; grup için açık bir son kullanma tarihi yoksa ilke süresinden hesaplanır.'
+        @{ Label='İlke'; Value=$(if ($policyFailed) { 'Okunamadı' } elseif ($expirationEnabled) { "$lifetimeDays gün ($managedGroupTypes)" } else { 'Kapalı' }); Tone=$(if ($policyFailed) { 'warn' } elseif ($expirationEnabled) { 'ok' } else { 'info' }) }
     )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Grup Süre Sonu Raporu' `
         -Subtitle 'Grup süre sonu ilkesi ve grup bazında kalan süre' `
         -BaseName 'M365_Grup_Sure_Sonu' `
-        -Columns $grpCols -Summary $grpSummary -Notes $grpNotes `
+        -Columns $grpCols -Summary $grpSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsExpired = @{ 'True' = 'bad'; 'False' = 'ok' }; IsExpiring = @{ 'True' = 'warn'; 'False' = 'ok' }; GroupType = @{ 'Microsoft 365' = 'info'; 'Güvenlik' = 'info'; 'Dağıtım' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
@@ -212,5 +123,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

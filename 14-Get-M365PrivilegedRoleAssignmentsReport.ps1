@@ -1,8 +1,8 @@
 ﻿<#
 ====================================================================================
 Script Name: 14-Get-M365PrivilegedRoleAssignmentsReport.ps1
-Description: Production-ready M365 reporting script
-Version: 2.0 - Production Ready
+Description: M365 reporting script (pre-release)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -59,11 +59,12 @@ Write-Host "`n==================================================================
 
 # Module validation (eksikse otomatik kurulur)
 try {
-    Assert-M365Modules -Modules @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users")
+    $requiredModules = @("Microsoft.Graph.Identity.DirectoryManagement", "Microsoft.Graph.Users", "Microsoft.Graph.Groups")
+    if ($IncludePIMEligible) { $requiredModules += "Microsoft.Graph.Identity.Governance" }
+    Assert-M365Modules -Modules $requiredModules
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph (mevcut oturum varsa yeniden kullanilir)
@@ -74,160 +75,38 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-
-# Retrieve directory roles
-Write-Host "Retrieving Azure AD directory roles..." -ForegroundColor Cyan
-$results = @()
-$globalAdminCount = 0
-
 try {
-    # Get all directory roles
-    if ($RoleName) {
-        $roles = Get-MgDirectoryRole -Filter "displayName eq '$RoleName'" -All
-    }
-    elseif ($GlobalAdminsOnly) {
-        $roles = Get-MgDirectoryRole -Filter "displayName eq 'Global Administrator'" -All
-    }
-    else {
-        $roles = Get-MgDirectoryRole -All
-    }
-    
-    Write-Host "Found $($roles.Count) active directory role(s). Retrieving assignments...`n" -ForegroundColor Green
-    
-    $progressCounter = 0
-    
-    foreach ($role in $roles) {
-        $progressCounter++
-        Write-Progress -Activity "Processing Directory Roles" -Status "Role $progressCounter of $($roles.Count): $($role.DisplayName)" -PercentComplete (($progressCounter / $roles.Count) * 100)
-        
-        try {
-            # Get role members
-            $roleMembers = Get-MgDirectoryRoleMember -DirectoryRoleId $role.Id -All
-            
-            foreach ($member in $roleMembers) {
-                try {
-                    $memberType = $member.AdditionalProperties.'@odata.type'
-                    $memberDetails = $null
-                    $assignmentType = "Direct"
-                    
-                    if ($memberType -eq '#microsoft.graph.user') {
-                        # User assignment
-                        try {
-                            $memberDetails = Get-MgUser -UserId $member.Id -Property DisplayName, UserPrincipalName, AccountEnabled, UserType -ErrorAction Stop
-                            
-                            # Filter if specified
-                            if ($UserPrincipalName -and $memberDetails.UserPrincipalName -ne $UserPrincipalName) {
-                                continue
-                            }
-                            
-                            if ($role.DisplayName -eq 'Global Administrator') {
-                                $globalAdminCount++
-                            }
-                            
-                            $obj = [PSCustomObject]@{
-                                RoleName = $role.DisplayName
-                                RoleId = $role.Id
-                                MemberType = "User"
-                                DisplayName = $memberDetails.DisplayName
-                                UserPrincipalName = $memberDetails.UserPrincipalName
-                                UserType = $memberDetails.UserType
-                                AccountEnabled = $memberDetails.AccountEnabled
-                                AssignmentType = $assignmentType
-                                MemberId = $member.Id
-                                IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
-                                RiskLevel = if ($role.DisplayName -eq 'Global Administrator') { "Critical" } 
-                                           elseif ($role.DisplayName -match "Security|Compliance") { "High" } 
-                                           else { "Medium" }
-                            }
-                            
-                            $results += $obj
-                        }
-                        catch {
-                            Write-Warning "Could not retrieve user details for member ID: $($member.Id)"
-                        }
-                    }
-                    elseif ($memberType -eq '#microsoft.graph.group') {
-                        # Group assignment
-                        try {
-                            $groupDetails = Get-MgGroup -GroupId $member.Id -Property DisplayName, Mail -ErrorAction Stop
-                            $assignmentType = "Group-Based"
-                            
-                            $obj = [PSCustomObject]@{
-                                RoleName = $role.DisplayName
-                                RoleId = $role.Id
-                                MemberType = "Group"
-                                DisplayName = $groupDetails.DisplayName
-                                UserPrincipalName = $groupDetails.Mail
-                                UserType = "Group"
-                                AccountEnabled = "N/A"
-                                AssignmentType = $assignmentType
-                                MemberId = $member.Id
-                                IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud|Exchange|SharePoint|Teams") { $true } else { $false }
-                                RiskLevel = if ($role.DisplayName -eq 'Global Administrator') { "Critical" } 
-                                           elseif ($role.DisplayName -match "Security|Compliance") { "High" } 
-                                           else { "Medium" }
-                            }
-                            
-                            $results += $obj
-                        }
-                        catch {
-                            Write-Warning "Could not retrieve group details for member ID: $($member.Id)"
-                        }
-                    }
-                    elseif ($memberType -eq '#microsoft.graph.servicePrincipal') {
-                        # Service Principal assignment
-                        $obj = [PSCustomObject]@{
-                            RoleName = $role.DisplayName
-                            RoleId = $role.Id
-                            MemberType = "ServicePrincipal"
-                            DisplayName = "Service Principal"
-                            UserPrincipalName = "N/A"
-                            UserType = "ServicePrincipal"
-                            AccountEnabled = "N/A"
-                            AssignmentType = "Direct"
-                            MemberId = $member.Id
-                            IsPrivileged = if ($role.DisplayName -match "Global|Security|Compliance|Application|Cloud") { $true } else { $false }
-                            RiskLevel = "Medium"
-                        }
-                        
-                        $results += $obj
-                    }
-                }
-                catch {
-                    Write-Warning "Error processing member in role $($role.DisplayName): $_"
-                }
-            }
-        }
-        catch {
-            Write-Warning "Error retrieving members for role $($role.DisplayName): $_"
-        }
-    }
-    
-    Write-Progress -Activity "Processing Directory Roles" -Completed
+    $report = Get-M365PrivilegedRoleAssignment -RoleName $RoleName -GlobalAdminsOnly:$GlobalAdminsOnly -IncludePIMEligible:$IncludePIMEligible -UserPrincipalName $UserPrincipalName
 }
 catch {
     Write-Host "Error retrieving directory roles: $_" -ForegroundColor Red
-    Disconnect-MgGraph | Out-Null
-    exit
+    Close-M365Session -Disconnect:$Disconnect
+    Stop-M365Script -Message "Error retrieving directory roles: $_" -Quiet -ErrorRecord $_
 }
 
-# Export and display results
-if ($results.Count -gt 0) {
+$globalAdminCount = $report.Summary.GlobalAdminCount
+$eligibleCount = $report.Summary.EligibleCount
+$eligibleGlobalAdminCount = $report.Summary.EligibleGlobalAdminCount
+$eligibleFailed = $report.Summary.EligibleFailed
+
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Privileged Role Assignment Summary:" -ForegroundColor Green
-    Write-Host "  Total Role Assignments: $($results.Count)" -ForegroundColor White
+    Write-Host "  Total Role Assignments: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Global Administrators: $globalAdminCount" -ForegroundColor Red
-    Write-Host "  User Assignments: $(@($results | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
-    Write-Host "  Group-Based Assignments: $(@($results | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
-    Write-Host "  Critical Risk Assignments: $(@($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count)" -ForegroundColor Red
+    if ($IncludePIMEligible) {
+        Write-Host "  PIM-eligible assignments: $(if ($eligibleFailed) { 'okunamadı' } else { "$eligibleCount (Global Administrator: $eligibleGlobalAdminCount)" })" -ForegroundColor Yellow
+    }
+    Write-Host "  User Assignments: $(@($report.Rows | Where-Object { $_.MemberType -eq 'User' }).Count)" -ForegroundColor White
+    Write-Host "  Group-Based Assignments: $(@($report.Rows | Where-Object { $_.AssignmentType -eq 'Group-Based' }).Count)" -ForegroundColor White
+    Write-Host "  Critical Risk Assignments: $(@($report.Rows | Where-Object { $_.RiskLevel -eq 'Critical' }).Count)" -ForegroundColor Red
     
     # Role distribution
     Write-Host "`n  Top 5 Most Assigned Roles:" -ForegroundColor Cyan
-    $results | Group-Object RoleName | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object {
+    $report.Rows | Group-Object RoleName | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object {
         Write-Host "    $($_.Name): $($_.Count)" -ForegroundColor White
     }
     
@@ -239,7 +118,7 @@ if ($results.Count -gt 0) {
     
     # Display sample results
     Write-Host "Sample Results (First 10):" -ForegroundColor Yellow
-    $results | Select-Object -First 10 | Format-Table RoleName, DisplayName, UserPrincipalName, MemberType, RiskLevel -AutoSize
+    $report.Rows | Select-Object -First 10 | Format-Table RoleName, DisplayName, UserPrincipalName, MemberType, RiskLevel -AutoSize
     
     $roleCols = @(
         @{ Name = 'RoleName';          Label = 'Rol' },
@@ -252,19 +131,24 @@ if ($results.Count -gt 0) {
         @{ Name = 'IsPrivileged';      Label = 'Ayrıcalıklı' },
         @{ Name = 'RiskLevel';         Label = 'Risk' }
     )
-    $criticalCount = @($results | Where-Object { $_.RiskLevel -eq 'Critical' }).Count
+    $criticalCount = @($report.Rows | Where-Object { $_.RiskLevel -eq 'Critical' }).Count
     $roleSummary = @(
-        @{ Label = 'Toplam rol ataması';  Value = $results.Count },
+        @{ Label = 'Toplam rol ataması';  Value = $report.Rows.Count },
         @{ Label = 'Global Yönetici';     Value = $globalAdminCount; Tone = $(if ($globalAdminCount -gt 5) { 'bad' } elseif ($globalAdminCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label = 'Kritik riskli atama'; Value = $criticalCount;    Tone = $(if ($criticalCount -gt 0) { 'bad' } else { 'ok' }) },
-        @{ Label = 'Farklı rol sayısı';   Value = @($results | Select-Object -ExpandProperty RoleName -Unique).Count }
+        @{ Label = 'Farklı rol sayısı';   Value = @($report.Rows | Select-Object -ExpandProperty RoleName -Unique).Count }
     )
-    $null = Export-M365Report -Data $results `
+    if ($IncludePIMEligible) {
+        $roleSummary += @{ Label = 'PIM uygun atama'; Value = $(if ($eligibleFailed) { 'Okunamadı' } else { $eligibleCount }); Tone = $(if ($eligibleFailed) { 'warn' } else { 'info' }) }
+        $roleSummary += @{ Label = 'Global Yönetici (PIM uygun)'; Value = $(if ($eligibleFailed) { 'Okunamadı' } else { $eligibleGlobalAdminCount }); Tone = $(if ($eligibleFailed -or $eligibleGlobalAdminCount -gt 0) { 'warn' } else { 'ok' }) }
+    }
+
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Microsoft 365 Ayrıcalıklı Rol Atamaları Raporu' `
         -Subtitle 'Yönetici rollerine atanmış kullanıcı ve gruplar' `
         -BaseName 'M365_Ayricalikli_Roller' `
         -Columns $roleCols -Summary $roleSummary `
-        -Notes @('Ayrıcalıklı rol atamaları düzenli olarak gözden geçirilmeli ve en az yetki ilkesi uygulanmalıdır.') `
+        -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ RiskLevel = @{ 'Critical' = 'bad'; 'High' = 'warn'; 'Medium' = 'info' }; AccountEnabled = @{ 'True' = 'ok'; 'False' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 
@@ -275,6 +159,6 @@ else {
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
 Write-Host ""
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

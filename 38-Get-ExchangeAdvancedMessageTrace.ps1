@@ -1,5 +1,5 @@
 ﻿# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRODUCTION READY
+# M365 POWERSHELL REPORTING SCRIPT - PRE-RELEASE (v0.x)
 # This script provides comprehensive reporting capabilities for Microsoft 365
 # Designed for enterprise environments with proper error handling
 # ====================================================================================
@@ -8,7 +8,7 @@
 ====================================================================================
 Script Name: 38-Get-ExchangeAdvancedMessageTrace.ps1
 Description: Exchange Online advanced message trace and delivery report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -39,6 +39,10 @@ param(
     [Parameter(Mandatory=$false)]
     [ValidateSet("Delivered","Failed","Pending","All")]
     [string]$Status = "All",
+
+    [Parameter(Mandatory=$false, HelpMessage="En fazla kaç ileti kaydı alınsın (aşılırsa rapor eksik olarak işaretlenir)")]
+    [ValidateRange(1, 1000000)]
+    [int]$MaxResults = 50000,
     
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
     [string]$OutputDirectory,
@@ -82,7 +86,6 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 
 $script:StartTime = Get-Date
 $script:Results = @()
-$script:ErrorCount = 0
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -98,8 +101,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Exchange Online..." -ForegroundColor Cyan
@@ -107,7 +109,26 @@ try {
     Connect-M365ExchangeOnline
     Write-Host ""
 } catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red; exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
+}
+
+# Get-MessageTraceV2 (Learn): son 90 gun; sorgu basina en fazla 10 gun ve 5000 sonuc; sayfalama
+# yok (cikti zamanlari UTC'dir; sorgu da UTC ile gonderilir), devam sorgusu son kaydin RecipientAddress ve Received degerleriyle
+# (-StartingRecipientAddress, -EndDate). Eski Get-MessageTrace kullanimdan kalkiyor.
+# >10 gun icin onceden Start-HistoricalSearch cagriliyordu: kiracida is OLUSTURAN bir islem;
+# kaldirildi, aralik 10 gunluk pencerelere bolunuyor.
+$traceNotes = @()
+$oldestAllowed = (Get-Date).AddDays(-90)
+if ($StartDate -lt $oldestAllowed) {
+    Write-Host "Note: message trace keeps 90 days; start date moved to $($oldestAllowed.ToString('yyyy-MM-dd HH:mm'))." -ForegroundColor Yellow
+    $traceNotes += "İleti izleme verisi 90 gün tutulur; başlangıç $($StartDate.ToString('yyyy-MM-dd')) yerine $($oldestAllowed.ToString('yyyy-MM-dd')) olarak kullanıldı."
+    $StartDate = $oldestAllowed
+}
+if ($EndDate -le $StartDate) {
+    Stop-M365Script -Message "EndDate ($EndDate) must be after StartDate ($StartDate)."
+}
+if (-not (Get-Command Get-MessageTraceV2 -ErrorAction SilentlyContinue)) {
+    Stop-M365Script -Message "Get-MessageTraceV2 bulunamadı. ExchangeOnlineManagement modülünü güncelleyin: Update-Module ExchangeOnlineManagement"
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -115,52 +136,69 @@ Write-Host "Date range: $dateRange days" -ForegroundColor Cyan
 Write-Host "Start: $($StartDate.ToString('yyyy-MM-dd HH:mm'))" -ForegroundColor White
 Write-Host "End: $($EndDate.ToString('yyyy-MM-dd HH:mm'))`n" -ForegroundColor White
 
-$script:Results = @()
+$traceList = New-Object System.Collections.Generic.List[object]
+$seenTrace = New-Object 'System.Collections.Generic.HashSet[string]'
+$traceTruncated = $false
+$queryCount = 0
+$traceResultSize = 5000
 
 try {
-    $traceParams = @{
-        StartDate = $StartDate
-        EndDate = $EndDate
-        PageSize = 5000
-    }
-    
-    if ($SenderAddress) { $traceParams.Add("SenderAddress", $SenderAddress) }
-    if ($RecipientAddress) { $traceParams.Add("RecipientAddress", $RecipientAddress) }
-    if ($Status -ne "All") { $traceParams.Add("Status", $Status) }
-    
-    if ($dateRange -le 10) {
-        Write-Host "Using Get-MessageTrace (last 10 days)..." -ForegroundColor Cyan
-        $messages = Get-MessageTrace @traceParams
-    } else {
-        Write-Host "Using Get-HistoricalSearch (beyond 10 days)..." -ForegroundColor Cyan
-        $jobName = "AdvancedTrace_$(Get-Date -Format 'yyyyMMddHHmmss')"
-        Start-HistoricalSearch @traceParams -ReportTitle $jobName -ReportType MessageTrace
-        Write-Host "Historical search initiated. Job: $jobName" -ForegroundColor Yellow
-        Write-Host "Note: Results will be available via email when complete.`n" -ForegroundColor Yellow
-        $messages = @()
-    }
-    
-    if ($messages) {
-        Write-Host "Found $(@($messages).Count) message(s). Processing...`n" -ForegroundColor Green
-        
-        foreach ($msg in $messages) {
-            $script:Results += [PSCustomObject]@{
-                Received = $msg.Received
-                SenderAddress = $msg.SenderAddress
-                RecipientAddress = $msg.RecipientAddress
-                Subject = $msg.Subject
-                Status = $msg.Status
-                FromIP = $msg.FromIP
-                ToIP = $msg.ToIP
-                Size = $msg.Size
-                MessageId = $msg.MessageId
-                MessageTraceId = $msg.MessageTraceId
+    $windowEnd = $EndDate
+    while ($windowEnd -gt $StartDate -and -not $traceTruncated) {
+        $windowStart = $windowEnd.AddDays(-10)
+        if ($windowStart -lt $StartDate) { $windowStart = $StartDate }
+
+        $traceParams = @{
+            StartDate = $windowStart.ToUniversalTime()
+            EndDate = $windowEnd.ToUniversalTime()
+            ResultSize = $traceResultSize
+        }
+        if ($SenderAddress) { $traceParams['SenderAddress'] = $SenderAddress }
+        if ($RecipientAddress) { $traceParams['RecipientAddress'] = $RecipientAddress }
+        if ($Status -ne "All") { $traceParams['Status'] = $Status }
+
+        Write-Host "Querying $($windowStart.ToString('yyyy-MM-dd HH:mm')) - $($windowEnd.ToString('yyyy-MM-dd HH:mm'))..." -ForegroundColor Cyan
+        while ($true) {
+            $queryCount++
+            $batch = @(Get-MessageTraceV2 @traceParams -ErrorAction Stop)
+            foreach ($msg in $batch) {
+                $key = "$(Get-M365PropValue $msg 'MessageTraceId')|$(Get-M365PropValue $msg 'RecipientAddress')"
+                if ($seenTrace.Add($key)) { $traceList.Add($msg) }
             }
+            if ($traceList.Count -ge $MaxResults) { $traceTruncated = $true; break }
+            if ($batch.Count -lt $traceResultSize) { break }
+            # Devam sorgusu: son kaydin alicisi ve alinma zamani (Learn)
+            $lastMsg = $batch[$batch.Count - 1]
+            $traceParams['EndDate'] = (ConvertFrom-M365ServiceTime (Get-M365PropValue $lastMsg 'Received')).ToUniversalTime()
+            $traceParams['StartingRecipientAddress'] = [string](Get-M365PropValue $lastMsg 'RecipientAddress')
+            Write-Progress -Activity "Message trace" -Status "$($traceList.Count) records ($queryCount queries)" -PercentComplete -1
+        }
+        $windowEnd = $windowStart
+    }
+    Write-Progress -Activity "Message trace" -Completed
+
+    if ($traceTruncated) {
+        Add-M365ReadError -Source 'İleti izleme (eksik sonuç)' -Message ("-MaxResults sınırına ({0}) ulaşıldı; daha fazla ileti olabilir. Tarih aralığını daraltın veya -MaxResults değerini artırın." -f $MaxResults)
+    }
+
+    Write-Host "Found $($traceList.Count) message(s) in $queryCount quer$(if ($queryCount -eq 1) { 'y' } else { 'ies' }). Processing...`n" -ForegroundColor Green
+    $script:Results = foreach ($msg in $traceList) {
+        [PSCustomObject]@{
+            Received = ConvertFrom-M365ServiceTime (Get-M365PropValue $msg 'Received')
+            SenderAddress = Get-M365PropValue $msg 'SenderAddress'
+            RecipientAddress = Get-M365PropValue $msg 'RecipientAddress'
+            Subject = Get-M365PropValue $msg 'Subject'
+            Status = Get-M365PropValue $msg 'Status'
+            FromIP = Get-M365PropValue $msg 'FromIP'
+            ToIP = Get-M365PropValue $msg 'ToIP'
+            Size = Get-M365PropValue $msg 'Size'
+            MessageId = Get-M365PropValue $msg 'MessageId'
+            MessageTraceId = Get-M365PropValue $msg 'MessageTraceId'
         }
     }
+    $script:Results = @($script:Results)
 } catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $_" -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -192,23 +230,23 @@ if ($script:Results.Count -gt 0) {
         -Title 'Exchange Online Gelişmiş İleti İzleme Raporu' `
         -Subtitle "İleti izleme — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'Exchange_Ileti_Izleme' `
-        -Columns $mtCols -Summary $mtSummary `
+        -Columns $mtCols -Summary $mtSummary -Notes (@('Zaman damgaları UTC''dir (Get-MessageTraceV2).') + $traceNotes) `
         -BadgeRules @{ Status = @{ 'Delivered' = 'ok'; 'Failed' = 'bad'; 'Pending' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 } else {
-    Write-Host "No messages found or historical search queued." -ForegroundColor Yellow
+    Write-Host "No messages found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date
 $script:Duration = $script:EndTime - $script:StartTime
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Execution Summary:" -ForegroundColor Green
 Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
 Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "  Errors: $(@(Get-M365ReadError).Count)" -ForegroundColor White
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Completed.`n" -ForegroundColor Green

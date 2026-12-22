@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 31-Get-PowerBIWorkspaceReport.ps1
 Description: Power BI workspace, dataset, and report inventory
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftPowerBIMgmt")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -73,8 +72,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve workspaces
@@ -115,42 +113,54 @@ try {
         if ($isPremium) { $premiumCount++ }
 
         # Get datasets if requested
-        $datasetCount = 0
+        $datasetCount = $null
         $datasetNames = "Not Retrieved"
         if ($IncludeDatasets) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $datasets = @(Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId -ErrorAction SilentlyContinue)
-                if ($datasets.Count -gt 0) {
+                $readFailed = $false
+                $datasets = @(Invoke-M365Read -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -Failed ([ref]$readFailed) -ScriptBlock { Get-PowerBIDataset -Scope Organization -WorkspaceId $wsId })
+                if ($readFailed) {
+                    $datasetNames = 'Okunamadı'
+                }
+                elseif ($datasets.Count -gt 0) {
                     $datasetCount = $datasets.Count
                     $datasetNames = ($datasets | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "
                 }
                 else {
+                    $datasetCount = 0
                     $datasetNames = "None"
                 }
             }
             catch {
-                $datasetNames = "Error"
+                $datasetNames = 'Okunamadı'
+                Add-M365ReadError -Source 'Çalışma alanı veri kümeleri (Get-PowerBIDataset)' -Message $_.Exception.Message
             }
         }
 
         # Get reports if requested
-        $reportCount = 0
+        $reportCount = $null
         $reportNames = "Not Retrieved"
         if ($IncludeReports) {
             try {
                 $wsId = [string](Get-M365PropValue $workspace 'Id')
-                $reports = @(Get-PowerBIReport -Scope Organization -WorkspaceId $wsId -ErrorAction SilentlyContinue)
-                if ($reports.Count -gt 0) {
+                $readFailed = $false
+                $reports = @(Invoke-M365Read -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -Failed ([ref]$readFailed) -ScriptBlock { Get-PowerBIReport -Scope Organization -WorkspaceId $wsId })
+                if ($readFailed) {
+                    $reportNames = 'Okunamadı'
+                }
+                elseif ($reports.Count -gt 0) {
                     $reportCount = $reports.Count
                     $reportNames = ($reports | ForEach-Object { Get-M365PropValue $_ 'Name' }) -join "; "
                 }
                 else {
+                    $reportCount = 0
                     $reportNames = "None"
                 }
             }
             catch {
-                $reportNames = "Error"
+                $reportNames = 'Okunamadı'
+                Add-M365ReadError -Source 'Çalışma alanı raporları (Get-PowerBIReport)' -Message $_.Exception.Message
             }
         }
 
@@ -184,7 +194,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export
@@ -242,5 +252,5 @@ else {
     Write-Host "No workspaces found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

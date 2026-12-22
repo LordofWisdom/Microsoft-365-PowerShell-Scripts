@@ -1,8 +1,8 @@
 ﻿<#
 ====================================================================================
 Script Name: 8-Search-M365UnifiedAuditLog.ps1
-Description: Production-ready M365 reporting script
-Version: 2.0 - Production Ready
+Description: M365 reporting script (pre-release)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -73,23 +73,26 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate date range
-$maxRetentionDays = 90
+if ($StartDate -gt $EndDate) {
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
+}
 $dateRangeDays = (New-TimeSpan -Start $StartDate -End $EndDate).Days
 
-if ($dateRangeDays -gt $maxRetentionDays) {
-    Write-Host "WARNING: Date range exceeds maximum audit log retention ($maxRetentionDays days)." -ForegroundColor Yellow
-    Write-Host "Adjusting start date to $maxRetentionDays days ago.`n" -ForegroundColor Yellow
-    $StartDate = (Get-Date).AddDays(-$maxRetentionDays)
-}
-
-if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit
+# Saklama suresi lisansa ve ilkeye baglidir; script tarihi kirpmaz (Faz 4.4, IP-10).
+# Learn (audit-log-retention-policies): Audit (Standard) 180 gun (17 Ekim 2023 oncesi kayitlar 90 gun);
+# Audit (Premium) E5 kullanicilari icin Exchange/SharePoint/OneDrive/Entra kayitlarini 1 yil;
+# ozel ilke + 10 yil eklentisiyle 10 yila kadar. Daha eski kayitlar servisten donmez.
+$standardRetentionDays = 180
+$retentionNote = $null
+if ($StartDate -lt (Get-Date).AddDays(-$standardRetentionDays)) {
+    Write-Host "WARNING: StartDate is more than $standardRetentionDays days ago." -ForegroundColor Yellow
+    Write-Host "  Audit (Standard) keeps records for $standardRetentionDays days; older records are returned only" -ForegroundColor Yellow
+    Write-Host "  with Audit (Premium) / retention policies (1 year, up to 10 years with the add-on).`n" -ForegroundColor Yellow
+    $retentionNote = "Başlangıç tarihi $standardRetentionDays günden eski. Audit (Standard) kayıtları $standardRetentionDays gün saklar; daha eski kayıtlar yalnızca Audit (Premium) / saklama ilkesi kapsamındaysa döner (1 yıl; eklentiyle 10 yıla kadar). Bu aralıkta kayıt görünmemesi etkinlik olmadığı anlamına gelmeyebilir."
 }
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
@@ -107,7 +110,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Build search parameters
@@ -125,76 +128,92 @@ if ($Operations) {
     $searchParams.Add("Operations", $Operations)
 }
 
+# Faz 5.2d: -RecordType degerleri AuditLogRecordType adlarina eslenir (Learn, Management Activity API
+# schema; Search-UnifiedAuditLog -RecordType <AuditRecordType>, tek deger). "Exchange", "Skype",
+# "SecurityComplianceCenter" ve "Yammer" bu listede yok; dogrudan gonderilince arama hata verirdi.
+# Birden fazla ture denk gelen deger icin her tur ayri aranir ve sonuclar birlestirilir.
+# Parametre degerleri kullanicilarin otomasyonlarina bagli oldugu icin degismedi.
+$recordTypeMap = [ordered]@{
+    AzureActiveDirectory     = @('AzureActiveDirectory')
+    Exchange                 = @('ExchangeAdmin', 'ExchangeItem', 'ExchangeItemGroup')
+    SharePoint               = @('SharePoint')
+    OneDrive                 = @('OneDrive')
+    Skype                    = @('SkypeForBusinessCmdlets', 'SkypeForBusinessPSTNUsage', 'SkypeForBusinessUsersBlocked')
+    SecurityComplianceCenter = @('SecurityComplianceCenterEOPCmdlet')
+    ThreatIntelligence       = @('ThreatIntelligence')
+}
+$searchRecordTypes = @($null)
 if ($RecordType -and $RecordType -ne "All") {
-    $searchParams.Add("RecordType", $RecordType)
+    if ($RecordType -eq 'Yammer') {
+        # Learn'de 22 numarali tur "Viva Engage" (bosluklu) olarak listeleniyor; cmdlet'in kabul ettigi ad dogrulanamadi.
+        Stop-M365Script -Message "ERROR: -RecordType Yammer: Viva Engage kayit turunun denetim aramasinda kabul edilen adi dogrulanamadi. -RecordType vermeden arayin; rapordaki 'Kayit turu' sutununu kullanin."
+    }
+    $searchRecordTypes = @($recordTypeMap[$RecordType])
+    Write-Host "  Record types: $($searchRecordTypes -join ', ')" -ForegroundColor White
 }
 
 # Execute search
 Write-Host "Searching Unified Audit Log..." -ForegroundColor Cyan
 Write-Host "Note: Large searches may take several minutes.`n" -ForegroundColor Yellow
 
-$results = @()
-$sessionId = [Guid]::NewGuid().ToString()
-$searchParams.Add("SessionId", $sessionId)
-$searchParams.Add("SessionCommand", "ReturnLargeSet")
+$results = New-Object System.Collections.Generic.List[object]
 
 try {
-    $totalRecords = 0
-    $batchNumber = 1
-    
-    do {
-        Write-Progress -Activity "Searching Audit Logs" -Status "Retrieving batch $batchNumber (Total records: $totalRecords)" -PercentComplete -1
-        
-        $auditData = Search-UnifiedAuditLog @searchParams
-        
-        if ($auditData) {
-            $totalRecords += @($auditData).Count
-            
-            foreach ($record in $auditData) {
-                try {
-                    $auditInfo = $record.AuditData | ConvertFrom-Json
-                    
-                    $obj = [PSCustomObject]@{
-                        CreationDate = $record.CreationDate
-                        UserIds = $record.UserIds
-                        Operations = $record.Operations
-                        RecordType = $record.RecordType
-                        Workload = Get-M365PropValue $auditInfo 'Workload'
-                        ObjectId = Get-M365PropValue $auditInfo 'ObjectId'
-                        UserId = Get-M365PropValue $auditInfo 'UserId'
-                        ClientIP = Get-M365PropValue $auditInfo 'ClientIP'
-                        UserAgent = Get-M365PropValue $auditInfo 'UserAgent'
-                        SiteUrl = Get-M365PropValue $auditInfo 'SiteUrl'
-                        SourceFileName = Get-M365PropValue $auditInfo 'SourceFileName'
-                        DestinationFileName = Get-M365PropValue $auditInfo 'DestinationFileName'
-                        ItemType = Get-M365PropValue $auditInfo 'ItemType'
-                        EventSource = Get-M365PropValue $auditInfo 'EventSource'
-                        ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
-                        AuditDataJson = $record.AuditData
-                    }
-                    
-                    # Apply workload filter
-                    if ($Workload -eq "All" -or $obj.Workload -eq $Workload) {
-                        $results += $obj
-                    }
-                }
-                catch {
-                    Write-Warning "Error parsing audit record: $_"
-                }
+    # Tam sayfalama: ReturnLargeSet + ayni SessionId, sifir sonuca kadar (en fazla 50.000; ortak katman)
+    # Kayit turu basina ayri arama (her biri kendi oturumu ve 50.000 siniriyla)
+    $auditList = New-Object System.Collections.Generic.List[object]
+    $searchIncomplete = $false
+    foreach ($rt in $searchRecordTypes) {
+        $p = $searchParams.Clone()
+        $source = 'Birleşik denetim günlüğü'
+        if ($rt) { $p['RecordType'] = $rt; $source = "Birleşik denetim günlüğü ($rt)" }
+        $search = Invoke-M365AuditLogSearch -Parameters $p -Source $source -PageSize $searchParams.ResultSize
+        foreach ($r in @($search.Records)) { $auditList.Add($r) }
+        if ($search.Incomplete) { $searchIncomplete = $true }
+    }
+    $auditData = $auditList.ToArray()
+    $totalRecords = $auditData.Count
+
+    foreach ($record in $auditData) {
+        try {
+            $auditInfo = $record.AuditData | ConvertFrom-Json
+
+            $obj = [PSCustomObject]@{
+                CreationDate = ConvertFrom-M365ServiceTime $record.CreationDate
+                UserIds = $record.UserIds
+                Operations = $record.Operations
+                RecordType = $record.RecordType
+                Workload = Get-M365PropValue $auditInfo 'Workload'
+                ObjectId = Get-M365PropValue $auditInfo 'ObjectId'
+                UserId = Get-M365PropValue $auditInfo 'UserId'
+                ClientIP = Get-M365PropValue $auditInfo 'ClientIP'
+                UserAgent = Get-M365PropValue $auditInfo 'UserAgent'
+                SiteUrl = Get-M365PropValue $auditInfo 'SiteUrl'
+                SourceFileName = Get-M365PropValue $auditInfo 'SourceFileName'
+                DestinationFileName = Get-M365PropValue $auditInfo 'DestinationFileName'
+                ItemType = Get-M365PropValue $auditInfo 'ItemType'
+                EventSource = Get-M365PropValue $auditInfo 'EventSource'
+                ResultStatus = Get-M365PropValue $auditInfo 'ResultStatus'
             }
-            
-            $batchNumber++
+
+            # Apply workload filter (istemci tarafinda; sunucu limiti filtrelenmemis kayitlarla dolar)
+            if ($Workload -eq "All" -or $obj.Workload -eq $Workload) {
+                $results.Add($obj)
+            }
         }
-        
-    } while ($auditData -and @($auditData).Count -eq $searchParams.ResultSize -and $totalRecords -lt 50000)
-    
-    Write-Progress -Activity "Searching Audit Logs" -Completed
-    
+        catch {
+            Write-Warning "Error parsing audit record: $_"
+        }
+    }
+
+    if ($searchIncomplete) {
+        Write-Host "WARNING: audit log search limit reached; results are incomplete. Narrow the date range." -ForegroundColor Yellow
+    }
+
     Write-Host "Search completed. Found $totalRecords total audit records.`n" -ForegroundColor Green
 }
 catch {
-    Write-Host "Error searching audit log: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error searching audit log: $_" -ErrorRecord $_
 }
 
 # Export and display results
@@ -235,17 +254,25 @@ if ($results.Count -gt 0) {
         @{ Label='Farklı işlem'; Value=@($results | Select-Object -Unique Operations).Count; Tone='info' }
     )
 
+    $auditNotes = @(
+        'Denetim kayıtlarının saklama süresi lisansa ve saklama ilkelerine bağlıdır: Audit (Standard) 180 gün; Audit (Premium) 1 yıl ve üzeri. Script tarih aralığını kırpmaz.'
+    )
+    if ($retentionNote) { $auditNotes += $retentionNote }
+
     $null = Export-M365Report -Data $results `
         -Title 'Microsoft 365 Birleşik Denetim Günlüğü Raporu' `
         -Subtitle "Denetim kaydı araması — $($StartDate.ToString('yyyy-MM-dd')) – $($EndDate.ToString('yyyy-MM-dd'))" `
         -BaseName 'M365_Denetim_Gunlugu' `
-        -Columns $auditCols -Summary $auditSummary `
+        -Columns $auditCols -Summary $auditSummary -Notes $auditNotes `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No audit records found matching the search criteria." -ForegroundColor Yellow
+    if ($retentionNote) {
+        Write-Host "  Note: part of the range is older than $standardRetentionDays days; records may have expired." -ForegroundColor Yellow
+    }
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

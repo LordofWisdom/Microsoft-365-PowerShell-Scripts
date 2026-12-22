@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 21-Audit-M365LicenseAssignmentChanges.ps1
 Description: License Assignment Change Tracking and Audit Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -45,7 +45,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $script:StartTime = Get-Date
 $script:Results = @()
-$script:ErrorCount = 0
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -74,14 +73,12 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -99,8 +96,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Search audit log
@@ -111,7 +107,9 @@ try {
     $searchParams = @{
         StartDate = $StartDate
         EndDate = $EndDate
-        Operations = "Add-MsolRoleMember,Remove-MsolRoleMember,Set-MsolUserLicense"
+        # Learn "Audit log activities" (User / Role administration). Islem adlari nokta ile biter.
+        # Onceden Msol cmdlet adlari tek bir virgullu dize olarak veriliyordu: hicbir kayitla eslesmezdi.
+        Operations = @('Change user license.', 'Set license properties.', 'Add member to role.', 'Remove member from role.')
         ResultSize = 5000
     }
     
@@ -123,7 +121,7 @@ try {
         $searchParams.Add("UserIds", $AdminUser)
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams
+    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (lisans/rol değişiklikleri)').Records)
     
     Write-Host "Found $(@($auditRecords).Count) audit record(s).`n" -ForegroundColor Green
     
@@ -132,14 +130,13 @@ try {
             $auditData = $record.AuditData | ConvertFrom-Json
             
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
                 TargetUser = Get-M365PropValue $auditData 'ObjectId'
                 Workload = Get-M365PropValue $auditData 'Workload'
                 ClientIP = Get-M365PropValue $auditData 'ClientIP'
                 ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
-                AuditDataJson = $record.AuditData
             }
         }
         catch {
@@ -148,8 +145,7 @@ try {
     }
 }
 catch {
-    Write-Host "Search error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
 
 # Export
@@ -186,16 +182,16 @@ else {
     Write-Host "No license changes found in the specified period." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date
 $script:Duration = $script:EndTime - $script:StartTime
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Execution Summary:" -ForegroundColor Green
 Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
 Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "  Errors: $(@(Get-M365ReadError).Count)" -ForegroundColor White
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Completed.`n" -ForegroundColor Green

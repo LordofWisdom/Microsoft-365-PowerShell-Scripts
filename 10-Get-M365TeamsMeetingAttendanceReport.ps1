@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 10-Get-M365TeamsMeetingAttendanceReport.ps1
 Description: Teams toplantı/çağrı kayıtları (callRecords) katılım raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -58,8 +58,7 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 
 # Validate date range
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -70,18 +69,44 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
-try {
-    $null = Connect-M365GraphService -Scopes @('CallRecords.Read.All')
-    Write-Host ""
+# GET /communications/callRecords YALNIZCA uygulama (application) izniyle calisir;
+# delegated (kullanici) oturumu Microsoft tarafindan desteklenmez.
+# Bu nedenle etkilesimli Connect-MgGraph -Scopes denenmez; once app-only oturum aranir.
+# https://learn.microsoft.com/graph/api/callrecords-cloudcommunications-list-callrecords
+Write-Host "Checking Microsoft Graph session (application permission required)..." -ForegroundColor Cyan
+$ctx = $null
+# Sertifika / yonetilen kimlik ortam degiskenleri ayarliysa app-only oturumu ortak katman acar (IP-17).
+if ($env:M365_GRAPH_CERT_THUMBPRINT -or $env:M365_GRAPH_MANAGED_IDENTITY -eq '1') {
+    try { $null = Connect-M365GraphService -Scopes @('CallRecords.Read.All') }
+    catch { Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_ }
 }
-catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+try { $ctx = Get-MgContext -ErrorAction SilentlyContinue } catch { $ctx = $null }
+$authType = [string](Get-M365PropValue $ctx 'AuthType')
+if (-not $ctx -or $authType -ne 'AppOnly') {
+    Write-Host "ERROR: This report needs an app-only Microsoft Graph session." -ForegroundColor Red
+    Write-Host "  The callRecords API does not support delegated (user) sign-in." -ForegroundColor Yellow
+    Write-Host "  Connect first with an app registration that has the CallRecords.Read.All" -ForegroundColor Yellow
+    Write-Host "  application permission (admin consent), then run this script again, e.g.:" -ForegroundColor Yellow
+    Write-Host "    Connect-MgGraph -ClientId <appId> -TenantId <tenantId> -CertificateThumbprint <thumbprint>" -ForegroundColor White
+    Stop-M365Script -Message "ERROR: This report needs an app-only Microsoft Graph session." -Quiet
+}
+$appRoles = @(Get-M365PropValue $ctx 'Scopes')
+if ($appRoles.Count -gt 0 -and -not ($appRoles -icontains 'CallRecords.Read.All')) {
+    Stop-M365Script -Message "ERROR: The app-only session does not have the CallRecords.Read.All application permission."
+}
+Write-Host "  Using app-only session (AppId: $(Get-M365PropValue $ctx 'ClientId')).`n" -ForegroundColor Green
+
+# Call records are kept for 30 days only; older start dates return nothing.
+$retentionStart = (Get-Date).AddDays(-30)
+if ($StartDate -lt $retentionStart) {
+    Write-Host "WARNING: Call records are kept for 30 days. StartDate moved to $($retentionStart.ToString('yyyy-MM-dd HH:mm'))." -ForegroundColor Yellow
+    $StartDate = $retentionStart
+    if ($StartDate -ge $EndDate) {
+        Stop-M365Script -Message "ERROR: The whole date range is older than 30 days; no call records can exist."
+    }
 }
 
 Write-Host "Search Parameters:" -ForegroundColor Cyan
@@ -97,7 +122,7 @@ $skipped = 0
 try {
     $from = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     $to = $EndDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $uri = "https://graph.microsoft.com/beta/communications/callRecords?`$filter=startDateTime ge $from and startDateTime le $to"
+    $uri = "https://graph.microsoft.com/v1.0/communications/callRecords?`$filter=startDateTime ge $from and startDateTime le $to"
 
     $records = @(Get-M365GraphAll -Uri $uri)
     Write-Host "Found $($records.Count) call record(s).`n" -ForegroundColor Green
@@ -126,30 +151,62 @@ try {
             continue
         }
 
-        $organizerName = [string](Get-M365PropPath $rec 'organizer.user.displayName')
-        if (-not $organizerName) { $organizerName = [string](Get-M365PropPath $rec 'organizer.user.id') }
+        # 'organizer' ve 'participants' kullanimdan kalkti; 30 Haziran 2026'dan beri veri donmuyor.
+        # Yerine organizer_v2 (callRecord metodlarinda varsayilan olarak genisletilir) ve
+        # participants_v2 iliskisi kullanilir (Learn: callrecords-callrecord).
+        $orgIdentity = Get-M365PropPath $rec 'organizer_v2.identity'
+        $organizerName = ''
+        $orgId = ''
+        $orgUpn = ''
+        foreach ($kind in @('user', 'guest', 'phone', 'acsUser', 'spoolUser', 'applicationInstance', 'application')) {
+            $who = Get-M365PropValue $orgIdentity $kind
+            if ($null -ne $who) {
+                $organizerName = [string](Get-M365PropValue $who 'displayName')
+                $orgId = [string](Get-M365PropValue $who 'id')
+                $orgUpn = [string](Get-M365PropValue $who 'userPrincipalName')
+                break
+            }
+        }
+        if (-not $organizerName) { $organizerName = [string](Get-M365PropPath $rec 'organizer.user.displayName') }
+        if (-not $orgId) { $orgId = [string](Get-M365PropPath $rec 'organizer.user.id') }
+        if (-not $organizerName) { $organizerName = $orgId }
 
         if ($OrganizerEmail) {
-            $orgId = [string](Get-M365PropPath $rec 'organizer.user.id')
-            $match = ($organizerName -like "*$OrganizerEmail*") -or ($orgId -like "*$OrganizerEmail*")
+            $match = ($organizerName -like "*$OrganizerEmail*") -or ($orgId -like "*$OrganizerEmail*") -or ($orgUpn -like "*$OrganizerEmail*")
             if (-not $match) { continue }
         }
 
-        $participants = @((Get-M365PropValue $rec 'participants') | Where-Object { $null -ne $_ })
-        $externalCount = 0
-        foreach ($p in $participants) {
-            if ($null -ne (Get-M365PropPath $p 'identity.guest')) { $externalCount++ }
+        # Liste yaniti participants_v2'yi icermez; kayit basina ayri okunur (sayfa basina en fazla 130).
+        $callId = [string](Get-M365PropValue $rec 'id')
+        # Bos liste ile okuma hatasi ayirt edilmeli (Invoke-M365Read bos diziyi $null'a indirger).
+        $totalCount = $null
+        $externalCount = $null
+        $participants = $null
+        try {
+            $participants = @(Get-M365GraphAll -Uri "https://graph.microsoft.com/v1.0/communications/callRecords/$callId/participants_v2")
         }
-        if ($ExternalParticipantsOnly -and $externalCount -eq 0) { continue }
+        catch {
+            Add-M365ReadError -Source 'callRecords participants_v2 (katılımcılar)' -Message $_.Exception.Message
+        }
+        if ($null -ne $participants) {
+            $totalCount = $participants.Count
+            $externalCount = 0
+            foreach ($p in $participants) {
+                if ($null -ne (Get-M365PropPath $p 'identity.guest')) { $externalCount++ }
+            }
+        }
+        # Katilimcilari okunamayan kayit "harici yok" sayilmaz; -ExternalParticipantsOnly ile elenir,
+        # okuma hatasi raporda "Okunamayan kaynak" olarak gorunur.
+        if ($ExternalParticipantsOnly -and -not ($externalCount -gt 0)) { continue }
 
         $script:Results += [PSCustomObject]@{
-            CallId = Get-M365PropValue $rec 'id'
+            CallId = $callId
             CallType = Get-M365PropValue $rec 'type'
             Organizer = $organizerName
             StartTime = $startRaw
             EndTime = $endRaw
             DurationMinutes = $durationMinutes
-            TotalParticipants = $participants.Count
+            TotalParticipants = $totalCount
             ExternalParticipants = $externalCount
             JoinWebUrl = Get-M365PropValue $rec 'joinWebUrl'
         }
@@ -163,11 +220,13 @@ try {
 catch {
     Write-Host "Error retrieving call records: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving call records: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
-    $totalParticipants = ($script:Results | Measure-Object -Property TotalParticipants -Sum).Sum
+    # Katilimcilari okunamayan kayitlar ($null) toplama girmez.
+    $totalParticipants = 0
+    foreach ($row in $script:Results) { if ($null -ne $row.TotalParticipants) { $totalParticipants += [int]$row.TotalParticipants } }
     $avgDuration = [math]::Round(($script:Results | Measure-Object -Property DurationMinutes -Average).Average, 1)
     $withExternal = @($script:Results | Where-Object { $_.ExternalParticipants -gt 0 }).Count
 
@@ -195,7 +254,8 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Harici katılımlı'; Value=$withExternal; Tone=$(if ($withExternal -gt 0) { 'warn' } else { 'ok' }) }
     )
     $mtNotes = @(
-        'Katılım verisi Graph callRecords üzerinden okunur; E5/Teams Premium ve CallRecords.Read.All izni gerekir.',
+        'Katılım verisi Graph v1.0 callRecords üzerinden okunur; E5/Teams Premium ve CallRecords.Read.All izni gerekir.',
+        'Düzenleyici organizer_v2, katılımcılar participants_v2 ilişkisinden okunur (eski organizer/participants alanları 30 Haziran 2026''dan beri veri döndürmüyor). Microsoft, participants_v2 için eksik katılımcıyla ilgili bilinen bir sorun yayımladı; sayılar alt sınır olarak değerlendirilmelidir. Boş katılımcı hücresi, o kaydın katılımcılarının okunamadığını gösterir.',
         'Harici katılımcılar guest kimliğiyle işaretlenmiştir; düzenli toplantılarda gözden geçirin.'
     )
 
@@ -215,5 +275,5 @@ else {
     Write-Host "  - Appropriate Graph API permissions`n" -ForegroundColor White
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 27-Get-M365DLPPolicyReport.ps1
 Description: Data Loss Prevention policy configuration and incidents report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Security & Compliance Center
@@ -73,8 +72,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 function Test-M365DlpLocation {
@@ -85,12 +83,26 @@ function Test-M365DlpLocation {
     return (@($value).Count -gt 0)
 }
 
+# Learn (New-DlpComplianceRule): kosul PswsHashtable[] turundedir. Basit bicim @{Name=...}, gruplu bicim
+# @{operator; groups=@(@{operator; name; sensitivetypes=@(@{name=...}); labels=@(@{name=...})})}. Grup adi
+# ("Default" gibi) bilgi turu degildir; yalnizca icindeki tur ve etiket adlari alinir.
+function Get-M365DlpConditionName {
+    param($Condition)
+    foreach ($item in @($Condition | Where-Object { $null -ne $_ })) {
+        $read = { param($Key) if ($item -is [System.Collections.IDictionary]) { foreach ($k in @($item.Keys)) { if ([string]$k -eq $Key) { return $item[$k] } } } else { Get-M365PropValue $item $Key } }
+        $children = @('groups', 'sensitivetypes', 'labels' | ForEach-Object { & $read $_ } | Where-Object { $null -ne $_ })
+        if ($children.Count -gt 0) { Get-M365DlpConditionName $children }
+        else { $n = [string](& $read 'name'); if ($n) { $n } }
+    }
+}
+
 # Retrieve DLP policies
 Write-Host "Retrieving DLP policies..." -ForegroundColor Cyan
 $script:Results = @()
 $enabledCount = 0
 $disabledCount = 0
 $incidentCount = 0
+$incidentsFailed = $false
 $policyTotal = 0
 
 try {
@@ -114,12 +126,10 @@ try {
             continue
         }
 
-        # Count by status
-        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
-
         # Get policy rules
         $policyName = [string](Get-M365PropValue $policy 'Name')
-        $policyRules = @(Get-DlpComplianceRule -Policy $policyName -ErrorAction SilentlyContinue)
+        $rulesFailed = $false
+        $policyRules = @(Invoke-M365Read -Source 'DLP ilke kuralları (Get-DlpComplianceRule)' -Failed ([ref]$rulesFailed) -ScriptBlock { Get-DlpComplianceRule -Policy $policyName })
 
         # Parse workload locations
         $locations = @()
@@ -127,6 +137,10 @@ try {
         if (Test-M365DlpLocation $policy 'SharePointLocation') { $locations += "SharePoint" }
         if (Test-M365DlpLocation $policy 'OneDriveLocation') { $locations += "OneDrive" }
         if (Test-M365DlpLocation $policy 'TeamsLocation') { $locations += "Teams" }
+        if (Test-M365DlpLocation $policy 'EndpointDlpLocation') { $locations += "Endpoint" }
+        if (Test-M365DlpLocation $policy 'ThirdPartyAppDlpLocation') { $locations += "Cloud Apps" }
+        if (Test-M365DlpLocation $policy 'OnPremisesScannerDlpLocation') { $locations += "On-premises" }
+        if (Test-M365DlpLocation $policy 'PowerBIDlpLocation') { $locations += "Power BI" }
 
         $locationsStr = $locations -join ", "
 
@@ -140,15 +154,11 @@ try {
             }
         }
 
+        # Sayilar rapordaki satirlarla ayni kumeyi saysin (-Workload filtresinden sonra)
+        if ($isEnabled) { $enabledCount++ } else { $disabledCount++ }
+
         # Get sensitive information types
-        $sensitiveTypes = @()
-        foreach ($rule in $policyRules) {
-            $content = @(Get-M365PropValue $rule 'ContentContainsSensitiveInformation' | Where-Object { $null -ne $_ })
-            foreach ($sensitiveInfo in $content) {
-                $typeName = Get-M365PropValue $sensitiveInfo 'Name'
-                if ($typeName) { $sensitiveTypes += $typeName }
-            }
-        }
+        $sensitiveTypes = @(foreach ($rule in $policyRules) { Get-M365DlpConditionName (Get-M365PropValue $rule 'ContentContainsSensitiveInformation') })
         $sensitiveTypesStr = ($sensitiveTypes | Select-Object -Unique) -join "; "
 
         # Parse actions
@@ -166,12 +176,12 @@ try {
             Enabled = $isEnabled
             Mode = Get-M365PropValue $policy 'Mode'
             Workloads = $locationsStr
-            RuleCount = $policyRules.Count
-            SensitiveInfoTypes = $sensitiveTypesStr
-            Actions = $actionsStr
+            RuleCount = if ($rulesFailed) { $null } else { $policyRules.Count }
+            SensitiveInfoTypes = if ($rulesFailed) { 'Okunamadı' } else { $sensitiveTypesStr }
+            Actions = if ($rulesFailed) { 'Okunamadı' } else { $actionsStr }
             Priority = Get-M365PropValue $policy 'Priority'
             CreatedBy = Get-M365PropValue $policy 'CreatedBy'
-            ModifiedBy = Get-M365PropValue $policy 'ModifiedBy'
+            ModifiedBy = Get-M365PropValue $policy 'LastModifiedBy'
             WhenCreated = Get-M365PropValue $policy 'WhenCreatedUTC'
             WhenChanged = Get-M365PropValue $policy 'WhenChangedUTC'
             Comment = Get-M365PropValue $policy 'Comment'
@@ -186,7 +196,11 @@ try {
         Write-Host "`nRetrieving DLP policy match incidents..." -ForegroundColor Cyan
 
         try {
-            $incidents = @(Get-DlpDetailReport -StartDate $IncidentStartDate -EndDate (Get-Date) -ErrorAction SilentlyContinue)
+            # Learn: Get-DlpDetailReport kullanimdan kaldirildi; yerine Export-ActivityExplorerData.
+            if (-not (Get-Command -Name 'Get-DlpDetailReport' -ErrorAction SilentlyContinue)) {
+                throw 'Microsoft bu cmdlet''i kullanımdan kaldırdı. DLP olayları için Purview Etkinlik gezginini veya Export-ActivityExplorerData cmdlet''ini kullanın.'
+            }
+            $incidents = @(Invoke-M365Read -Source 'DLP olay ayrıntıları (Get-DlpDetailReport)' -Failed ([ref]$incidentsFailed) -ScriptBlock { Get-DlpDetailReport -StartDate $IncidentStartDate -EndDate (Get-Date) })
             $incidentCount = $incidents.Count
 
             if ($incidentCount -gt 0) {
@@ -194,29 +208,30 @@ try {
 
                 foreach ($incident in $incidents) {
                     $script:Results += [PSCustomObject]@{
-                        PolicyName = Get-M365PropValue $incident 'PolicyName'
-                        RuleName = Get-M365PropValue $incident 'RuleName'
+                        PolicyName = Get-M365PropValue $incident 'DLPPolicy'
+                        EventType = Get-M365PropValue $incident 'EventType'
                         IncidentDate = Get-M365PropValue $incident 'Date'
-                        User = Get-M365PropValue $incident 'User'
-                        Workloads = Get-M365PropValue $incident 'Workload'
-                        FileName = Get-M365PropValue $incident 'FileName'
+                        User = Get-M365PropValue $incident 'Actor'
+                        Workloads = Get-M365PropValue $incident 'Source'
+                        FileName = Get-M365PropValue $incident 'Title'
                         Location = Get-M365PropValue $incident 'Location'
-                        SensitiveInfoTypes = Get-M365PropValue $incident 'SensitiveType'
+                        SensitiveInfoTypes = Get-M365PropValue $incident 'SensitiveInformationType'
                         Actions = Get-M365PropValue $incident 'Action'
-                        IncidentId = Get-M365PropValue $incident 'IncidentId'
+                        IncidentId = Get-M365PropValue $incident 'ObjectId'
                     }
                 }
             }
         }
         catch {
-            Write-Warning "Could not retrieve DLP incidents: $($_.Exception.Message)"
+            $incidentsFailed = $true
+            Add-M365ReadError -Source 'DLP olay ayrıntıları (Get-DlpDetailReport)' -Message $_.Exception.Message
         }
     }
 }
 catch {
     Write-Host "Error retrieving DLP policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving DLP policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -228,7 +243,7 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  Disabled Policies: $disabledCount" -ForegroundColor Yellow
 
     if ($IncludeIncidents) {
-        Write-Host "  DLP Incidents Included: $incidentCount" -ForegroundColor Cyan
+        Write-Host "  DLP Incidents Included: $(if ($incidentsFailed) { 'okunamadı' } else { $incidentCount })" -ForegroundColor Cyan
     }
 
     # Workload distribution
@@ -258,12 +273,12 @@ if ($script:Results.Count -gt 0) {
         @{ Name='WhenChanged'; Label='Son değişiklik' },
         @{ Name='Comment'; Label='Açıklama' },
         @{ Name='PolicyGuid'; Label='İlke kimliği' },
-        @{ Name='RuleName'; Label='Kural' },
+        @{ Name='EventType'; Label='Olay türü' },
         @{ Name='IncidentDate'; Label='Olay tarihi' },
         @{ Name='User'; Label='Kullanıcı' },
-        @{ Name='FileName'; Label='Dosya' },
+        @{ Name='FileName'; Label='Dosya / konu' },
         @{ Name='Location'; Label='Konum' },
-        @{ Name='IncidentId'; Label='Olay kimliği' }
+        @{ Name='IncidentId'; Label='Nesne kimliği' }
     )
     $dlpSummary = @(
         @{ Label='İlke'; Value=$policyTotal },
@@ -271,7 +286,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
     )
     if ($IncludeIncidents) {
-        $dlpSummary += @{ Label='Olay'; Value=$incidentCount; Tone=$(if ($incidentCount -gt 0) { 'warn' } else { 'ok' }) }
+        $dlpSummary += @{ Label='Olay'; Value=$(if ($incidentsFailed) { 'Okunamadı' } else { $incidentCount }); Tone=$(if ($incidentsFailed -or $incidentCount -gt 0) { 'warn' } else { 'ok' }) }
     }
     $dlpNotes = @(
         'DLP ilkelerini ve hassas bilgi türlerini düzenli gözden geçirin; test modundaki ilkeleri uygun olduğunda zorunlu moda alın.',
@@ -291,5 +306,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

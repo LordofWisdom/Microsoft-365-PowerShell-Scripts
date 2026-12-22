@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 48-Get-InformationBarriersReport.ps1
 Description: Purview Bilgi Engelleri (Information Barriers) ilkeleri ve segmentleri
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -50,8 +50,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
@@ -60,8 +59,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving information barrier policies and segments..." -ForegroundColor Cyan
@@ -81,15 +79,16 @@ try {
         $state = [string](Get-M365PropValue $p 'State')
         if ($EnabledOnly -and $state -ne 'Active') { continue }
 
-        $assigned = @(Get-M365PropValue $p 'AssignedSegments')
-        $assignedText = if ($assigned.Count -gt 0) { ($assigned -join ' -> ') } else { '' }
+        # Learn (New-/Get-InformationBarrierPolicy): AssignedSegment, SegmentsBlocked, SegmentsAllowed.
+        $blocked = @(Get-M365PropValue $p 'SegmentsBlocked' | Where-Object { $_ })
+        $allowed = @(Get-M365PropValue $p 'SegmentsAllowed' | Where-Object { $_ })
 
         $script:Results += [PSCustomObject]@{
             PolicyName = Get-M365PropValue $p 'Name'
             State = $state
-            AssignedSegments = $assignedText
-            Segment1 = Get-M365PropValue $p 'Segment1'
-            Segment2 = Get-M365PropValue $p 'Segment2'
+            AssignedSegment = (@(Get-M365PropValue $p 'AssignedSegment') -join '; ')
+            SegmentsBlocked = $blocked -join '; '
+            SegmentsAllowed = $allowed -join '; '
             Comment = Get-M365PropValue $p 'Comment'
             CreatedBy = Get-M365PropValue $p 'CreatedBy'
             WhenCreated = Get-M365PropValue $p 'WhenCreated'
@@ -102,7 +101,7 @@ try {
 catch {
     Write-Host "Error retrieving policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -118,9 +117,9 @@ if ($script:Results.Count -gt 0) {
     $ibCols = @(
         @{ Name='PolicyName'; Label='İlke adı' },
         @{ Name='State'; Label='Durum' },
-        @{ Name='Segment1'; Label='Segment 1' },
-        @{ Name='Segment2'; Label='Segment 2' },
-        @{ Name='AssignedSegments'; Label='Atanan segmentler' },
+        @{ Name='AssignedSegment'; Label='Atanan segment' },
+        @{ Name='SegmentsBlocked'; Label='Engellenen segmentler' },
+        @{ Name='SegmentsAllowed'; Label='İzin verilen segmentler' },
         @{ Name='Comment'; Label='Açıklama' },
         @{ Name='CreatedBy'; Label='Oluşturan' },
         @{ Name='WhenCreated'; Label='Oluşturulma' },
@@ -148,5 +147,5 @@ else {
     Write-Host "No information barrier policies found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

@@ -2,14 +2,14 @@
 ====================================================================================
 Script Name: 71-Get-CloudAppSecurityReport.ps1
 Description: Microsoft Defender for Cloud Apps uyarıları (Graph security/alerts_v2)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
 REQUIREMENTS:
 • PowerShell 5.1 or higher
 • Microsoft.Graph.Authentication modülü
-• Graph izni: SecurityEvents.Read.All
+• Graph izni: SecurityAlert.Read.All (v1.0 security/alerts_v2, en az yetki)
 
 ====================================================================================
 #>
@@ -55,31 +55,36 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('SecurityEvents.Read.All','SecurityAlert.Read.All')
+    $null = Connect-M365GraphService -Scopes @('SecurityAlert.Read.All')
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving Cloud App Security alerts..." -ForegroundColor Cyan
 $script:Results = @()
 
+# v1.0 alertStatus degerleri: unknown, new, inProgress, resolved (Learn: enums-security).
+# 'dismissed' hicbir uyariyla eslesmez; parametre geriye uyumluluk icin kabul ediliyor.
+if ($AlertStatus -eq 'dismissed') {
+    Write-Host "WARNING: Graph alerts_v2 has no 'dismissed' status (values: new, inProgress, resolved). The report will be empty." -ForegroundColor Yellow
+}
+
 try {
     $since = (Get-Date).AddDays(-$Days).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    $uri = "https://graph.microsoft.com/beta/security/alerts_v2?`$filter=createdDateTime ge $since"
-    $alerts = @(Get-M365GraphAll -Uri $uri)
+    # serviceSource $filter destekler; 'microsoftDefenderForCloudApps' bilinen (sentinel oncesi) uyedir.
+    $uri = "https://graph.microsoft.com/v1.0/security/alerts_v2?`$filter=createdDateTime ge $since and serviceSource eq 'microsoftDefenderForCloudApps'"
+    # Prefer basligi, sentinel sonrasi detectionSource degerlerinin adlariyla donmesi icin.
+    $alerts = @(Get-M365GraphAll -Uri $uri -Headers @{ Prefer = 'include-unknown-enum-members' })
 
     $cloudAlerts = @($alerts | Where-Object {
-        $src = [string](Get-M365PropValue $_ 'serviceSource')
-        $src -match 'Cloud App|CloudApp'
+        [string](Get-M365PropValue $_ 'serviceSource') -eq 'microsoftDefenderForCloudApps'
     })
 
     Write-Host "Found $($cloudAlerts.Count) Cloud App Security alert(s) in last $Days day(s).`n" -ForegroundColor Green
@@ -99,7 +104,11 @@ try {
             Title = Get-M365PropValue $a 'title'
             Severity = Get-M365PropValue $a 'severity'
             Status = $status
-            Category = Get-M365PropValue $a 'category'
+            Category = $(
+                # 'category' v1.0'da kullanimdan kalkiyor; yerine 'categories' (Learn: security-alert)
+                $cats = @(Get-M365PropValue $a 'categories' | Where-Object { $_ })
+                if ($cats.Count -gt 0) { $cats -join ', ' } else { Get-M365PropValue $a 'category' }
+            )
             ServiceSource = Get-M365PropValue $a 'serviceSource'
             DetectionSource = Get-M365PropValue $a 'detectionSource'
             CreatedDateTime = Get-M365PropValue $a 'createdDateTime'
@@ -113,7 +122,7 @@ try {
 catch {
     Write-Host "Error retrieving alerts: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving alerts: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -143,7 +152,7 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Yeni'; Value=$new; Tone=$(if ($new -gt 0) { 'warn' } else { 'ok' }) }
     )
     $casNotes = @(
-        'Cloud App Security uyarıları Graph security/alerts_v2 üzerinden okunur; bulut uygulama envanteri MDA portalındadır.',
+        'Cloud App Security uyarıları Graph v1.0 security/alerts_v2 üzerinden (serviceSource = microsoftDefenderForCloudApps) okunur; bulut uygulama envanteri MDA portalındadır.',
         'Gölge BT (shadow IT) ve riskli OAuth uygulamaları için uygulama denetimi ilkelerini gözden geçirin.'
     )
 
@@ -162,5 +171,5 @@ else {
     Write-Host "No Cloud App Security alerts found in the selected period." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 73-Get-SharePointHubSitesReport.ps1
 Description: SharePoint Online hub sites inventory report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -50,8 +50,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
@@ -60,8 +59,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving hub sites..." -ForegroundColor Cyan
@@ -100,7 +98,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -143,5 +141,5 @@ else {
     Write-Host "No hub sites found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

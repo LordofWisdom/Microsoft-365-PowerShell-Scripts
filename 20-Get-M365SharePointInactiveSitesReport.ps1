@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 20-Get-M365SharePointInactiveSitesReport.ps1
 Description: SharePoint inactive and orphaned sites report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -19,6 +19,7 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 180,
 
     [Parameter(Mandatory=$false)]
@@ -60,8 +61,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to SharePoint Online..." -ForegroundColor Cyan
@@ -70,12 +70,10 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Connection failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Connection failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
-$thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 $orphanedCount = 0
 
 try {
@@ -95,13 +93,13 @@ try {
         $storageUsedMB = [double](Get-M365PropValue $site 'StorageUsageCurrent')
         $storageUsedGB = [math]::Round($storageUsedMB / 1024, 2)
 
-        $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+        $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
         $lastModified = if ($lastModifiedRaw) { $lastModifiedRaw.ToString('yyyy-MM-dd') } else { "Never" }
         $daysSinceModified = if ($lastModifiedRaw) {
             (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
-        } else { 999 }
+        } else { $null }
 
-        $isInactive = ($daysSinceModified -gt $InactiveDays)
+        $isInactive = ($null -eq $daysSinceModified -or $daysSinceModified -gt $InactiveDays)
         $owner = [string](Get-M365PropValue $site 'Owner')
         $isOrphaned = [string]::IsNullOrWhiteSpace($owner)
 
@@ -132,7 +130,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -180,5 +178,5 @@ else {
     Write-Host "No inactive sites found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

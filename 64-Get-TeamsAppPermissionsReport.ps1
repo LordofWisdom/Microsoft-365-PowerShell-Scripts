@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 64-Get-TeamsAppPermissionsReport.ps1
 Description: Microsoft Teams uygulama kataloğu ve dağıtım kaynakları raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -51,8 +51,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Teams..." -ForegroundColor Cyan
@@ -61,8 +60,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving Teams apps..." -ForegroundColor Cyan
@@ -80,16 +78,14 @@ try {
         }
 
         $dist = [string](Get-M365PropValue $app 'DistributionMethod')
+        # Learn magaza uygulamalari icin 'global' adini da kullanir.
+        if ($dist -eq 'global') { $dist = 'store' }
         if ($DistributionMethod -ne "All" -and $dist -ne $DistributionMethod) { continue }
 
         $script:Results += [PSCustomObject]@{
             DisplayName = Get-M365PropValue $app 'DisplayName'
             DistributionMethod = $dist
-            Version = Get-M365PropValue $app 'Version'
-            ExternalId = Get-M365PropValue $app 'ExternalId'
             AppId = Get-M365PropValue $app 'Id'
-            CreatedBy = Get-M365PropValue $app 'CreatedBy'
-            Description = Get-M365PropPath $app 'AppDefinitions.0.Description'
         }
     }
 
@@ -99,7 +95,7 @@ catch {
     Write-Host "Error retrieving Teams apps: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
     if (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue) { Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null }
-    exit 1
+    Stop-M365Script -Message "Error retrieving Teams apps: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -117,10 +113,6 @@ if ($script:Results.Count -gt 0) {
     $appCols = @(
         @{ Name='DisplayName'; Label='Uygulama adı' },
         @{ Name='DistributionMethod'; Label='Dağıtım' },
-        @{ Name='Version'; Label='Sürüm' },
-        @{ Name='CreatedBy'; Label='Ekleyen' },
-        @{ Name='Description'; Label='Açıklama' },
-        @{ Name='ExternalId'; Label='Harici kimlik' },
         @{ Name='AppId'; Label='Uygulama kimliği' }
     )
     $appSummary = @(
@@ -131,7 +123,8 @@ if ($script:Results.Count -gt 0) {
     )
     $appNotes = @(
         'Sideloaded uygulamalar güvenlik incelemesinden geçmemiş olabilir; kurum içi uygulamaları gözden geçirin.',
-        'Uygulama izinlerini ve üçüncü taraf erişimini düzenli olarak denetleyin.'
+        'Uygulama izinlerini ve üçüncü taraf erişimini düzenli olarak denetleyin.',
+        'Get-TeamsApp yalnızca ad, dağıtım yöntemi ve kimlik döndürür; sürüm, ekleyen ve açıklama bu kaynakta yoktur.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -146,7 +139,7 @@ else {
     Write-Host "No Teams apps found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 if ($Disconnect -and (Get-Command Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue)) {
     Disconnect-MicrosoftTeams -ErrorAction SilentlyContinue | Out-Null
 }

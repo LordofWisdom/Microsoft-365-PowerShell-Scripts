@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 36-Get-M365eDiscoveryCasesReport.ps1
 Description: eDiscovery cases, members, searches, and holds report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -55,8 +55,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
@@ -65,17 +64,19 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
 $activeCount = 0
 $closedCount = 0
 $caseTotal = 0
+$premiumFailed = $false
 
 try {
+    # Learn: -CaseType verilmezse yalnizca eDiscovery (Standard) davalari doner; Premium ayri okunur.
     $cases = @(Get-ComplianceCase -ErrorAction Stop)
+    $cases += @(Invoke-M365Read -Source 'eDiscovery Premium davaları (Get-ComplianceCase -CaseType AdvancedEdiscovery)' -Failed ([ref]$premiumFailed) -ScriptBlock { Get-ComplianceCase -CaseType AdvancedEdiscovery } | Where-Object { $null -ne $_ })
     $caseTotal = $cases.Count
 
     Write-Host "Found $caseTotal case(s).`n" -ForegroundColor Green
@@ -88,16 +89,19 @@ try {
         if ($CaseStatus -ne "All" -and $status -ne $CaseStatus) { continue }
 
         $caseName = [string](Get-M365PropValue $case 'Name')
-        $members = @(Get-ComplianceCaseMember -Case $caseName -ErrorAction SilentlyContinue)
-        $searches = @(Get-ComplianceSearch -Case $caseName -ErrorAction SilentlyContinue)
+        $membersFailed = $searchesFailed = $holdsFailed = $false
+        $members = @(Invoke-M365Read -Source 'eDiscovery dava üyeleri (Get-ComplianceCaseMember)' -Failed ([ref]$membersFailed) -ScriptBlock { Get-ComplianceCaseMember -Case $caseName })
+        # Learn: Get-ComplianceSearch -Case yalnizca Standard davalar icindir; Premium icin sayi bos kalir.
+        $isPremium = [string](Get-M365PropValue $case 'CaseType') -eq 'AdvancedEdiscovery'
+        $searches = if ($isPremium) { @() } else { @(Invoke-M365Read -Source 'eDiscovery aramaları (Get-ComplianceSearch)' -Failed ([ref]$searchesFailed) -ScriptBlock { Get-ComplianceSearch -Case $caseName }) }
 
         $holds = "Not Retrieved"
-        $holdCount = 0
+        $holdCount = $null
 
         if ($IncludeHolds) {
-            $caseHolds = @(Get-CaseHoldPolicy -Case $caseName -ErrorAction SilentlyContinue)
-            $holdCount = $caseHolds.Count
-            $holds = if ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
+            $caseHolds = @(Invoke-M365Read -Source 'eDiscovery saklama tutmaları (Get-CaseHoldPolicy)' -Failed ([ref]$holdsFailed) -ScriptBlock { Get-CaseHoldPolicy -Case $caseName })
+            $holdCount = if ($holdsFailed) { $null } else { $caseHolds.Count }
+            $holds = if ($holdsFailed) { 'Okunamadı' } elseif ($holdCount -gt 0) { (@($caseHolds | ForEach-Object { Get-M365PropValue $_ 'Name' }) | Where-Object { $_ }) -join "; " } else { "None" }
         }
 
         $script:Results += [PSCustomObject]@{
@@ -107,8 +111,8 @@ try {
             CreatedDateTime = Get-M365PropValue $case 'CreatedDateTime'
             ClosedDateTime = Get-M365PropValue $case 'ClosedDateTime'
             CreatedBy = Get-M365PropValue $case 'CreatedBy'
-            MemberCount = $members.Count
-            SearchCount = $searches.Count
+            MemberCount = if ($membersFailed) { $null } else { $members.Count }
+            SearchCount = if ($searchesFailed -or $isPremium) { $null } else { @($searches).Count }
             HoldCount = $holdCount
             Holds = $holds
             Description = Get-M365PropValue $case 'Description'
@@ -119,7 +123,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -156,7 +160,8 @@ if ($script:Results.Count -gt 0) {
     )
     $edNotes = @(
         'eDiscovery davaları, bekletmeleri ve aramaları yasal/uyumluluk süreçleri için kritiktir; erişimi sınırlı tutun.',
-        'Aktif bekletmeler saklama süresini uzatabilir; kapatılan davalarda gereksiz bekletmeleri kaldırın.'
+        'Aktif bekletmeler saklama süresini uzatabilir; kapatılan davalarda gereksiz bekletmeleri kaldırın.',
+        'Rapor eDiscovery Standard ve Premium davalarını kapsar. Arama sayısı yalnızca Standard davalarda okunabilir; Premium davalarda boş kalır.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -172,5 +177,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

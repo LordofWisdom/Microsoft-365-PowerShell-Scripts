@@ -2,6 +2,7 @@
 ====================================================================================
 Script Name: 75-Get-AzureADAuthenticationMethodsReport.ps1
 Description: Per-user authentication method registration report (Entra ID)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Version: 3.0
 Last Updated: 2026-07-15
 ====================================================================================
@@ -47,8 +48,7 @@ try {
     Assert-M365Modules -Modules @('Microsoft.Graph.Reports','Microsoft.Graph.Authentication')
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -57,58 +57,30 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving authentication method registration details..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $registrationDetails = @(Get-MgReportAuthenticationMethodUserRegistrationDetail -All -ErrorAction Stop)
-    $userTotal = $registrationDetails.Count
-    Write-Host "Retrieved $userTotal user registration record(s).`n" -ForegroundColor Green
-
-    foreach ($detail in $registrationDetails) {
-        $methodsRegistered = @(Get-M365PropValue $detail 'MethodsRegistered' | Where-Object { $null -ne $_ })
-        $systemPreferred = @(Get-M365PropValue $detail 'SystemPreferredAuthenticationMethods' | Where-Object { $null -ne $_ })
-
-        $script:Results += [PSCustomObject]@{
-            UserPrincipalName = Get-M365PropValue $detail 'UserPrincipalName'
-            UserDisplayName = Get-M365PropValue $detail 'UserDisplayName'
-            UserType = Get-M365PropValue $detail 'UserType'
-            IsAdmin = Get-M365PropValue $detail 'IsAdmin'
-            IsSsprRegistered = Get-M365PropValue $detail 'IsSsprRegistered'
-            IsSsprEnabled = Get-M365PropValue $detail 'IsSsprEnabled'
-            IsSsprCapable = Get-M365PropValue $detail 'IsSsprCapable'
-            IsMfaRegistered = Get-M365PropValue $detail 'IsMfaRegistered'
-            IsMfaCapable = Get-M365PropValue $detail 'IsMfaCapable'
-            IsPasswordlessCapable = Get-M365PropValue $detail 'IsPasswordlessCapable'
-            MethodsRegistered = if ($methodsRegistered.Count -gt 0) { $methodsRegistered -join '; ' } else { '' }
-            IsSystemPreferredAuthenticationMethodEnabled = Get-M365PropValue $detail 'IsSystemPreferredAuthenticationMethodEnabled'
-            SystemPreferredAuthenticationMethods = if ($systemPreferred.Count -gt 0) { $systemPreferred -join '; ' } else { '' }
-            UserPreferredMethodForSecondaryAuthentication = Get-M365PropValue $detail 'UserPreferredMethodForSecondaryAuthentication'
-            LastUpdatedDateTime = Get-M365PropValue $detail 'LastUpdatedDateTime'
-        }
-    }
-    Write-Host "Processing complete.`n" -ForegroundColor Green
+    $report = Get-M365AuthenticationRegistration
 }
 catch {
     Write-Host "Error retrieving registration details: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Ensure the account has AuditLog.Read.All consent and a supported Entra role.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving registration details: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $mfaRegistered = @($script:Results | Where-Object { $_.IsMfaRegistered -eq $true }).Count
-    $ssprRegistered = @($script:Results | Where-Object { $_.IsSsprRegistered -eq $true }).Count
-    $passwordless = @($script:Results | Where-Object { $_.IsPasswordlessCapable -eq $true }).Count
-    $adminsNoMfa = @($script:Results | Where-Object { $_.IsAdmin -eq $true -and $_.IsMfaRegistered -ne $true }).Count
+$mfaRegistered = $report.Summary.MfaRegistered
+$ssprRegistered = $report.Summary.SsprRegistered
+$passwordless = $report.Summary.Passwordless
+$adminsNoMfa = $report.Summary.AdminsNoMfa
 
-    Write-Host "Summary: $($script:Results.Count) user record(s)" -ForegroundColor Green
-    Write-Host "  MFA registered: $mfaRegistered / $($script:Results.Count)" -ForegroundColor White
-    Write-Host "  SSPR registered: $ssprRegistered / $($script:Results.Count)" -ForegroundColor White
+if ($report.Rows.Count -gt 0) {
+    Write-Host "Summary: $($report.Rows.Count) user record(s)" -ForegroundColor Green
+    Write-Host "  MFA registered: $mfaRegistered / $($report.Rows.Count)" -ForegroundColor White
+    Write-Host "  SSPR registered: $ssprRegistered / $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Passwordless capable: $passwordless" -ForegroundColor White
     Write-Host "  Admins without MFA: $adminsNoMfa" -ForegroundColor $(if ($adminsNoMfa -gt 0) { 'Red' } else { 'Green' })
 
@@ -130,22 +102,18 @@ if ($script:Results.Count -gt 0) {
         @{ Name='LastUpdatedDateTime'; Label='Son güncelleme' }
     )
     $authSummary = @(
-        @{ Label='Kullanıcı'; Value=$script:Results.Count },
-        @{ Label='MFA kayıtlı'; Value=$mfaRegistered; Tone=$(if ($mfaRegistered -eq $script:Results.Count) { 'ok' } else { 'warn' }) },
+        @{ Label='Kullanıcı'; Value=$report.Rows.Count },
+        @{ Label='MFA kayıtlı'; Value=$mfaRegistered; Tone=$(if ($mfaRegistered -eq $report.Rows.Count) { 'ok' } else { 'warn' }) },
         @{ Label='SSPR kayıtlı'; Value=$ssprRegistered; Tone='info' },
         @{ Label='Parolasız'; Value=$passwordless; Tone='info' },
         @{ Label='MFA olmayan yönetici'; Value=$adminsNoMfa; Tone=$(if ($adminsNoMfa -gt 0) { 'bad' } else { 'ok' }) }
     )
-    $authNotes = @(
-        'MFA kaydı olmayan yöneticileri derhal MFA''ya kaydedin; koşullu erişimle MFA zorunlu kılın.',
-        'Bu veri Entra ID tarafından saatler düzeyinde gecikmeli güncellenebilir.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Entra ID Kimlik Doğrulama Yöntemleri Raporu' `
         -Subtitle 'Kullanıcı bazında MFA, SSPR ve parolasız kayıt durumu' `
         -BaseName 'Entra_Kimlik_Dogrulama_Yontemleri' `
-        -Columns $authCols -Summary $authSummary -Notes $authNotes `
+        -Columns $authCols -Summary $authSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsAdmin = @{ 'True' = 'info'; 'False' = '' }; IsMfaRegistered = @{ 'True' = 'ok'; 'False' = 'bad' }; IsSsprRegistered = @{ 'True' = 'ok'; 'False' = 'warn' }; IsPasswordlessCapable = @{ 'True' = 'ok'; 'False' = '' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
@@ -154,4 +122,4 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread

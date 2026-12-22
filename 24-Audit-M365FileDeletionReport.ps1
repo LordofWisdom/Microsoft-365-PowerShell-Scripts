@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 24-Audit-M365FileDeletionReport.ps1
 Description: File and Document Deletion Audit Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -45,7 +45,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $script:StartTime = Get-Date
 $script:Results = @()
-$script:ErrorCount = 0
 
 # Display script information
 Write-Host "Script: $($MyInvocation.MyCommand.Name)" -ForegroundColor Cyan
@@ -74,14 +73,12 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date after end date."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -99,8 +96,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Search
@@ -111,7 +107,8 @@ try {
     $searchParams = @{
         StartDate = $StartDate
         EndDate = $EndDate
-        Operations = "FileDeleted,FileRecycled"
+        # Learn "Audit log activities" (File and page activities)
+        Operations = @('FileDeleted', 'FileRecycled', 'FileDeletedFirstStageRecycleBin', 'FileDeletedSecondStageRecycleBin')
         RecordType = "SharePointFileOperation"
         ResultSize = 5000
     }
@@ -121,10 +118,11 @@ try {
     }
     
     if ($SiteUrl) {
-        $searchParams.Add("SiteIds", $SiteUrl)
+        # -SiteIds site GUID'i bekler; URL ile kisitlama ObjectIds + '*' ile yapilir (Learn: Search-UnifiedAuditLog -ObjectIds)
+        $searchParams.Add("ObjectIds", @(($SiteUrl.TrimEnd('/')) + '/*'))
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams
+    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (dosya silme)').Records)
     
     Write-Host "Found $(@($auditRecords).Count) deletion record(s).`n" -ForegroundColor Green
     
@@ -133,7 +131,7 @@ try {
             $auditData = $record.AuditData | ConvertFrom-Json
             
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 User = $record.UserIds
                 Operation = $record.Operations
                 FileName = Get-M365PropValue $auditData 'SourceFileName'
@@ -152,8 +150,7 @@ try {
     }
 }
 catch {
-    Write-Host "Search error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
 
 # Export
@@ -199,16 +196,16 @@ else {
     Write-Host "No file deletions found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 # Comprehensive cleanup and summary
 $script:EndTime = Get-Date
 $script:Duration = $script:EndTime - $script:StartTime
 
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Execution Summary:" -ForegroundColor Green
 Write-Host "  Duration: $($script:Duration.TotalSeconds) seconds" -ForegroundColor White
 Write-Host "  Results: $($script:Results.Count) items" -ForegroundColor White
-Write-Host "  Errors: $script:ErrorCount" -ForegroundColor White
-Write-Host "\n====================================================================================\n" -ForegroundColor Cyan
+Write-Host "  Errors: $(@(Get-M365ReadError).Count)" -ForegroundColor White
+Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Completed.`n" -ForegroundColor Green

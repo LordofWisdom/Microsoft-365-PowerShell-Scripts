@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 07-Get-M365SharePointExternalSharingReport.ps1
 Description: SharePoint Online external sharing and external user report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell", "Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to SharePoint Online
@@ -73,14 +72,15 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Determine sites to check
 Write-Host "Retrieving SharePoint sites..." -ForegroundColor Cyan
 $results = @()
 $anonymousLinksCount = 0
+$unreadSites = 0
+$firstReadError = ''
 
 try {
     if ($SiteUrl) {
@@ -111,7 +111,21 @@ try {
 
         try {
             # Direct external users on this site collection
-            $externalUsers = @(Get-SPOExternalUser -SiteUrl $siteUrlValue -ErrorAction SilentlyContinue)
+            # Learn: -PageSize <= 50, -Position = sifir tabanli baslangic indeksi. Sayfa dolu geldikce devam.
+            $externalUsers = New-Object System.Collections.Generic.List[object]
+            $seenExternal = @{}
+            $position = 0
+            for ($pageNo = 0; $pageNo -lt 2000; $pageNo++) {
+                $page = @(Get-SPOExternalUser -SiteUrl $siteUrlValue -Position $position -PageSize 50 -ErrorAction Stop)
+                $added = 0
+                foreach ($u in $page) {
+                    $key = [string](Get-M365PropValue $u 'Email')
+                    if (-not $key) { $key = "#$position-$added" }
+                    if (-not $seenExternal.ContainsKey($key)) { $seenExternal[$key] = $true; $externalUsers.Add($u); $added++ }
+                }
+                if ($page.Count -lt 50 -or $added -eq 0) { break }
+                $position += $page.Count
+            }
             if ($SharingLinkType -eq "All" -or $SharingLinkType -eq "Direct") {
                 foreach ($externalUser in $externalUsers) {
                     $results += [PSCustomObject]@{
@@ -149,16 +163,34 @@ try {
             }
         }
         catch {
+            # Okunamayan site raporda gorunur (Faz 3.5): "harici paylasim yok" sanilmasin.
             Write-Warning "Error processing site $siteUrlValue`: $($_.Exception.Message)"
+            $unreadSites++
+            if (-not $firstReadError) { $firstReadError = $_.Exception.Message }
+            $results += [PSCustomObject]@{
+                SiteUrl = $siteUrlValue
+                SiteTitle = $siteTitle
+                ShareType = "Okunamadı"
+                ExternalUser = "Okunamadı: $($_.Exception.Message)"
+                DisplayName = ""
+                InvitedBy = ""
+                WhenCreated = $null
+                SharingCapability = $sharingCapability
+                AllowsAnonymous = $allowsAnonymous
+                RiskLevel = "Unknown"
+            }
         }
     }
 
     Write-Progress -Activity "Analyzing Site Sharing" -Completed
+    if ($unreadSites -gt 0) {
+        Add-M365ReadError -Source "Harici kullanıcı listesi ($unreadSites site)" -Message $firstReadError
+    }
 }
 catch {
     Write-Host "Error retrieving sites or sharing information: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving sites or sharing information: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -201,7 +233,7 @@ if ($results.Count -gt 0) {
         -Subtitle 'Harici kullanıcılar ve anonim paylaşım yapılandırması' `
         -BaseName 'SharePoint_Harici_Paylasim' `
         -Columns $shareCols -Summary $shareSummary -Notes $shareNotes `
-        -BadgeRules @{ ShareType = @{ 'Doğrudan harici kullanıcı' = 'warn'; 'Anonim paylaşım açık' = 'bad' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn' }; AllowsAnonymous = @{ 'True' = 'bad'; 'False' = 'ok' } } `
+        -BadgeRules @{ ShareType = @{ 'Doğrudan harici kullanıcı' = 'warn'; 'Anonim paylaşım açık' = 'bad'; 'Okunamadı' = 'warn' }; RiskLevel = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Unknown' = 'warn' }; AllowsAnonymous = @{ 'True' = 'bad'; 'False' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
@@ -209,5 +241,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

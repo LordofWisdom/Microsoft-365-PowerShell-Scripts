@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 45-Get-MobileDeviceManagementReport.ps1
 Description: Intune/MDM cihaz sahipliği, kayıt türü ve yönetim aracısı raporu
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph (Intune)..." -ForegroundColor Cyan
@@ -69,8 +68,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving managed devices..." -ForegroundColor Cyan
@@ -94,10 +92,10 @@ try {
         if ($OwnerType -ne "All" -and $owner -ne $OwnerType) { continue }
         if ($ManagementAgent -ne "All" -and $agent -ne $ManagementAgent) { continue }
 
-        $lastSync = Get-M365PropValue $device 'LastSyncDateTime'
-        $daysSinceSync = 999
+        $lastSync = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
+        $daysSinceSync = $null
         if ($lastSync) {
-            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = 999 }
+            try { $daysSinceSync = (New-TimeSpan -Start ([datetime]$lastSync) -End (Get-Date)).Days } catch { $daysSinceSync = $null }
         }
         $isStale = ($lastSync -and ([datetime]$lastSync -lt $staleDate))
 
@@ -129,7 +127,7 @@ try {
 catch {
     Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving devices: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -197,5 +195,5 @@ else {
     Write-Host "No managed devices found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

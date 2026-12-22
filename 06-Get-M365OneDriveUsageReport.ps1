@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 06-Get-M365OneDriveUsageReport.ps1
 Description: OneDrive for Business storage and usage analysis
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -25,6 +25,7 @@ param(
     [int]$MinimumStorageGB,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 90,
 
     [Parameter(Mandatory=$false)]
@@ -57,6 +58,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 OneDrive Usage Report Generator" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -65,8 +69,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Online.SharePoint.PowerShell","Microsoft.Graph.Users","Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to SharePoint Online
@@ -76,8 +79,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to SharePoint Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Also connect to Microsoft Graph for user details
@@ -89,24 +91,24 @@ try {
 catch {
     Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Retrieve OneDrive sites
 Write-Host "Retrieving OneDrive for Business sites..." -ForegroundColor Cyan
 $results = @()
-$thresholdDate = (Get-Date).AddDays(-$InactiveDays)
 $totalStorageGB = 0
 $totalUsedGB = 0
 $inactiveCount = 0
 $overQuotaCount = 0
 
 try {
+    # Learn (Get-SPOSite -Filter): Template yalnizca filtredeki tek ozellikse kullanilabilir ve
+    # SharePoint filtresinde tirnak kacisi belgelenmemis. Bu yuzden sunucuya yalnizca Template
+    # gider; sahip (Owner) eslesmesi istemcide yapilir (Faz 5.3, D-027).
+    $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'")
     if ($UserPrincipalName) {
-        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Owner -eq '$UserPrincipalName' -and Template -eq 'SPSPERS#10'")
-    }
-    else {
-        $sites = @(Get-SPOSite -IncludePersonalSite $true -Limit All -Filter "Template -eq 'SPSPERS#10'")
+        $sites = @($sites | Where-Object { [string]$_.Owner -eq $UserPrincipalName })
     }
 
     $siteTotal = $sites.Count
@@ -129,14 +131,14 @@ try {
             $percentUsed = if ($storageQuotaGB -gt 0) { [math]::Round(($storageUsedGB / $storageQuotaGB) * 100, 2) } else { 0 }
 
             # Determine activity status
-            $lastModifiedRaw = Get-M365PropValue $site 'LastContentModifiedDate'
+            $lastModifiedRaw = ConvertFrom-M365ServiceTime -KeepUnspecified (Get-M365PropValue $site 'LastContentModifiedDate')
             $daysSinceModified = if ($lastModifiedRaw) {
                 (New-TimeSpan -Start $lastModifiedRaw -End (Get-Date)).Days
             } else {
-                999
+                $null
             }
 
-            $isInactive = ($daysSinceModified -gt $InactiveDays)
+            $isInactive = ($null -eq $daysSinceModified -or $daysSinceModified -gt $InactiveDays)
             $isOverQuota = ($percentUsed -gt 100)
 
             if ($isInactive) { $inactiveCount++ }
@@ -159,7 +161,7 @@ try {
                 try {
                     $owner = Get-M365PropValue $site 'Owner'
                     if ($owner) {
-                        $mgUser = Get-MgUser -UserId $owner -Property DisplayName, AccountEnabled -ErrorAction SilentlyContinue
+                        $mgUser = Invoke-M365Read -Source 'OneDrive sahibi kullanıcı ayrıntıları (Get-MgUser)' -ScriptBlock { Get-MgUser -UserId $owner -Property DisplayName, AccountEnabled }
                         if ($mgUser) {
                             $userDisplayName = Get-M365PropValue $mgUser 'DisplayName'
                             $userEnabled = Get-M365PropValue $mgUser 'AccountEnabled'
@@ -167,7 +169,7 @@ try {
                     }
                 }
                 catch {
-                    # Continue with Unknown values
+                    Add-M365ReadError -Source 'OneDrive sahibi kullanıcı ayrıntıları (Get-MgUser)' -Message $_.Exception.Message
                 }
 
                 $results += [PSCustomObject]@{
@@ -188,7 +190,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error processing site $(Get-M365PropValue $site 'Url'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen OneDrive sitesi' -Message "$(Get-M365PropValue $site 'Url'): $($_.Exception.Message)"
         }
     }
 
@@ -197,7 +199,7 @@ try {
 catch {
     Write-Host "Error retrieving OneDrive sites: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving OneDrive sites: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -252,5 +254,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

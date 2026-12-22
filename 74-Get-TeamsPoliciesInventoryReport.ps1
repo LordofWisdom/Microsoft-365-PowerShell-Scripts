@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 74-Get-TeamsPoliciesInventoryReport.ps1
 Description: Microsoft Teams meeting, messaging and calling policy inventory
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -47,8 +47,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Teams..." -ForegroundColor Cyan
@@ -57,8 +56,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 function New-M365TeamsPolicyRow {
@@ -87,20 +85,21 @@ $callingCount = 0
 Write-Host "Retrieving Teams policies..." -ForegroundColor Cyan
 
 try {
-    $meetingPolicies = @(Get-CsTeamsMeetingPolicy -ErrorAction SilentlyContinue)
-    $meetingCount = $meetingPolicies.Count
+    $meetFailed = $msgFailed = $callFailed = $false
+    $meetingPolicies = @(Invoke-M365Read -Source 'Teams toplantı ilkeleri' -Failed ([ref]$meetFailed) -ScriptBlock { Get-CsTeamsMeetingPolicy })
+    $meetingCount = if ($meetFailed) { 'Okunamadı' } else { $meetingPolicies.Count }
     foreach ($p in $meetingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Toplantı' -Policy $p -Properties @('AllowAnonymousUsersToJoinMeeting', 'AutoAdmittedUsers', 'AllowCloudRecording', 'AllowExternalParticipantGiveRequestControl', 'AllowTranscription')
     }
 
-    $messagingPolicies = @(Get-CsTeamsMessagingPolicy -ErrorAction SilentlyContinue)
-    $messagingCount = $messagingPolicies.Count
+    $messagingPolicies = @(Invoke-M365Read -Source 'Teams mesajlaşma ilkeleri' -Failed ([ref]$msgFailed) -ScriptBlock { Get-CsTeamsMessagingPolicy })
+    $messagingCount = if ($msgFailed) { 'Okunamadı' } else { $messagingPolicies.Count }
     foreach ($p in $messagingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Mesajlaşma' -Policy $p -Properties @('AllowUserChat', 'AllowUserEditMessage', 'AllowUserDeleteMessage', 'AllowGiphy', 'AllowMemes')
     }
 
-    $callingPolicies = @(Get-CsTeamsCallingPolicy -ErrorAction SilentlyContinue)
-    $callingCount = $callingPolicies.Count
+    $callingPolicies = @(Invoke-M365Read -Source 'Teams arama ilkeleri' -Failed ([ref]$callFailed) -ScriptBlock { Get-CsTeamsCallingPolicy })
+    $callingCount = if ($callFailed) { 'Okunamadı' } else { $callingPolicies.Count }
     foreach ($p in $callingPolicies) {
         $script:Results += New-M365TeamsPolicyRow -PolicyType 'Arama' -Policy $p -Properties @('AllowPrivateCalling', 'AllowVoicemail', 'AllowCallGroups', 'AllowDelegation')
     }
@@ -110,7 +109,7 @@ try {
 catch {
     Write-Host "Error retrieving Teams policies: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving Teams policies: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -151,5 +150,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

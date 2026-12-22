@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 37-Get-M365SensitivityLabelsReport.ps1
 Description: Sensitivity labels configuration and publishing report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -54,8 +54,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Security & Compliance..." -ForegroundColor Cyan
@@ -64,40 +63,61 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
+}
+
+# Etiketin korumasi Get-Label ciktisinda ayri alan degildir; LabelActions icinde JSON metinleri olarak gelir:
+# {"Type":"encrypt","SubType":null,"Settings":[{"Key":"disabled","Value":"false"},...]}. "disabled=true" olan
+# eylem kapalidir. LabelActions hic yoksa ya da cozulemezse sonuc "Bilinmiyor" olur, "Hayir" degil.
+function Test-M365LabelAction {
+    param($Label, [string[]]$ActionType)
+    if (-not $Label.PSObject.Properties['LabelActions']) { return 'Bilinmiyor' }
+    try {
+        foreach ($json in @(Get-M365PropValue $Label 'LabelActions' | Where-Object { $_ })) {
+            $parsed = [string]$json | ConvertFrom-Json -ErrorAction Stop
+            foreach ($action in @($parsed)) {
+                if ($ActionType -notcontains [string](Get-M365PropValue $action 'Type')) { continue }
+                $off = @(Get-M365PropValue $action 'Settings' | Where-Object { [string](Get-M365PropValue $_ 'Key') -eq 'disabled' -and [string](Get-M365PropValue $_ 'Value') -eq 'true' })
+                if ($off.Count -eq 0) { return $true }
+            }
+        }
+        return $false
+    }
+    catch { return 'Bilinmiyor' }
 }
 
 $script:Results = @()
 $labelTotal = 0
+$policiesFailed = $false
 
 try {
     $labels = @(Get-Label -ErrorAction Stop)
     $labelTotal = $labels.Count
-    $labelPolicies = @(Get-LabelPolicy -ErrorAction SilentlyContinue)
+    $labelPolicies = @(Invoke-M365Read -Source 'Duyarlılık etiketi ilkeleri (Get-LabelPolicy)' -Failed ([ref]$policiesFailed) -ScriptBlock { Get-LabelPolicy })
     Write-Host "Found $labelTotal label(s), $($labelPolicies.Count) label policy/policies.`n" -ForegroundColor Green
 
     foreach ($label in $labels) {
         $labelGuid = [string](Get-M365PropValue $label 'Guid')
+        $labelKeys = @('Guid', 'ImmutableId', 'Name' | ForEach-Object { [string](Get-M365PropValue $label $_) } | Where-Object { $_ })
 
-        $labelPolicy = $null
-        foreach ($p in $labelPolicies) {
-            $policyLabels = @(Get-M365PropValue $p 'Labels' | Where-Object { $null -ne $_ })
-            if ($policyLabels -contains $labelGuid) { $labelPolicy = $p; break }
-        }
+        $publishedBy = @(foreach ($p in $labelPolicies) {
+            $policyLabels = @(Get-M365PropValue $p 'Labels' | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+            if (@($labelKeys | Where-Object { $policyLabels -contains $_ }).Count -gt 0) { [string](Get-M365PropValue $p 'Name') }
+        })
 
-        $isPublished = ($null -ne $labelPolicy)
+        $isPublished = ($publishedBy.Count -gt 0)
+        if ($policiesFailed) { $isPublished = 'Okunamadı' }
         if ($PublishedOnly -and -not $isPublished) { continue }
 
         $script:Results += [PSCustomObject]@{
             LabelName = Get-M365PropValue $label 'DisplayName'
             Description = Get-M365PropValue $label 'Comment'
             IsPublished = $isPublished
-            PublishedBy = if ($labelPolicy) { Get-M365PropValue $labelPolicy 'Name' } else { "Not Published" }
+            PublishedBy = if ($policiesFailed) { 'Okunamadı' } elseif ($isPublished) { $publishedBy -join '; ' } else { "Not Published" }
             Priority = Get-M365PropValue $label 'Priority'
-            EncryptionEnabled = Get-M365PropValue $label 'EncryptionEnabled'
-            ContentMarkingEnabled = Get-M365PropValue $label 'ContentMarkingEnabled'
-            SiteAndGroupProtectionEnabled = Get-M365PropValue $label 'SiteAndGroupProtectionEnabled'
+            EncryptionEnabled = Test-M365LabelAction -Label $label -ActionType 'encrypt'
+            ContentMarkingEnabled = Test-M365LabelAction -Label $label -ActionType 'applycontentmarking', 'applywatermarking'
+            SiteAndGroupProtectionEnabled = Test-M365LabelAction -Label $label -ActionType 'protectgroup', 'protectsite'
             ParentLabel = Get-M365PropValue $label 'ParentId'
             Tooltip = Get-M365PropValue $label 'Tooltip'
             CreatedBy = Get-M365PropValue $label 'CreatedBy'
@@ -110,17 +130,18 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
-    $publishedCount = @($script:Results | Where-Object { $_.IsPublished -eq $true }).Count
-    $encryptionCount = @($script:Results | Where-Object { $_.EncryptionEnabled -eq $true }).Count
+    $publishedCount = @($script:Results | Where-Object { $_.IsPublished -is [bool] -and $_.IsPublished }).Count
+    $encryptionUnknown = @($script:Results | Where-Object { $_.EncryptionEnabled -is [string] }).Count
+    $encryptionCount = if ($encryptionUnknown -gt 0) { 'Bilinmiyor' } else { @($script:Results | Where-Object { $_.EncryptionEnabled -is [bool] -and $_.EncryptionEnabled }).Count }
 
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Sensitivity Labels Summary:" -ForegroundColor Green
     Write-Host "  Total Labels: $labelTotal" -ForegroundColor White
-    Write-Host "  Published Labels: $publishedCount" -ForegroundColor Green
+    Write-Host "  Published Labels: $(if ($policiesFailed) { 'okunamadı' } else { $publishedCount })" -ForegroundColor Green
     Write-Host "  Encryption Enabled: $encryptionCount" -ForegroundColor Cyan
 
     $labelCols = @(
@@ -141,9 +162,9 @@ if ($script:Results.Count -gt 0) {
     )
     $labelSummary = @(
         @{ Label='Etiket'; Value=$script:Results.Count },
-        @{ Label='Yayınlanan'; Value=$publishedCount; Tone='ok' },
+        @{ Label='Yayınlanan'; Value=$(if ($policiesFailed) { 'Okunamadı' } else { $publishedCount }); Tone=$(if ($policiesFailed) { 'warn' } else { 'ok' }) },
         @{ Label='Şifreleme'; Value=$encryptionCount; Tone='info' },
-        @{ Label='Yayınlanmayan'; Value=($script:Results.Count - $publishedCount); Tone=$(if (($script:Results.Count - $publishedCount) -gt 0) { 'warn' } else { 'ok' }) }
+        @{ Label='Yayınlanmayan'; Value=$(if ($policiesFailed) { 'Okunamadı' } else { $script:Results.Count - $publishedCount }); Tone=$(if ($policiesFailed -or ($script:Results.Count - $publishedCount) -gt 0) { 'warn' } else { 'ok' }) }
     )
     $labelNotes = @(
         'Hassasiyet etiketlerini kurumsal bilgi koruma politikasına göre yapılandırın ve yayınlayın.',
@@ -166,5 +187,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

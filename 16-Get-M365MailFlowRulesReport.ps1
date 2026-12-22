@@ -1,8 +1,8 @@
 ﻿<#
 ====================================================================================
 Script Name: 16-Get-M365MailFlowRulesReport.ps1
-Description: Production-ready M365 reporting script
-Version: 2.0 - Production Ready
+Description: M365 reporting script (pre-release)
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -59,8 +59,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
@@ -73,7 +72,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: Ensure ExchangeOnlineManagement module is up to date: Update-Module ExchangeOnlineManagement" -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Retrieve transport rules
@@ -132,42 +131,63 @@ try {
             continue
         }
         
+        # Asagidaki sutunlar kosul/eylemlerin yalnizca yaygin olanlarini ayristirir. Kuralin tam metni
+        # (Description) ayrica yazilir; ayristirilamayan bir kosul "None" gibi gosterilmez.
+        $description = ([string](Get-M365PropValue $rule 'Description')).Trim()
+        $hasDescription = $description -ne ''
+
         # Parse conditions
         $conditions = @()
-        if ($rule.From) { $conditions += "From: $($rule.From -join ', ')" }
-        if ($rule.FromMemberOf) { $conditions += "From Member Of: $($rule.FromMemberOf -join ', ')" }
-        if ($rule.SentTo) { $conditions += "Sent To: $($rule.SentTo -join ', ')" }
-        if ($rule.SentToMemberOf) { $conditions += "Sent To Member Of: $($rule.SentToMemberOf -join ', ')" }
-        if ($rule.SubjectContainsWords) { $conditions += "Subject Contains: $($rule.SubjectContainsWords -join ', ')" }
-        if ($rule.SubjectOrBodyContainsWords) { $conditions += "Subject/Body Contains: $($rule.SubjectOrBodyContainsWords -join ', ')" }
-        if ($rule.AttachmentExtensionMatchesWords) { $conditions += "Attachment Ext: $($rule.AttachmentExtensionMatchesWords -join ', ')" }
-        if ($rule.FromScope) { $conditions += "From Scope: $($rule.FromScope)" }
-        if ($rule.SentToScope) { $conditions += "Sent To Scope: $($rule.SentToScope)" }
+        if ((Get-M365PropValue $rule 'From')) { $conditions += "From: $((Get-M365PropValue $rule 'From') -join ', ')" }
+        if ((Get-M365PropValue $rule 'FromMemberOf')) { $conditions += "From Member Of: $((Get-M365PropValue $rule 'FromMemberOf') -join ', ')" }
+        if ((Get-M365PropValue $rule 'SentTo')) { $conditions += "Sent To: $((Get-M365PropValue $rule 'SentTo') -join ', ')" }
+        if ((Get-M365PropValue $rule 'SentToMemberOf')) { $conditions += "Sent To Member Of: $((Get-M365PropValue $rule 'SentToMemberOf') -join ', ')" }
+        if ((Get-M365PropValue $rule 'SubjectContainsWords')) { $conditions += "Subject Contains: $((Get-M365PropValue $rule 'SubjectContainsWords') -join ', ')" }
+        if ((Get-M365PropValue $rule 'SubjectOrBodyContainsWords')) { $conditions += "Subject/Body Contains: $((Get-M365PropValue $rule 'SubjectOrBodyContainsWords') -join ', ')" }
+        if ((Get-M365PropValue $rule 'AttachmentExtensionMatchesWords')) { $conditions += "Attachment Ext: $((Get-M365PropValue $rule 'AttachmentExtensionMatchesWords') -join ', ')" }
+        if ((Get-M365PropValue $rule 'FromScope')) { $conditions += "From Scope: $((Get-M365PropValue $rule 'FromScope'))" }
+        if ((Get-M365PropValue $rule 'SentToScope')) { $conditions += "Sent To Scope: $((Get-M365PropValue $rule 'SentToScope'))" }
         
-        $conditionsStr = if ($conditions.Count -gt 0) { $conditions -join "; " } else { "None" }
+        $conditionsStr = if ($conditions.Count -gt 0) { $conditions -join "; " } elseif ($hasDescription) { "Kural metnine bakın" } else { "None" }
         
         # Parse exceptions
         $exceptions = @()
-        if ($rule.ExceptIfFrom) { $exceptions += "Except From: $($rule.ExceptIfFrom -join ', ')" }
-        if ($rule.ExceptIfSentTo) { $exceptions += "Except Sent To: $($rule.ExceptIfSentTo -join ', ')" }
+        if ((Get-M365PropValue $rule 'ExceptIfFrom')) { $exceptions += "Except From: $((Get-M365PropValue $rule 'ExceptIfFrom') -join ', ')" }
+        if ((Get-M365PropValue $rule 'ExceptIfSentTo')) { $exceptions += "Except Sent To: $((Get-M365PropValue $rule 'ExceptIfSentTo') -join ', ')" }
         
-        $exceptionsStr = if ($exceptions.Count -gt 0) { $exceptions -join "; " } else { "None" }
+        $exceptionsStr = if ($exceptions.Count -gt 0) { $exceptions -join "; " } elseif ($hasDescription) { "Kural metnine bakın" } else { "None" }
         
         # Parse actions
         $actions = @()
-        if ($rule.RejectMessageReasonText) { $actions += "Reject: $($rule.RejectMessageReasonText)" }
-        if ($rule.DeleteMessage) { $actions += "Delete Message" }
-        if ($rule.Quarantine) { $actions += "Quarantine" }
-        if ($rule.RedirectMessageTo) { $actions += "Redirect To: $($rule.RedirectMessageTo -join ', ')" }
-        if ($rule.BlindCopyTo) { $actions += "BCC: $($rule.BlindCopyTo -join ', ')" }
-        if ($rule.ModifySubject) { $actions += "Modify Subject: $($rule.ModifySubject)" }
-        if ($rule.PrependSubject) { $actions += "Prepend Subject: $($rule.PrependSubject)" }
-        if ($rule.SetSCL) { $actions += "Set SCL: $($rule.SetSCL)" }
-        if ($rule.ApplyClassification) { $actions += "Apply Classification: $($rule.ApplyClassification)" }
-        if ($rule.ApplyHtmlDisclaimerText) { $actions += "Add Disclaimer" }
-        if ($rule.SetHeaderName) { $actions += "Set Header: $($rule.SetHeaderName) = $($rule.SetHeaderValue)" }
+        if ((Get-M365PropValue $rule 'RejectMessageReasonText')) { $actions += "Reject: $((Get-M365PropValue $rule 'RejectMessageReasonText'))" }
+        if ((Get-M365PropValue $rule 'DeleteMessage')) { $actions += "Delete Message" }
+        if ((Get-M365PropValue $rule 'Quarantine')) { $actions += "Quarantine" }
+        if ((Get-M365PropValue $rule 'RedirectMessageTo')) { $actions += "Redirect To: $((Get-M365PropValue $rule 'RedirectMessageTo') -join ', ')" }
+        if ((Get-M365PropValue $rule 'BlindCopyTo')) { $actions += "BCC: $((Get-M365PropValue $rule 'BlindCopyTo') -join ', ')" }
+        if ((Get-M365PropValue $rule 'PrependSubject')) { $actions += "Prepend Subject: $((Get-M365PropValue $rule 'PrependSubject'))" }
+        if ((Get-M365PropValue $rule 'SetSCL')) { $actions += "Set SCL: $((Get-M365PropValue $rule 'SetSCL'))" }
+        if ((Get-M365PropValue $rule 'ApplyClassification')) { $actions += "Apply Classification: $((Get-M365PropValue $rule 'ApplyClassification'))" }
+        if ((Get-M365PropValue $rule 'ApplyHtmlDisclaimerText')) { $actions += "Add Disclaimer" }
+        if ((Get-M365PropValue $rule 'SetHeaderName')) { $actions += "Set Header: $((Get-M365PropValue $rule 'SetHeaderName')) = $((Get-M365PropValue $rule 'SetHeaderValue'))" }
+        # Kopya / yonlendirme eylemleri veri sizintisi acisindan onemli; onceden raporda gorunmuyordu.
+        foreach ($extra in @(
+                @{ Name = 'CopyTo'; Text = 'CC' }
+                @{ Name = 'AddToRecipients'; Text = 'Add To' }
+                @{ Name = 'AddManagerAsRecipientType'; Text = 'Add Manager As' }
+                @{ Name = 'ModerateMessageByUser'; Text = 'Moderate By' }
+                @{ Name = 'RouteMessageOutboundConnector'; Text = 'Route Via Connector' }
+                @{ Name = 'SmtpRejectMessageRejectText'; Text = 'SMTP Reject' }
+                @{ Name = 'GenerateIncidentReport'; Text = 'Incident Report To' }
+                @{ Name = 'RemoveHeader'; Text = 'Remove Header' }
+                @{ Name = 'ApplyRightsProtectionTemplate'; Text = 'Rights Protection' })) {
+            $value = Get-M365PropValue $rule $extra.Name
+            if ($value) { $actions += "$($extra.Text): $(@($value) -join ', ')" }
+        }
+        foreach ($flag in 'ModerateMessageByManager', 'ApplyOME', 'RemoveOME', 'RemoveOMEv2', 'RouteMessageOutboundRequireTls', 'StopRuleProcessing') {
+            if ((Get-M365PropValue $rule $flag) -eq $true) { $actions += $flag }
+        }
         
-        $actionsStr = if ($actions.Count -gt 0) { $actions -join "; " } else { "None" }
+        $actionsStr = if ($actions.Count -gt 0) { $actions -join "; " } elseif ($hasDescription) { "Kural metnine bakın" } else { "None" }
         
         $obj = [PSCustomObject]@{
             RuleName = $rule.Name
@@ -178,10 +198,11 @@ try {
             Conditions = $conditionsStr
             Exceptions = $exceptionsStr
             Actions = $actionsStr
-            Comments = $rule.Comments
-            CreatedBy = $rule.CreatedBy
-            WhenChanged = $rule.WhenChanged
-            RuleVersion = $rule.RuleVersion
+            RuleText = $description
+            Comments = (Get-M365PropValue $rule 'Comments')
+            CreatedBy = (Get-M365PropValue $rule 'CreatedBy')
+            WhenChanged = (Get-M365PropValue $rule 'WhenChanged')
+            RuleVersion = (Get-M365PropValue $rule 'RuleVersion')
             IsSecurityRule = $isSecurityRule
             RuleIdentity = $rule.Identity
         }
@@ -192,8 +213,7 @@ try {
     Write-Progress -Activity "Processing Mail Flow Rules" -Completed
 }
 catch {
-    Write-Host "Error retrieving transport rules: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving transport rules: $_" -ErrorRecord $_
 }
 
 # Export and display results
@@ -220,6 +240,7 @@ if ($results.Count -gt 0) {
         @{ Name='Conditions'; Label='Koşullar' },
         @{ Name='Exceptions'; Label='İstisnalar' },
         @{ Name='Actions'; Label='Eylemler' },
+        @{ Name='RuleText'; Label='Kural metni' },
         @{ Name='Comments'; Label='Açıklama' },
         @{ Name='CreatedBy'; Label='Oluşturan' },
         @{ Name='WhenChanged'; Label='Son değişiklik' },
@@ -231,7 +252,8 @@ if ($results.Count -gt 0) {
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Güvenlik odaklı'; Value=@($results | Where-Object { $_.IsSecurityRule -eq $true }).Count; Tone='info' }
     )
-    $flowNotes = @('Posta akışı kurallarını düzenli gözden geçirin; gereksiz/devre dışı kuralları temizleyin.')
+    $flowNotes = @('Posta akışı kurallarını düzenli gözden geçirin; gereksiz/devre dışı kuralları temizleyin.',
+        'Koşul, istisna ve eylem sütunları yalnızca yaygın ayarları gösterir; kuralın tamamı "Kural metni" sütunundadır. Kategori ve "güvenlik kuralı" bilgisi kural adındaki sözcüklere dayanır.')
 
     $null = Export-M365Report -Data $results `
         -Title 'Microsoft 365 Posta Akışı Kuralları Raporu' `
@@ -246,5 +268,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -5,13 +5,13 @@ kullanıcı kimliğiyle çalıştırılsa bile) okunabilir **HTML** ve **Excel (
 (Enter = Masaüstü), ileride NAS / başka klasör seçilebilsin.
 
 ## Durum
-- Ortak katman hazır: `_Common/M365-ReportOutput.ps1` (harici modül gerektirmez; PS 5.1 ve 7+).
+- Ortak katman hazır: `src/M365Reports/Core/ReportOutput.ps1`, `_Common/M365-ReportOutput.ps1` onu yükler (Faz 6.1; harici modül gerektirmez; PS 5.1 ve 7+).
 - Bağlanan scriptler: **01–75** (aşağıdaki tabloda ✅) — hepsi ortak yardımcılara geçirildi; yalnızca `00-Install-M365Modules` yardımcı betiği tablo dışı.
 - **Windows PowerShell 5.1 üzerinde uçtan uca test edildi (2026-12-08):** masaüstü tespiti, HTML+XLSX üretimi,
   Türkçe karakterler, rozet/özet. Mock Graph/Exchange verisiyle **9 scriptin tamamı** rapor üretti
   (9 HTML + 9 XLSX; zip bütünlüğü, openpyxl açılışı, Türkçe sayfa/başlıklar ve satır sayıları doğrulandı).
 - Yazılanlar/sağlamlaştırılanlar:
-  - Eksik modül artık **otomatik kurulur** (`Assert-M365Modules`, varsayılan CurrentUser).
+  - Eksik modülde script durur ve `00`'a yönlendirir (`Assert-M365Modules`; IP-11 öncesinde otomatik kuruluyordu).
   - Graph/Exchange oturumu **yeniden kullanılır**, script sonunda kapatılmaz (isteğe bağlı `-Disconnect`).
   - OneDrive'a taşınmış Masaüstü için kullanıcının **kendi ortam değişkenleri** ile yol çözümü.
   - Kaynaktan gelen hatalar düzeltildi: 16 dosyada geçersiz `"$Level: $Message"` (→ `${Level}`),
@@ -25,7 +25,7 @@ kullanıcı kimliğiyle çalıştırılsa bile) okunabilir **HTML** ve **Excel (
 | `Export-M365Report` | Ana giriş. HTML + XLSX (+ isteğe bağlı CSV) üretir, konumu sorar, HTML'i açmayı önerir. |
 | `Get-M365InteractiveUser` | explorer.exe sahibini bulur → SID → profil yolu → Masaüstü/Belgeler/İndirilenler (OneDrive taşımaları dahil, `User Shell Folders` ham değerinden). |
 | `Expand-M365UserPath` | `%VAR%` ifadelerini **kullanıcının kendi** ortam değişkenleriyle genişletir (OneDrive redirect düzeltmesi). |
-| `Assert-M365Modules` | Gerekli modülleri denetler; eksikse `Install-Module` ile otomatik kurar (`-Scope CurrentUser/AllUsers`, `-NoAutoInstall`). |
+| `Assert-M365Modules` | Gerekli modülleri denetler; eksikse durur, `requirements.psd1`'deki sürümden farklıysa uyarır. env `M365_AUTO_INSTALL_MODULES=1`: sabit sürümü kurar (`-Scope CurrentUser/AllUsers`; `-NoAutoInstall` bunu ezer). |
 | `Connect-M365GraphService` | Var olan Graph oturumunu yeniden kullanır; eksik izin varsa yeniden yetkilendirir. |
 | `Connect-M365ExchangeOnline` | Mevcut Exchange Online oturumunu yeniden kullanır, yoksa bağlanır. |
 | `Connect-M365PowerPlatform` | Power Platform oturumunu yeniden kullanır, yoksa `Add-PowerAppsAccount` ile bağlanır. |
@@ -37,7 +37,7 @@ kullanıcı kimliğiyle çalıştırılsa bile) okunabilir **HTML** ve **Excel (
 | `Close-M365Session` | Varsayılan olarak bağlı **bırakır**; yalnızca `-Disconnect` ile kapatır (Graph, Exchange, Power Platform, Power BI). |
 | `Resolve-M365OutputDirectory` | Öncelik: `-OutputDirectory` → env `M365_REPORT_DIR` → (`-NoPrompt`/etkileşimsiz ise Masaüstü) → menü. |
 | Menü kısayolları | 1 Masaüstü (varsayılan) · 2 Belgeler · 3 İndirilenler · 4 `C:\IT-Raporlar` · 5 NAS/UNC (kaydedilir) · 6 Özel yol · 7 Son kullanılan |
-| Ayar dosyası | `%ProgramData%\M365Reports\ayarlar.json` (son klasör, NAS yolu) |
+| Ayar dosyası | `%APPDATA%\M365Reports\ayarlar.json` (son klasör, NAS yolu; çalıştıran hesaba özel). Eski `%ProgramData%` dosyası okunmaz (IP-22). env `M365_REPORT_ALLOWED_UNC_HOSTS`: izinli UNC sunucuları. |
 
 Yazılamayan konumda uyarı verir ve Masaüstüne düşer.
 

@@ -1,0 +1,61 @@
+# Gercek tenant'a BAGLANMAZ. Contract testleri _Common/dev/mocks.ps1 ile calisir.
+# Gizli anahtar (secret) gerektirmez ve kullanmaz.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.shell }} - ${{ matrix.suite }}
+    runs-on: windows-latest
+    # Tum testler tek surecte sirayla calisir; yerelde parcalarin toplami 20 dakikayi asiyor.
+    timeout-minutes: 60
+    defaults:
+      run:
+        # Adimlarin shell alaninda matrix baglami kullanilamaz; burada kullanilabilir.
+        shell: ${{ matrix.shell }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows PowerShell 5.1: scriptlerin birincil hedefi. Tum testler.
+          - shell: powershell
+            suite: all
+            tags: ''
+          # PowerShell 7: ortak katman ve statik kontroller. Contract testleri alt surec olarak
+          # yine powershell.exe kullanir (Power Platform modulleri yalnizca 5.1'de calisir);
+          # PS 7 alt sureci icin M365_TEST_ENGINE=pwsh ayri bir is olarak eklenebilir
+          # (yerelde PS 7.7.1 ile 93/93 gecti; mock'lar modul surum kisitlarini gizler).
+          - shell: pwsh
+            suite: unit-static
+            tags: 'Unit,Static'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Araclari kur (Pester 5.5+, PSScriptAnalyzer)
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -MinimumVersion 1.21.0 -Scope CurrentUser -Force
+
+      - name: Testleri calistir
+        run: |
+          $tags = '${{ matrix.tags }}'
+          $a = @{ ResultPath = "$PWD\testResults-${{ matrix.shell }}.xml"; Output = 'Detailed' }
+          if ($tags) { $a.Tag = $tags -split ',' }
+          & .\tests\Invoke-Tests.ps1 @a
+          exit $LASTEXITCODE
+
+      - name: Test sonuclarini yukle
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.shell }}
+          path: testResults-*.xml

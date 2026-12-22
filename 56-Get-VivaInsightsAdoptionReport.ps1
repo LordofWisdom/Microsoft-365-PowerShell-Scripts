@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 56-Get-VivaInsightsAdoptionReport.ps1
 Description: Microsoft 365 collaboration and adoption analytics (Viva Insights style)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -19,15 +19,16 @@ REQUIREMENTS:
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$DaysBack = 30,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="KALDIRILDI: kişi bazlı iyilik/tükenmişlik tahmini artık üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$IncludeWellbeingMetrics,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ek analiz üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedAnalytics,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: kişi sıralaması üretilmez (gizlilik, D-006; geriye uyumluluk için kabul edilir)")]
     [ValidateRange(1,100)]
     [int]$TopUsers = 10,
 
@@ -52,26 +53,38 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    DetailedAnalytics = 'Ek analiz üretilmez; rapor her zaman aynı kullanım sütunlarını içerir.'
+    TopUsers          = 'En etkin kişi sıralaması üretilmez (kişi bazlı değerlendirme, gizlilik kararı D-006).'
+})
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft Viva Insights Adoption Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
+
+if ($IncludeWellbeingMetrics) {
+    # Eski surum her calisan icin sabit katsayilarla "iyilik puani" ve "tukenmislik riski"
+    # TAHMIN ediyordu. Bu, bilimsel dayanagi olmayan kisi bazli saglik/performans cikarimidir
+    # (KVKK/GDPR olculuk ilkesi). Microsoft Viva Insights da bireysel veriyi yalnizca
+    # calisanin kendisine gosterir. Bu nedenle ozellik kaldirildi.
+    Write-Host "WARNING: -IncludeWellbeingMetrics is no longer supported and is ignored." -ForegroundColor Yellow
+    Write-Host "  Per-user wellbeing/burnout estimates were removed for privacy (KVKK/GDPR).`n" -ForegroundColor Yellow
+}
 
 try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('Analytics.Read','Reports.Read.All','User.Read.All')
+    $null = Connect-M365GraphService -Scopes @('Reports.Read.All')
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 function ConvertTo-M365Number {
@@ -143,26 +156,6 @@ try {
 
         if ($collaborationScore -gt 50) { $highCollaborators++ }
 
-        # Optional wellbeing estimates (derived, not Viva Insights API data)
-        $focusHours = 0
-        $afterHoursWork = 0
-        $wellbeingScore = 0
-        $burnoutRisk = "Low"
-
-        if ($IncludeWellbeingMetrics) {
-            $focusHours = [math]::Round(40 - $meetingHours, 1)
-            if ($focusHours -lt 0) { $focusHours = 0 }
-
-            $afterHoursWork = [math]::Round($emailsSent * 0.15, 1)
-
-            $wellbeingScore = [math]::Round(100 - ($afterHoursWork * 2) - (($meetingHours - 20) * 0.5), 0)
-            if ($wellbeingScore -lt 0) { $wellbeingScore = 0 }
-            if ($wellbeingScore -gt 100) { $wellbeingScore = 100 }
-
-            if ($wellbeingScore -lt 50 -or $meetingHours -gt 30) { $burnoutRisk = "High" }
-            elseif ($wellbeingScore -lt 70 -or $meetingHours -gt 25) { $burnoutRisk = "Medium" }
-        }
-
         # Engagement level
         $engagementLevel = "Low"
         if ($collaborationScore -gt 50) { $engagementLevel = "High" }
@@ -179,10 +172,6 @@ try {
             TeamsMessages = $teamsMessages
             CollaborationScore = $collaborationScore
             EngagementLevel = $engagementLevel
-            FocusHours = $focusHours
-            AfterHoursWork = $afterHoursWork
-            WellbeingScore = $wellbeingScore
-            BurnoutRisk = $burnoutRisk
             LastActivityDate = Get-M365PropValue $user 'Last Activity Date'
             ReportPeriodDays = $DaysBack
         }
@@ -194,7 +183,7 @@ catch {
     Write-Host "Error retrieving activity data: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Note: Ensure you have appropriate licensing and permissions.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving activity data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -223,12 +212,6 @@ if ($script:Results.Count -gt 0) {
         @{ Name='LastActivityDate'; Label='Son etkinlik' },
         @{ Name='ReportPeriodDays'; Label='Dönem (gün)' }
     )
-    if ($IncludeWellbeingMetrics) {
-        $vivaCols += @{ Name='FocusHours'; Label='Odak saati (tahmini)' }
-        $vivaCols += @{ Name='AfterHoursWork'; Label='Mesai dışı (tahmini)' }
-        $vivaCols += @{ Name='WellbeingScore'; Label='İyilik puanı (tahmini)' }
-        $vivaCols += @{ Name='BurnoutRisk'; Label='Tükenmişlik riski (tahmini)' }
-    }
 
     $vivaSummary = @(
         @{ Label='Kullanıcı'; Value=$script:Results.Count },
@@ -238,7 +221,7 @@ if ($script:Results.Count -gt 0) {
     )
     $vivaNotes = @(
         'İş birliği puanı ve etkileşim düzeyi, Microsoft 365 kullanım raporlarındaki e-posta/toplantı/mesaj sayılarından türetilir.',
-        'Odak saati, mesai dışı çalışma ve iyilik puanı tahmini değerlerdir; Viva Insights API verisi değildir ve karar için tek başına kullanılmamalıdır.'
+        'Bu rapor Viva Insights API verisi kullanmaz. Kişi bazında iyilik/tükenmişlik tahmini, kişisel veri ve ölçülülük (KVKK/GDPR) gereği raporlanmaz.'
     )
 
     $null = Export-M365Report -Data $script:Results `
@@ -246,7 +229,7 @@ if ($script:Results.Count -gt 0) {
         -Subtitle "İş birliği ve etkileşim analizi — $period dönemi" `
         -BaseName 'Viva_Benimseme' `
         -Columns $vivaCols -Summary $vivaSummary -Notes $vivaNotes `
-        -BadgeRules @{ EngagementLevel = @{ 'High' = 'ok'; 'Medium' = 'info'; 'Low' = 'warn' }; IsActive = @{ 'True' = 'ok'; 'False' = 'warn' }; BurnoutRisk = @{ 'High' = 'bad'; 'Medium' = 'warn'; 'Low' = 'ok' } } `
+        -BadgeRules @{ EngagementLevel = @{ 'High' = 'ok'; 'Medium' = 'info'; 'Low' = 'warn' }; IsActive = @{ 'True' = 'ok'; 'False' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
@@ -254,5 +237,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

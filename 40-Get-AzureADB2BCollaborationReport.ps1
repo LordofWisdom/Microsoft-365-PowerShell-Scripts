@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 40-Get-AzureADB2BCollaborationReport.ps1
 Description: Azure AD B2B external collaboration settings and guest governance
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -59,213 +59,39 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Identity.SignIns", "Microsoft.Graph.Users")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $context = Connect-M365GraphService -Scopes @("Policy.Read.All", "Directory.Read.All", "User.Read.All")
+    $null = Connect-M365GraphService -Scopes @("Policy.Read.All", "User.Read.All")
 }
 catch {
-    Write-Host "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)" -ErrorRecord $_
 }
-
-# Initialize results
-$script:Results = @()
-$guestUserCount = 0
-
-# Retrieve B2B authorization policy
-Write-Host "Retrieving Azure AD B2B collaboration policies..." -ForegroundColor Cyan
 
 try {
-    $authPolicy = Get-MgPolicyAuthorizationPolicy -ErrorAction Stop
-    
-    if ($authPolicy) {
-        Write-Host "Retrieved B2B authorization policy.`n" -ForegroundColor Green
-        
-        # Parse guest user role permissions
-        $guestUserRole = $authPolicy.GuestUserRoleId
-        $guestUserRoleName = switch ($guestUserRole) {
-            "10dae51f-b6af-4016-8d66-8c2a99b929b3" { "Guest User Access (Most Restrictive)" }
-            "2af84b1e-32c8-42b7-82bc-daa82404023b" { "Restricted Guest User Access" }
-            "a0b1b346-4d3e-4e8b-98f8-753987be4970" { "Guest User Access (Same as Member Users)" }
-            default { "Custom Role" }
-        }
-        
-        # Parse external collaboration settings
-        $allowInvites = $authPolicy.AllowInvitesFrom
-        $allowedToInviteGuests = $authPolicy.AllowedToSignUpEmailBasedSubscriptions
-        
-        # Create policy summary object
-        $obj = [PSCustomObject]@{
-            Category = "B2B Authorization Policy"
-            Setting = "Guest User Role"
-            Value = $guestUserRoleName
-            Description = "Defines what guest users can see and do"
-            Enabled = "N/A"
-            Details = $guestUserRole
-        }
-        $script:Results += $obj
-        
-        $obj = [PSCustomObject]@{
-            Category = "B2B Authorization Policy"
-            Setting = "Who Can Invite Guests"
-            Value = $allowInvites
-            Description = "Controls who can invite external users"
-            Enabled = "N/A"
-            Details = "AllowInvitesFrom property"
-        }
-        $script:Results += $obj
-        
-        $obj = [PSCustomObject]@{
-            Category = "B2B Authorization Policy"
-            Setting = "Email Subscriptions"
-            Value = $allowedToInviteGuests
-            Description = "Allow email-based subscriptions"
-            Enabled = "N/A"
-            Details = "Email subscription setting"
-        }
-        $script:Results += $obj
-    }
+    $report = Get-M365ExternalCollaboration -IncludeGuestUsers:$IncludeGuestUsers -ShowCrossTenantAccess:$ShowCrossTenantAccess -DetailedOutput:$DetailedOutput
 }
 catch {
-    Write-Host "Error retrieving B2B authorization policy: $_" -ForegroundColor Red
+    Write-Host "Error collecting data: $($_.Exception.Message)" -ForegroundColor Red
+    Close-M365Session -Disconnect:$Disconnect
+    Stop-M365Script -Message "Error collecting data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-# Retrieve external identities policy
-try {
-    Write-Host "Retrieving external identities policy..." -ForegroundColor Cyan
-    
-    $externalPolicy = Get-MgPolicyExternalIdentitiesPolicy -ErrorAction SilentlyContinue
-    
-    if ($externalPolicy) {
-        $obj = [PSCustomObject]@{
-            Category = "External Identities Policy"
-            Setting = "Allow External Identities"
-            Value = $externalPolicy.AllowExternalIdentitiesToLeave
-            Description = "Whether external identities can leave the organization"
-            Enabled = $externalPolicy.AllowExternalIdentitiesToLeave
-            Details = "External identities configuration"
-        }
-        $script:Results += $obj
-    }
-}
-catch {
-    Write-Warning "Could not retrieve external identities policy (may not be configured)"
-}
+$guestUserCount = $report.Summary.GuestUserCount
+$activeGuestCount = $report.Summary.ActiveGuestCount
+$guestReadFailed = $report.Summary.GuestReadFailed
 
-# Retrieve cross-tenant access settings
-if ($ShowCrossTenantAccess) {
-    Write-Host "Retrieving cross-tenant access settings..." -ForegroundColor Cyan
-    
-    try {
-        $crossTenantAccess = Get-MgPolicyCrossTenantAccessPolicyDefault -ErrorAction SilentlyContinue
-        
-        if ($crossTenantAccess) {
-            # Inbound settings
-            $inboundAllowed = $false
-            if ($crossTenantAccess.InboundTrust) {
-                $inboundAllowed = $crossTenantAccess.InboundTrust.IsCompliantDeviceAccepted
-            }
-            $obj = [PSCustomObject]@{
-                Category = "Cross-Tenant Access"
-                Setting = "Inbound - Accept Compliant Devices"
-                Value = $inboundAllowed
-                Description = "Accept compliant devices from other tenants"
-                Enabled = $inboundAllowed
-                Details = "Inbound trust configuration"
-            }
-            $script:Results += $obj
-            
-            # Outbound settings
-            $outboundAllowed = $null
-            if ($crossTenantAccess.B2BCollaborationOutbound -and $crossTenantAccess.B2BCollaborationOutbound.Applications) {
-                $outboundAllowed = $crossTenantAccess.B2BCollaborationOutbound.Applications.AccessType
-            }
-            $obj = [PSCustomObject]@{
-                Category = "Cross-Tenant Access"
-                Setting = "Outbound Collaboration"
-                Value = $outboundAllowed
-                Description = "Outbound B2B collaboration access type"
-                Enabled = "N/A"
-                Details = "Outbound B2B settings"
-            }
-            $script:Results += $obj
-        }
-    }
-    catch {
-        Write-Warning "Could not retrieve cross-tenant access settings"
-    }
-}
-
-# Get guest users if requested
-if ($IncludeGuestUsers) {
-    Write-Host "Retrieving guest user accounts..." -ForegroundColor Cyan
-    
-    try {
-        $guestUsers = Get-MgUser -Filter "userType eq 'Guest'" -All -ErrorAction Stop
-        $guestUserCount = @($guestUsers).Count
-        
-        Write-Host "Found $guestUserCount guest user(s).`n" -ForegroundColor Green
-        
-        if ($DetailedOutput) {
-            $progressCounter = 0
-            
-            foreach ($guest in $guestUsers) {
-                $progressCounter++
-                Write-Progress -Activity "Processing Guest Users" -Status "Guest $progressCounter of $guestUserCount" -PercentComplete (($progressCounter / $guestUserCount) * 100)
-                
-                # Get last sign-in
-                $lastSignIn = "Never"
-                $signInActivity = Get-M365PropValue $guest 'SignInActivity'
-                if ($signInActivity) {
-                    $lastSignIn = $signInActivity.LastSignInDateTime
-                }
-                
-                $obj = [PSCustomObject]@{
-                    Category = "Guest User"
-                    Setting = $guest.DisplayName
-                    Value = $guest.UserPrincipalName
-                    Description = "External guest user account"
-                    Enabled = $guest.AccountEnabled
-                    Details = "Last Sign-In: $lastSignIn"
-                    CreatedDateTime = Get-M365PropValue $guest 'CreatedDateTime'
-                    ExternalUserState = Get-M365PropValue $guest 'ExternalUserState'
-                }
-                $script:Results += $obj
-            }
-            
-            Write-Progress -Activity "Processing Guest Users" -Completed
-        }
-        else {
-            $obj = [PSCustomObject]@{
-                Category = "Guest Users Summary"
-                Setting = "Total Guest Users"
-                Value = $guestUserCount
-                Description = "Total number of guest users in directory"
-                Enabled = "N/A"
-                Details = "Use -DetailedOutput to see individual guests"
-            }
-            $script:Results += $obj
-        }
-    }
-    catch {
-        Write-Host "Error retrieving guest users: $_" -ForegroundColor Red
-    }
-}
-
-# Export and display results
-if ($script:Results.Count -gt 0) {
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "B2B Collaboration Summary:" -ForegroundColor Green
-    Write-Host "  Total Settings Retrieved: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Settings Retrieved: $($report.Rows.Count)" -ForegroundColor White
     
-    if ($IncludeGuestUsers) {
+    if ($IncludeGuestUsers -and -not $guestReadFailed) {
         Write-Host "  Total Guest Users: $guestUserCount" -ForegroundColor Yellow
-        Write-Host "  Active Guest Users: $(@($guestUsers | Where-Object { $_.AccountEnabled -eq $true }).Count)" -ForegroundColor Green
+        Write-Host "  Active Guest Users: $activeGuestCount" -ForegroundColor Green
     }
     
     # Export to CSV
@@ -280,18 +106,17 @@ if ($script:Results.Count -gt 0) {
         @{ Name='CreatedDateTime'; Label='Oluşturma' }
     )
     $b2bSummary = @(
-        @{ Label='Bulunan ayar'; Value=$script:Results.Count }
+        @{ Label='Bulunan ayar'; Value=$report.Rows.Count }
     )
     if ($IncludeGuestUsers) {
-        $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$guestUserCount; Tone=$(if ($guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
+        $b2bSummary += @{ Label='Konuk kullanıcı'; Value=$(if ($guestReadFailed) { 'Okunamadı' } else { $guestUserCount }); Tone=$(if ($guestReadFailed -or $guestUserCount -gt 0) { 'warn' } else { 'ok' }) }
     }
-    $b2bNotes = @('B2B işbirliği ayarlarını güvenlik uyumu için düzenli olarak gözden geçirin.')
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Azure AD B2B İşbirliği Ayarları Raporu' `
         -Subtitle 'Dış işbirliği (B2B) yapılandırması ve konuk erişimi' `
         -BaseName 'AzureAD_B2B_Isbirligi' `
-        -Columns $b2bCols -Summary $b2bSummary -Notes $b2bNotes `
+        -Columns $b2bCols -Summary $b2bSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
@@ -299,5 +124,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

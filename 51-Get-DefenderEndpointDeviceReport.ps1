@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 51-Get-DefenderEndpointDeviceReport.ps1
 Description: Microsoft Defender for Endpoint device security report (via Intune managed devices)
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -33,6 +33,7 @@ param(
     [switch]$IncludeVulnerabilities,
 
     [Parameter(Mandatory=$false)]
+    [ValidateRange(1, 3650)]
     [int]$InactiveDays = 30,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -66,8 +67,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.DeviceManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Graph
@@ -77,8 +77,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Initialize results
@@ -86,6 +85,7 @@ $script:Results = @()
 $highRiskCount = 0
 $mediumRiskCount = 0
 $lowRiskCount = 0
+$noRiskDataCount = 0
 $activeThreatsCount = 0
 
 # Retrieve devices
@@ -113,18 +113,25 @@ try {
             $complianceState = [string](Get-M365PropValue $device 'ComplianceState')
             $operatingSystem = [string](Get-M365PropValue $device 'OperatingSystem')
 
-            # Use real risk level from Defender integration when available
-            $deviceRisk = [string](Get-M365PropValue $device 'RiskLevel')
-            if ([string]::IsNullOrWhiteSpace($deviceRisk) -or $deviceRisk -eq 'unknown') {
-                if ($complianceState -eq "noncompliant") { $deviceRisk = "High" }
-                elseif ($complianceState -eq "inGracePeriod") { $deviceRisk = "Medium" }
-                else { $deviceRisk = "Low" }
+            # managedDevice (v1.0) has no riskLevel property. The documented threat signal is
+            # partnerReportedThreatState, set only when a Mobile Threat Defense partner (e.g. Defender
+            # for Endpoint via the Intune connector) reports for the device. Risk is NOT derived from
+            # compliance: a compliant device without threat data is reported as 'None' (no data).
+            $threatState = [string](Get-M365PropValue $device 'PartnerReportedThreatState')
+            $deviceRisk = switch ($threatState) {
+                'highSeverity'   { 'High' }
+                'compromised'    { 'High' }
+                'mediumSeverity' { 'Medium' }
+                'lowSeverity'    { 'Low' }
+                'secured'        { 'Low' }
+                default          { 'None' }
             }
 
             switch ($deviceRisk) {
                 "High" { $highRiskCount++ }
                 "Medium" { $mediumRiskCount++ }
                 "Low" { $lowRiskCount++ }
+                default { $noRiskDataCount++ }
             }
 
             # Filter by risk level
@@ -136,43 +143,51 @@ try {
             }
 
             # Real detected malware state when requested (Windows only)
-            $threatCount = 0
-            $criticalThreats = 0
+            # Sorgulanmayan (-IncludeVulnerabilities yok veya Windows degil) cihazda bos; "tehdit yok" degil.
+            $threatCount = $null
+            $criticalThreats = $null
+            $threatFailed = $false
             if ($IncludeVulnerabilities -and $operatingSystem -eq 'Windows') {
                 try {
                     $deviceId = [string](Get-M365PropValue $device 'Id')
-                    $threats = @(Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId -ErrorAction SilentlyContinue)
-                    $threatCount = $threats.Count
-                    foreach ($threat in $threats) {
-                        $severity = [string](Get-M365PropValue $threat 'Severity')
-                        if ($severity -in @('high','severe','critical')) { $criticalThreats++ }
+                    $threats = @(Invoke-M365Read -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -Failed ([ref]$threatFailed) -ScriptBlock { Get-MgDeviceManagementManagedDeviceWindowsProtectionStateDetectedMalwareState -ManagedDeviceId $deviceId })
+                    if (-not $threatFailed) {
+                        $threatCount = $threats.Count
+                        $criticalThreats = 0
+                        foreach ($threat in $threats) {
+                            $severity = [string](Get-M365PropValue $threat 'Severity')
+                            if ($severity -in @('high','severe','critical')) { $criticalThreats++ }
+                        }
                     }
                 }
                 catch {
-                    $threatCount = 0
-                    $criticalThreats = 0
+                    $threatFailed = $true
+                    $threatCount = $null
+                    $criticalThreats = $null
+                    Add-M365ReadError -Source 'Cihaz bazlı algılanan kötü amaçlı yazılımlar' -Message $_.Exception.Message
                 }
             }
 
-            $hasActiveThreats = ($threatCount -gt 0)
-            if ($hasActiveThreats) { $activeThreatsCount++ }
+            $hasActiveThreats = if ($threatFailed) { 'Okunamadı' } elseif ($null -eq $threatCount) { $null } else { $threatCount -gt 0 }
+            if ($hasActiveThreats -eq $true) { $activeThreatsCount++ }
 
             if ($ActiveThreatsOnly -and -not $hasActiveThreats) { continue }
 
             # Calculate days since last sync
-            $lastSyncRaw = Get-M365PropValue $device 'LastSyncDateTime'
+            $lastSyncRaw = ConvertFrom-M365ServiceTime (Get-M365PropValue $device 'LastSyncDateTime')
             $daysSinceLastSeen = if ($lastSyncRaw) {
                 (New-TimeSpan -Start $lastSyncRaw -End (Get-Date)).Days
             } else {
-                999
+                $null
             }
 
-            $isInactive = ($daysSinceLastSeen -gt $InactiveDays)
+            $isInactive = ($null -eq $daysSinceLastSeen -or $daysSinceLastSeen -gt $InactiveDays)
 
             $script:Results += [PSCustomObject]@{
                 DeviceName = Get-M365PropValue $device 'DeviceName'
                 DeviceId = Get-M365PropValue $device 'Id'
                 RiskScore = $deviceRisk
+                PartnerThreatState = if ($threatState) { $threatState } else { 'unknown' }
                 ComplianceState = $complianceState
                 OSPlatform = $operatingSystem
                 OSVersion = Get-M365PropValue $device 'OsVersion'
@@ -197,7 +212,7 @@ catch {
     Write-Host "Error retrieving devices: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Note: Ensure you have appropriate permissions and licensing.`n" -ForegroundColor Yellow
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving devices: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -208,13 +223,15 @@ if ($script:Results.Count -gt 0) {
     Write-Host "  High Risk Devices: $highRiskCount" -ForegroundColor Red
     Write-Host "  Medium Risk Devices: $mediumRiskCount" -ForegroundColor Yellow
     Write-Host "  Low Risk Devices: $lowRiskCount" -ForegroundColor Green
-    Write-Host "  Devices with Active Threats: $activeThreatsCount" -ForegroundColor Red
+    Write-Host "  No threat data (no MTD partner report): $noRiskDataCount" -ForegroundColor White
+    Write-Host "  Devices with Active Threats: $(if ($IncludeVulnerabilities) { $activeThreatsCount } else { 'sorgulanmadı (-IncludeVulnerabilities)' })" -ForegroundColor Red
     Write-Host "  Inactive Devices (>$InactiveDays days): $(@($script:Results | Where-Object { $_.IsInactive -eq $true }).Count)" -ForegroundColor Yellow
 
     $defCols = @(
         @{ Name='DeviceName'; Label='Cihaz adı' },
         @{ Name='DeviceId'; Label='Cihaz kimliği' },
         @{ Name='RiskScore'; Label='Risk düzeyi' },
+        @{ Name='PartnerThreatState'; Label='MTD tehdit durumu' },
         @{ Name='ComplianceState'; Label='Uyumluluk' },
         @{ Name='OSPlatform'; Label='Platform' },
         @{ Name='OSVersion'; Label='Sürüm' },
@@ -234,10 +251,12 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Cihaz'; Value=$script:Results.Count },
         @{ Label='Yüksek risk'; Value=$highRiskCount; Tone=$(if ($highRiskCount -gt 0) { 'bad' } else { 'ok' }) },
         @{ Label='Orta risk'; Value=$mediumRiskCount; Tone=$(if ($mediumRiskCount -gt 0) { 'warn' } else { 'ok' }) },
-        @{ Label='Aktif tehdit'; Value=$activeThreatsCount; Tone=$(if ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
+        @{ Label='Risk verisi yok'; Value=$noRiskDataCount; Tone=$(if ($noRiskDataCount -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Aktif tehdit'; Value=$(if ($IncludeVulnerabilities) { $activeThreatsCount } else { 'Sorgulanmadı' }); Tone=$(if (-not $IncludeVulnerabilities) { 'info' } elseif ($activeThreatsCount -gt 0) { 'bad' } else { 'ok' }) }
     )
     $defNotes = @(
-        'Risk düzeyi Defender for Endpoint entegrasyonu varsa gerçek risk derecesinden, yoksa uyumluluk durumundan türetilir.',
+        'Risk düzeyi Intune managedDevice.partnerReportedThreatState alanından okunur; bu alan yalnızca bir Mobile Threat Defense ortağı (ör. Intune bağlayıcısı üzerinden Defender for Endpoint) cihaz için bilgi bildirdiğinde dolar. Risk uyumluluk durumundan türetilmez.',
+        '"None" = cihaz için tehdit verisi yok; bu "risk yok" anlamına gelmez. Uyumluluk durumu ayrı sütundadır.',
         'Tehdit verileri yalnızca -IncludeVulnerabilities ile Windows cihazlar için alınır; Defender lisansı gerekir.'
     )
 
@@ -255,5 +274,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

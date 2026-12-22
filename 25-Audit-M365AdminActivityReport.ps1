@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 25-Audit-M365AdminActivityReport.ps1
 Description: Administrator Activity and Privileged Actions Audit
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -63,14 +63,12 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate dates
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Invalid date range." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Invalid date range."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -88,17 +86,26 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Admin operations list
+# Faz 5.2c: Entra islemleri Learn "Audit log activities" (Role / User administration)
+# adlariyla, sondaki noktayla birlikte. Eski "Set-MsolUser" bir denetim islem adi degildi
+# (hicbir kayitla eslesmezdi); Entra kullanici degisiklikleri "Update user." olarak kaydedilir.
 $adminOps = @(
-    "Add member to role",
+    "Add member to role.",
+    "Remove member from role.",
+    "Add user.",
+    "Delete user.",
+    "Update user.",
+    "Reset user password.",
+    "Set force change user password.",
+    "Change user license.",
+    "Set license properties.",
     "Add-RoleGroupMember",
     "Set-Mailbox",
     "Set-User",
-    "Set-MsolUser",
     "New-TransportRule",
     "Set-TransportRule",
     "Remove-TransportRule",
@@ -126,10 +133,20 @@ try {
     }
     
     if ($Workload -ne "All") {
-        $searchParams.Add("RecordType", $Workload)
+        # Faz 5.2c: -Workload degerleri AuditLogRecordType adi degil (Learn, Management Activity
+        # API schema): "Exchange" ve "Teams" diye kayit turu yok; dogrudan gonderilince arama hata verir.
+        # Exchange yonetici cmdlet'leri ExchangeAdmin (1); Teams etkinlikleri MicrosoftTeams (25).
+        # Teams yonetim merkezi kayitlari (MicrosoftTeamsAdmin, 57) bu secime dahil degildir.
+        $recordTypeMap = @{
+            AzureActiveDirectory = 'AzureActiveDirectory'
+            Exchange             = 'ExchangeAdmin'
+            SharePoint           = 'SharePoint'
+            Teams                = 'MicrosoftTeams'
+        }
+        $searchParams.Add("RecordType", $recordTypeMap[$Workload])
     }
     
-    $auditRecords = Search-UnifiedAuditLog @searchParams
+    $auditRecords = @((Invoke-M365AuditLogSearch -Parameters $searchParams -Source 'Birleşik denetim günlüğü (yönetici etkinlikleri)').Records)
     
     Write-Host "Found $(@($auditRecords).Count) audit record(s). Filtering admin activities...`n" -ForegroundColor Green
     
@@ -146,13 +163,17 @@ try {
                 }
             }
             
-            if (-not $isAdminOp -and (Get-M365PropValue $auditData 'UserType') -ne "Admin") {
+            # Faz 5.2c: UserType bir sayi (Self.UserType, Edm.Int32; 2 = Admin). Onceki "Admin" metniyle
+            # karsilastirma hicbir kayitta tutmuyordu. Entra yonetici islemleri UserType 0 ile
+            # kaydedilir (Learn); onlar yukaridaki islem listesiyle yakalanir.
+            $isAdminUser = ([string](Get-M365PropValue $auditData 'UserType')) -eq '2'
+            if (-not $isAdminOp -and -not $isAdminUser) {
                 continue
             }
 
             $params = Get-M365PropValue $auditData 'Parameters'
             $script:Results += [PSCustomObject]@{
-                TimeStamp = $record.CreationDate
+                TimeStamp = ConvertFrom-M365ServiceTime $record.CreationDate
                 AdminUser = $record.UserIds
                 Operation = $record.Operations
                 Workload = Get-M365PropValue $auditData 'Workload'
@@ -161,7 +182,6 @@ try {
                 UserAgent = Get-M365PropValue $auditData 'UserAgent'
                 ResultStatus = Get-M365PropValue $auditData 'ResultStatus'
                 Parameters = if ($params) { ($params | ConvertTo-Json -Compress) } else { "N/A" }
-                AuditDataJson = $record.AuditData
             }
         }
         catch {
@@ -170,8 +190,7 @@ try {
     }
 }
 catch {
-    Write-Host "Search error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Search error: $_" -ErrorRecord $_
 }
 
 # Export
@@ -221,5 +240,5 @@ else {
     Write-Host "No admin activities found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 23-Get-M365MailboxPermissionsReport.ps1
 Description: Mailbox Delegation and Permissions Audit Report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -50,6 +50,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
+
 # Module validation
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Mailbox Permissions Audit" -ForegroundColor Green
@@ -60,8 +63,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -71,8 +73,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve mailboxes
@@ -81,7 +82,7 @@ $script:Results = @()
 
 try {
     $filter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq '$UserPrincipalName'"
+        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
     } elseif ($SharedMailboxesOnly) {
         "RecipientTypeDetails -eq 'SharedMailbox'"
     } else {
@@ -157,15 +158,14 @@ try {
             }
         }
         catch {
-            Write-Warning "Error checking $($mailbox.PrimarySmtpAddress): $_"
+            Add-M365ReadError -Source 'Posta kutusu izinleri (rapora eksik yansıyan kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
         }
     }
     
     Write-Progress -Activity "Checking Permissions" -Completed
 }
 catch {
-    Write-Host "Error: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $_" -ErrorRecord $_
 }
 
 # Export
@@ -206,5 +206,5 @@ else {
     Write-Host "No mailbox permissions found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

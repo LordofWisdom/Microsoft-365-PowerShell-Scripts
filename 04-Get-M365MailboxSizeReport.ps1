@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 4-Get-M365MailboxSizeReport.ps1
 Description: Comprehensive mailbox size, quota, and item count report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -64,6 +64,9 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
     exit 1
 }
 . $script:CommonOutput
+
+# Faz 5.3 (IP-21): filtreye giden UPN dogrulanir; gecersizse baglanmadan durulur.
+if ($UserPrincipalName) { $UserPrincipalName = Assert-M365UserPrincipalName $UserPrincipalName }
 $ErrorActionPreference = "Stop"
 
 # Initialize script variables
@@ -81,8 +84,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Exchange Online (mevcut oturum varsa yeniden kullanilir)
@@ -93,7 +95,7 @@ try {
 catch {
     Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "Tip: ExchangeOnlineManagement modulunu guncelleyin." -ForegroundColor Yellow
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 
@@ -121,20 +123,20 @@ $results = @()
 
 try {
     $mailboxFilter = if ($UserPrincipalName) {
-        "PrimarySmtpAddress -eq '$UserPrincipalName'"
+        "PrimarySmtpAddress -eq $(ConvertTo-M365OPathLiteral $UserPrincipalName)"
     }
     elseif ($MailboxType -ne "All") {
-        "RecipientTypeDetails -eq '$MailboxType'"
+        "RecipientTypeDetails -eq $(ConvertTo-M365OPathLiteral $MailboxType)"
     }
     else {
         $null
     }
     
     if ($mailboxFilter) {
-        $mailboxes = Get-Mailbox -Filter $mailboxFilter -ResultSize Unlimited
+        $mailboxes = @(Get-Mailbox -Filter $mailboxFilter -ResultSize Unlimited)
     }
     else {
-        $mailboxes = Get-Mailbox -ResultSize Unlimited
+        $mailboxes = @(Get-Mailbox -ResultSize Unlimited)
     }
     
     Write-Host "Found $($mailboxes.Count) mailbox(es). Retrieving size statistics...`n" -ForegroundColor Green
@@ -169,12 +171,12 @@ try {
                 if ($quotaGB -gt 0) {
                     $percentUsed = [math]::Round(($totalItemSizeGB / $quotaGB) * 100, 2)
                     
-                    if ($percentUsed -ge $WarningPercentage) {
-                        $quotaStatus = "Warning"
+                    if ($percentUsed -ge 100) {
+                        $quotaStatus = "Critical"
                         $quotaWarnings++
                     }
-                    elseif ($percentUsed -ge 100) {
-                        $quotaStatus = "Critical"
+                    elseif ($percentUsed -ge $WarningPercentage) {
+                        $quotaStatus = "Warning"
                         $quotaWarnings++
                     }
                     else {
@@ -217,7 +219,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error retrieving statistics for $($mailbox.PrimarySmtpAddress): $_"
+            Add-M365ReadError -Source 'Posta kutusu istatistikleri (rapora eklenemeyen kutular)' -Message "$($mailbox.PrimarySmtpAddress): $($_.Exception.Message)"
         }
     }
     
@@ -226,7 +228,7 @@ try {
 catch {
     Write-Host "Error retrieving mailboxes: $_" -ForegroundColor Red
     Disconnect-ExchangeOnline -Confirm:$false | Out-Null
-    exit
+    Stop-M365Script -Message "Error retrieving mailboxes: $_" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -282,6 +284,6 @@ else {
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
 Write-Host ""
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

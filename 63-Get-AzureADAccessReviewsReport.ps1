@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 63-Get-AzureADAccessReviewsReport.ps1
 Description: Entra ID access review definitions report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -51,65 +51,34 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('AccessReview.Read.All','Directory.Read.All')
+    $null = Connect-M365GraphService -Scopes @('AccessReview.Read.All')
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-
-Write-Host "Retrieving access review definitions..." -ForegroundColor Cyan
-
 try {
-    $uri = 'https://graph.microsoft.com/beta/identityGovernance/accessReviews/definitions'
-    $definitions = @(Get-M365GraphAll -Uri $uri)
-    $total = $definitions.Count
-    Write-Host "Found $total access review definition(s).`n" -ForegroundColor Green
-
-    foreach ($def in $definitions) {
-        $defStatus = [string](Get-M365PropValue $def 'status')
-        if ($Status -ne "All" -and $defStatus -ne $Status) { continue }
-
-        $reviewers = @(Get-M365PropValue $def 'reviewers' | Where-Object { $null -ne $_ })
-        $instances = @(Get-M365PropValue $def 'instances' | Where-Object { $null -ne $_ })
-
-        $script:Results += [PSCustomObject]@{
-            ReviewName = Get-M365PropValue $def 'displayName'
-            Status = $defStatus
-            ScopeQuery = Get-M365PropPath $def 'scope.query'
-            ReviewerCount = $reviewers.Count
-            InstanceCount = $instances.Count
-            CreatedDateTime = Get-M365PropValue $def 'createdDateTime'
-            LastModifiedDateTime = Get-M365PropValue $def 'lastModifiedDateTime'
-            Description = Get-M365PropValue $def 'description'
-            ReviewId = Get-M365PropValue $def 'id'
-        }
-    }
-
-    Write-Host "Retrieved $($script:Results.Count) record(s) after filtering.`n" -ForegroundColor Green
+    $report = Get-M365AccessReview -Status $Status
 }
 catch {
     Write-Host "Error retrieving access reviews: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving access reviews: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $inProgress = @($script:Results | Where-Object { $_.Status -eq 'InProgress' }).Count
-    $completed = @($script:Results | Where-Object { $_.Status -in @('Completed','Applied') }).Count
+$inProgress = $report.Summary.InProgress
+$completed = $report.Summary.Completed
 
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Access Reviews Summary:" -ForegroundColor Green
-    Write-Host "  Total Reviews: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Reviews: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  In Progress: $inProgress" -ForegroundColor Yellow
     Write-Host "  Completed: $completed" -ForegroundColor Green
 
@@ -118,27 +87,22 @@ if ($script:Results.Count -gt 0) {
         @{ Name='Status'; Label='Durum' },
         @{ Name='ScopeQuery'; Label='Kapsam sorgusu' },
         @{ Name='ReviewerCount'; Label='İnceleyici sayısı' },
-        @{ Name='InstanceCount'; Label='Örnek sayısı' },
         @{ Name='CreatedDateTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedDateTime'; Label='Son değişiklik' },
         @{ Name='Description'; Label='Açıklama' },
         @{ Name='ReviewId'; Label='İnceleme kimliği' }
     )
     $arSummary = @(
-        @{ Label='İnceleme'; Value=$script:Results.Count },
+        @{ Label='İnceleme'; Value=$report.Rows.Count },
         @{ Label='Devam eden'; Value=$inProgress; Tone=$(if ($inProgress -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Tamamlanan'; Value=$completed; Tone='ok' }
     )
-    $arNotes = @(
-        'Erişim gözden geçirmeleri, misafir/ayrıcalıklı erişimlerin düzenli olarak onaylanmasını sağlar.',
-        'Süresi geçmiş veya tekrarlamayan incelemeleri yeniden planlayın; sonuçları uygulayın.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Entra ID Erişim Gözden Geçirmeleri Raporu' `
         -Subtitle 'Erişim incelemesi tanımları, durumları ve kapsamları' `
         -BaseName 'Entra_Erisim_Gozden_Gecirmeleri' `
-        -Columns $arCols -Summary $arSummary -Notes $arNotes `
+        -Columns $arCols -Summary $arSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ Status = @{ 'NotStarted' = 'info'; 'InProgress' = 'warn'; 'Completed' = 'ok'; 'Applied' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
@@ -147,5 +111,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

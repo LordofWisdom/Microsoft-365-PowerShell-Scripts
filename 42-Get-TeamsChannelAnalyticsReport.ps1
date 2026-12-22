@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 42-Get-TeamsChannelAnalyticsReport.ps1
 Description: Microsoft Teams channel inventory and engagement analytics
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -60,8 +60,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect
@@ -71,8 +70,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve teams and channels
@@ -103,7 +101,22 @@ try {
 
         try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
-            $channels = @(Get-TeamChannel -GroupId $groupId -ErrorAction SilentlyContinue)
+            $channelsFailed = $false
+            $channels = @(Invoke-M365Read -Source 'Ekip kanalları (Get-TeamChannel)' -Failed ([ref]$channelsFailed) -ScriptBlock { Get-TeamChannel -GroupId $groupId })
+            if ($channelsFailed) {
+                # Kanallari okunamayan ekip rapordan dusmez; kanal sayilarina katilmaz.
+                $script:Results += [PSCustomObject]@{
+                    TeamName = Get-M365PropValue $team 'DisplayName'
+                    TeamId = $groupId
+                    ChannelName = 'Okunamadı'
+                    ChannelType = 'Okunamadı'
+                    Description = $null
+                    MemberCount = $null
+                    IsPrivate = 'Okunamadı'
+                    ChannelId = $null
+                }
+                continue
+            }
 
             foreach ($channel in $channels) {
                 $totalChannels++
@@ -116,18 +129,20 @@ try {
                 if ($PrivateChannelsOnly -and -not $isPrivate) { continue }
 
                 # Get member count if requested (private/shared channels only)
-                $memberCount = 0
+                $memberCount = $null
+                $membersFailed = $false
                 if ($IncludeMemberCounts -and $isPrivate) {
                     try {
-                        $members = @(Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) -ErrorAction SilentlyContinue)
-                        $memberCount = $members.Count
+                        $members = @(Invoke-M365Read -Source 'Kanal üyeleri (Get-TeamChannelUser)' -Failed ([ref]$membersFailed) -ScriptBlock { Get-TeamChannelUser -GroupId $groupId -DisplayName ([string](Get-M365PropValue $channel 'DisplayName')) })
+                        if (-not $membersFailed) { $memberCount = $members.Count }
                     }
                     catch {
-                        $memberCount = "N/A"
+                        $membersFailed = $true
+                        Add-M365ReadError -Source 'Kanal üyeleri (Get-TeamChannelUser)' -Message $_.Exception.Message
                     }
                 }
 
-                if ($MinimumMembers -and $memberCount -is [int] -and $memberCount -lt $MinimumMembers) { continue }
+                if ($MinimumMembers -and -not $membersFailed -and ($null -eq $memberCount -or $memberCount -lt $MinimumMembers)) { continue }
 
                 $script:Results += [PSCustomObject]@{
                     TeamName = Get-M365PropValue $team 'DisplayName'
@@ -142,7 +157,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen ekip' -Message "$(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
 
@@ -151,7 +166,7 @@ try {
 catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export
@@ -196,5 +211,5 @@ else {
     Write-Host "No channels found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

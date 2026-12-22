@@ -12,3 +12,6 @@ ayarlar.json
 *.tmp
 Thumbs.db
 .DS_Store
+
+# Test sonuçları
+testResults*.xml

@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 19-Get-M365TeamsExternalAccessReport.ps1
 Description: Microsoft Teams external access and guest configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -55,8 +55,7 @@ try {
     Assert-M365Modules -Modules @("MicrosoftTeams")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect to Microsoft Teams
@@ -66,8 +65,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving Teams external access configuration..." -ForegroundColor Cyan
@@ -92,10 +90,11 @@ function Get-M365DomainList {
 
 try {
     # Get tenant-level policies
-    $externalAccessConfig = Get-CsTenantFederationConfiguration -ErrorAction SilentlyContinue
-    $guestConfig = Get-CsTeamsGuestMessagingConfiguration -ErrorAction SilentlyContinue
-    $guestCallingConfig = Get-CsTeamsGuestCallingConfiguration -ErrorAction SilentlyContinue
-    $guestMeetingConfig = Get-CsTeamsGuestMeetingConfiguration -ErrorAction SilentlyContinue
+    $extFailed = $msgFailed = $callFailed = $meetFailed = $false
+    $externalAccessConfig = Invoke-M365Read -Source 'Teams dış erişim (federasyon) yapılandırması' -Failed ([ref]$extFailed) -ScriptBlock { Get-CsTenantFederationConfiguration }
+    $guestConfig = Invoke-M365Read -Source 'Teams konuk mesajlaşma yapılandırması' -Failed ([ref]$msgFailed) -ScriptBlock { Get-CsTeamsGuestMessagingConfiguration }
+    $guestCallingConfig = Invoke-M365Read -Source 'Teams konuk arama yapılandırması' -Failed ([ref]$callFailed) -ScriptBlock { Get-CsTeamsGuestCallingConfiguration }
+    $guestMeetingConfig = Invoke-M365Read -Source 'Teams konuk toplantı yapılandırması' -Failed ([ref]$meetFailed) -ScriptBlock { Get-CsTeamsGuestMeetingConfiguration }
 
     $externalAccessEnabled = [bool](Get-M365PropValue $externalAccessConfig 'AllowFederatedUsers')
     $allowedDomains = Get-M365DomainList $externalAccessConfig 'AllowedDomains'
@@ -103,6 +102,11 @@ try {
     $guestMessagingEnabled = Get-M365PropValue $guestConfig 'AllowUserChat'
     $guestCallingEnabled = Get-M365PropValue $guestCallingConfig 'AllowPrivateCalling'
     $guestMeetingEnabled = Get-M365PropValue $guestMeetingConfig 'AllowMeetNow'
+    # Okunamayan ayar "kapali" / "tum alan adlari" / "engel yok" gibi gorunmemeli.
+    if ($extFailed) { $externalAccessEnabled = $allowedDomains = $blockedDomains = 'Okunamadı' }
+    if ($msgFailed) { $guestMessagingEnabled = 'Okunamadı' }
+    if ($callFailed) { $guestCallingEnabled = 'Okunamadı' }
+    if ($meetFailed) { $guestMeetingEnabled = 'Okunamadı' }
 
     Write-Host "Retrieved tenant-level policies.`n" -ForegroundColor Green
 
@@ -122,16 +126,19 @@ try {
 
         try {
             $groupId = [string](Get-M365PropValue $team 'GroupId')
-            $teamUsers = @(Get-TeamUser -GroupId $groupId -ErrorAction SilentlyContinue)
+            $usersFailed = $false
+            $teamUsers = @(Invoke-M365Read -Source 'Ekip üyeleri (Get-TeamUser)' -Failed ([ref]$usersFailed) -ScriptBlock { Get-TeamUser -GroupId $groupId })
             $guestUsers = @($teamUsers | Where-Object { (Get-M365PropValue $_ 'Role') -eq "Guest" })
             $guestCount = $guestUsers.Count
 
             if ($guestCount -gt 0) { $teamsWithGuests++ }
 
             # Filter if only showing teams with guests
-            if ($TeamsWithGuestsOnly -and $guestCount -eq 0) { continue }
+            if ($TeamsWithGuestsOnly -and $guestCount -eq 0 -and -not $usersFailed) { continue }
 
-            $guestEmails = if ($guestCount -gt 0) {
+            $guestEmails = if ($usersFailed) {
+                'Okunamadı'
+            } elseif ($guestCount -gt 0) {
                 (@($guestUsers | ForEach-Object { Get-M365PropValue $_ 'User' }) | Where-Object { $_ }) -join "; "
             } else {
                 "None"
@@ -140,10 +147,10 @@ try {
             $results += [PSCustomObject]@{
                 TeamName = Get-M365PropValue $team 'DisplayName'
                 TeamVisibility = Get-M365PropValue $team 'Visibility'
-                GuestCount = $guestCount
-                HasGuests = ($guestCount -gt 0)
+                GuestCount = if ($usersFailed) { $null } else { $guestCount }
+                HasGuests = if ($usersFailed) { 'Okunamadı' } else { $guestCount -gt 0 }
                 GuestUsers = $guestEmails
-                TotalMembers = $teamUsers.Count
+                TotalMembers = if ($usersFailed) { $null } else { $teamUsers.Count }
                 ExternalAccessEnabled = $externalAccessEnabled
                 AllowedDomains = if ($allowedDomains) { $allowedDomains } else { "All" }
                 BlockedDomains = if ($blockedDomains) { $blockedDomains } else { "None" }
@@ -154,7 +161,7 @@ try {
             }
         }
         catch {
-            Write-Warning "Error processing team $(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
+            Add-M365ReadError -Source 'Rapora eklenemeyen ekip' -Message "$(Get-M365PropValue $team 'DisplayName'): $($_.Exception.Message)"
         }
     }
 
@@ -163,7 +170,7 @@ try {
 catch {
     Write-Host "Error retrieving Teams data: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving Teams data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 # Export and display results
@@ -202,7 +209,7 @@ if ($results.Count -gt 0) {
         @{ Label='Ekip'; Value=$results.Count },
         @{ Label='Konuklu ekip'; Value=$teamsWithGuests; Tone=$(if ($teamsWithGuests -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Toplam konuk'; Value=$totalGuests; Tone='info' },
-        @{ Label='Harici erişim'; Value=$externalAccessEnabled; Tone=$(if ($externalAccessEnabled) { 'ok' } else { 'info' }) }
+        @{ Label='Harici erişim'; Value=$externalAccessEnabled; Tone=$(if ($extFailed) { 'warn' } elseif ($externalAccessEnabled) { 'ok' } else { 'info' }) }
     )
     $extNotes = @(
         'Konuk erişimini ve harici federasyon ayarlarını kurumsal güvenlik politikasına göre düzenli gözden geçirin.',
@@ -222,5 +229,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

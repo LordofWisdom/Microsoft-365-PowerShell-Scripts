@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 39-Get-ExchangeJournalingArchivingReport.ps1
 Description: Exchange Online journaling rules and in-place archiving configuration
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -63,8 +63,7 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -75,8 +74,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Initialize results
@@ -108,9 +106,10 @@ if ($ShowJournalingRules) {
                 Scope = $rule.Scope
                 Recipient = $rule.Recipient
                 JournalEmailAddress = $rule.JournalEmailAddress
-                FullReport = $rule.FullReport
-                LawfulInterception = $rule.LawfulInterception
-                ExpiryDate = $rule.ExpiryDate
+                # Bu uc alan New-JournalRule/Set-JournalRule belgesinde yok; nesnede yoksa bos kalir.
+                FullReport = Get-M365PropValue $rule 'FullReport'
+                LawfulInterception = Get-M365PropValue $rule 'LawfulInterception'
+                ExpiryDate = Get-M365PropValue $rule 'ExpiryDate'
                 RuleIdentity = $rule.Identity
                 ArchiveEnabled = "N/A"
                 ArchiveStatus = "N/A"
@@ -122,7 +121,7 @@ if ($ShowJournalingRules) {
         }
     }
     catch {
-        Write-Host "Error retrieving journaling rules: $_" -ForegroundColor Red
+        Add-M365ReadError -Source 'Günlük (journal) kuralları (Get-JournalRule)' -Message $_.Exception.Message
     }
 }
 
@@ -160,7 +159,9 @@ if ($IncludeArchiveMailboxes) {
             
             if ($archiveEnabled) {
                 try {
-                    $archiveStats = Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive -ErrorAction SilentlyContinue
+                    $readFailed = $false
+                    $archiveStats = Invoke-M365Read -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -Failed ([ref]$readFailed) -ScriptBlock { Get-MailboxStatistics -Identity $mailbox.UserPrincipalName -Archive }
+                    if ($readFailed) { $archiveSize = 'Okunamadı' }
                     
                     if ($archiveStats) {
                         $archiveSize = $archiveStats.TotalItemSize.ToString()
@@ -169,7 +170,8 @@ if ($IncludeArchiveMailboxes) {
                     }
                 }
                 catch {
-                    Write-Warning "Could not retrieve archive statistics for $($mailbox.DisplayName)"
+                    $archiveSize = 'Okunamadı'
+                    Add-M365ReadError -Source 'Arşiv posta kutusu istatistikleri (Get-MailboxStatistics -Archive)' -Message $_.Exception.Message
                 }
             }
             
@@ -206,7 +208,7 @@ if ($IncludeArchiveMailboxes) {
         Write-Progress -Activity "Processing Mailboxes" -Completed
     }
     catch {
-        Write-Host "Error retrieving mailbox archive information: $_" -ForegroundColor Red
+        Add-M365ReadError -Source 'Posta kutusu arşiv bilgileri (Get-Mailbox)' -Message $_.Exception.Message
     }
 }
 
@@ -215,7 +217,7 @@ if (-not $ShowJournalingRules -and -not $IncludeArchiveMailboxes) {
     Write-Host "Retrieving basic journaling configuration..." -ForegroundColor Cyan
     
     try {
-        $journalRules = Get-JournalRule -ErrorAction SilentlyContinue
+        $journalRules = Invoke-M365Read -Source 'Günlük (journal) kuralları (Get-JournalRule)' -ScriptBlock { Get-JournalRule }
         
         if ($journalRules) {
             $journalingRuleCount = @($journalRules).Count
@@ -234,7 +236,7 @@ if (-not $ShowJournalingRules -and -not $IncludeArchiveMailboxes) {
         }
     }
     catch {
-        Write-Warning "Could not retrieve journaling rules"
+        Add-M365ReadError -Source 'Günlük (journal) kuralları (Get-JournalRule)' -Message $_.Exception.Message
     }
 }
 
@@ -295,5 +297,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

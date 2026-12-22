@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 30-Get-PowerAppsUsageReport.ps1
 Description: Power Apps usage, adoption, and analytics report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -62,8 +62,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.PowerApps.Administration.PowerShell")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect (mevcut oturum varsa yeniden kullanilir)
@@ -73,8 +72,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve apps
@@ -82,6 +80,7 @@ Write-Host "Retrieving Power Apps..." -ForegroundColor Cyan
 $script:Results = @()
 $canvasCount = 0
 $modelDrivenCount = 0
+$tenantWideCount = 0
 
 try {
     if ($EnvironmentName) {
@@ -94,7 +93,7 @@ try {
         foreach ($environment in $environments) {
             $envId = [string](Get-M365PropValue $environment 'EnvironmentName')
             Write-Host "Scanning environment: $($environment.DisplayName)" -ForegroundColor Cyan
-            $envApps = @(Get-AdminPowerApp -EnvironmentName $envId -ErrorAction SilentlyContinue)
+            $envApps = @(Invoke-M365Read -Source 'Ortam uygulamaları (Get-AdminPowerApp)' -ScriptBlock { Get-AdminPowerApp -EnvironmentName $envId })
             foreach ($a in $envApps) { $null = $collected.Add($a) }
         }
         $apps = @($collected)
@@ -132,32 +131,45 @@ try {
         }
 
         # Check published status
-        $isPublished = ([string](Get-M365PropPath $app 'Internal.properties.lifeCycleId')) -eq "Published"
-        if ($PublishedOnly -and -not $isPublished) { continue }
+        # Yanitta yayin durumu yoksa "yayinlanmadi" denmez; alan bos kalir.
+        $lifeCycle = [string](Get-M365PropPath $app 'Internal.properties.lifeCycleId')
+        $isPublished = if ($lifeCycle) { $lifeCycle -eq "Published" } else { $null }
+        if ($PublishedOnly -and $isPublished -eq $false) { continue }
 
         # Get shared users if requested
         $sharedUsers = "Not Retrieved"
-        $sharedCount = 0
+        $sharedCount = $null
         if ($IncludeSharedUsers) {
             try {
                 $appId = [string](Get-M365PropValue $app 'AppName')
                 $envId = [string](Get-M365PropValue $app 'EnvironmentName')
-                $permissions = @(Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId -ErrorAction SilentlyContinue)
-                if ($permissions.Count -gt 0) {
+                $sharedFailed = $false
+                $permissions = @(Invoke-M365Read -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -Failed ([ref]$sharedFailed) -ScriptBlock { Get-AdminPowerAppRoleAssignment -AppName $appId -EnvironmentName $envId })
+                if ($sharedFailed) {
+                    $sharedUsers = 'Okunamadı'
+                }
+                elseif ($permissions.Count -gt 0) {
                     $sharedCount = $permissions.Count
                     $userList = @()
                     foreach ($perm in $permissions) {
-                        $pn = Get-M365PropValue $perm 'PrincipalDisplayName'
-                        if ($pn) { $userList += $pn }
+                        # Kiraci geneli paylasimda modul adi $null doner; satir atlanirsa en genis paylasim gizlenir.
+                        $principalType = [string](Get-M365PropValue $perm 'PrincipalType')
+                        $pn = [string](Get-M365PropValue $perm 'PrincipalDisplayName')
+                        if (-not $pn) { $pn = [string](Get-M365PropValue $perm 'PrincipalObjectId') }
+                        if ($principalType -eq 'Tenant') { $userList += 'Tüm kiracı (herkes)'; $tenantWideCount++ }
+                        elseif ($principalType -eq 'Group') { $userList += "$pn (grup)" }
+                        elseif ($pn) { $userList += $pn }
                     }
                     $sharedUsers = $userList -join "; "
                 }
                 else {
+                    $sharedCount = 0
                     $sharedUsers = "None"
                 }
             }
             catch {
-                $sharedUsers = "Error"
+                $sharedUsers = 'Okunamadı'
+                Add-M365ReadError -Source 'Uygulama paylaşım izinleri (Get-AdminPowerAppRoleAssignment)' -Message $_.Exception.Message
             }
         }
 
@@ -195,8 +207,7 @@ try {
     Write-Progress -Activity "Processing Apps" -Completed
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export
@@ -222,7 +233,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='CreatedTime'; Label='Oluşturulma' },
         @{ Name='LastModifiedTime'; Label='Son değişiklik' },
         @{ Name='Published'; Label='Yayınlandı' },
-        @{ Name='SharedWithCount'; Label='Paylaşılan kişi sayısı' },
+        @{ Name='SharedWithCount'; Label='Paylaşım sayısı' },
         @{ Name='SharedWithUsers'; Label='Paylaşılan kişiler' },
         @{ Name='Connections'; Label='Bağlantılar' },
         @{ Name='AppVersion'; Label='Sürüm' },
@@ -234,19 +245,26 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Model-driven'; Value=$modelDrivenCount; Tone='info' },
         @{ Label='Yayınlanan'; Value=@($script:Results | Where-Object { $_.Published -eq $true }).Count; Tone='ok' }
     )
-    $appNotes = @('Sahibi ayrılmış uygulamaları ve geniş paylaşımlı uygulamaları düzenli gözden geçirin.')
+    if ($IncludeSharedUsers) {
+        $appSummary += @{ Label='Herkesle paylaşılan'; Value=$tenantWideCount; Tone=$(if ($tenantWideCount -gt 0) { 'warn' } else { 'ok' }) }
+    }
+    $appNotes = @(
+        'Sahibi ayrılmış uygulamaları ve geniş paylaşımlı uygulamaları düzenli gözden geçirin.',
+        'Paylaşım sayısı rol ataması sayısıdır; bir grup tek atama sayılır ve uygulama sahibinin ataması da listede olabilir.',
+        'Microsoft bu cmdlet''i canvas uygulamaları için belgeler; model-driven uygulamalar listede eksik olabilir. Boş "Yayınlandı" alanı, yanıtta yayın durumu bulunmadığını gösterir.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Power Apps Kullanım ve Benimseme Raporu' `
         -Subtitle 'Uygulamalar, sahipler, paylaşım ve bağlantılar' `
         -BaseName 'PowerApps_Kullanim' `
         -Columns $appCols -Summary $appSummary -Notes $appNotes `
-        -BadgeRules @{ Published = @{ 'True' = 'ok'; 'False' = 'warn' }; AppType = @{ 'Canvas' = 'info'; 'ModelDriven' = 'info' } } `
+        -BadgeRules @{ Published = @{ 'True' = 'ok'; 'False' = 'warn' }; AppType = @{ 'Canvas' = 'info'; 'ClassicCanvasApp' = 'info'; 'ModelDriven' = 'info' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
     Write-Host "No apps found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

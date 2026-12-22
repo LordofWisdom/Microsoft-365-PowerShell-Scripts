@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 57-Get-M365UsageAnalyticsReport.ps1
 Description: Microsoft 365 usage analytics and adoption metrics across workloads
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -28,7 +28,7 @@ param(
     [Parameter(Mandatory=$false)]
     [switch]$IncludeTrendAnalysis,
 
-    [Parameter(Mandatory=$false)]
+    [Parameter(Mandatory=$false, HelpMessage="ETKİSİZ: ek kırılım üretilmez (geriye uyumluluk için kabul edilir)")]
     [switch]$DetailedBreakdown,
 
     [Parameter(Mandatory=$false, HelpMessage="Raporların kaydedileceği klasör (boşsa ekranda sorulur; varsayılan Masaüstü)")]
@@ -52,6 +52,10 @@ if (-not (Test-Path -LiteralPath $script:CommonOutput)) {
 }
 . $script:CommonOutput
 
+Register-M365IgnoredParameter -BoundParameters $PSBoundParameters -Parameters ([ordered]@{
+    DetailedBreakdown = 'Ek kırılım üretilmez; rapor her zaman hizmet bazında kullanıcı sayılarını içerir.'
+})
+
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 Write-Host "Microsoft 365 Usage Analytics Report" -ForegroundColor Green
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
@@ -60,8 +64,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -70,8 +73,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $script:Results = @()
@@ -160,7 +162,7 @@ try {
 
         try {
             $storageUri = "https://graph.microsoft.com/v1.0/reports/getOneDriveUsageStorage(period='D$Period')"
-            $storageCsv = Invoke-MgGraphRequest -Method GET -Uri $storageUri -ErrorAction SilentlyContinue
+            $storageCsv = Invoke-M365Read -Source 'Depolama kullanım raporu (Graph reports)' -ScriptBlock { Invoke-MgGraphRequest -Method GET -Uri $storageUri }
             $storageData = @($storageCsv | ConvertFrom-Csv)
             if ($storageData.Count -gt 0) {
                 $usedBytes = ConvertTo-M365Int (Get-M365PropValue $storageData[0] 'Storage Used (Byte)')
@@ -169,7 +171,7 @@ try {
             }
         }
         catch {
-            Write-Host "Storage metrics unavailable.`n" -ForegroundColor Yellow
+            Add-M365ReadError -Source 'Depolama kullanım raporu (Graph reports)' -Message $_.Exception.Message
         }
     }
 
@@ -190,7 +192,7 @@ try {
 catch {
     Write-Host "Error retrieving usage data: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving usage data: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
 if ($script:Results.Count -gt 0) {
@@ -248,5 +250,5 @@ else {
     Write-Host "No usage data found for the specified period." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green

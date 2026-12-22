@@ -2,14 +2,14 @@
 ====================================================================================
 Script Name: 00-Install-M365Modules.ps1
 Description: Master module installer for all M365 PowerShell scripts
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
 SCRIPT HIGHLIGHTS:
-• Installs ALL required modules for the complete M365 script collection
+• Installs the modules the report scripts need, at the exact versions in requirements.psd1
 • Checks for existing modules and versions
-• Updates outdated modules automatically
+• Leaves other installed versions alone; -UpdateExisting adds the pinned version
 • Supports selective installation by category
 • Validates successful installation
 • Provides installation summary and troubleshooting tips
@@ -59,6 +59,15 @@ Write-Host "M365 PowerShell Modules - Master Installer" -ForegroundColor Green
 Write-Host "Installing dependencies for M365 script collection" -ForegroundColor White
 Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
 
+# Sabit surumler (IP-11 / SA-05): tam olarak requirements.psd1'deki surumler kurulur.
+$requirementsPath = Join-Path $PSScriptRoot 'src\M365Reports\requirements.psd1'
+if (-not (Test-Path -LiteralPath $requirementsPath)) {
+    Write-Host "ERROR: requirements.psd1 not found: $requirementsPath" -ForegroundColor Red
+    exit 1
+}
+# Import-PowerShellDataFile kullanmayin: PS 7'den baslatilan 5.1 surecinde bulunamiyor.
+$pinnedVersions = (Import-LocalizedData -BaseDirectory (Split-Path -Parent $requirementsPath) -FileName 'requirements.psd1').Modules
+
 # Define all required modules organized by category
 $moduleCategories = @{
     Core = @(
@@ -71,13 +80,12 @@ $moduleCategories = @{
 
     Security = @(
         "Microsoft.Graph.Identity.SignIns",
-        "Microsoft.Graph.Security",
         "Microsoft.Graph.Identity.Governance",
+        "Microsoft.Graph.Applications",
         "Microsoft.Graph.DeviceManagement"
     )
 
     Compliance = @(
-        "Microsoft.Graph.Compliance",
         "ExchangeOnlineManagement"
     )
 
@@ -90,19 +98,16 @@ $moduleCategories = @{
     )
 
     SharePoint = @(
-        "Microsoft.Online.SharePoint.PowerShell",
-        "PnP.PowerShell"
+        "Microsoft.Online.SharePoint.PowerShell"
     )
 
     PowerPlatform = @(
         "Microsoft.PowerApps.Administration.PowerShell",
-        "Microsoft.PowerApps.PowerShell",
         "MicrosoftPowerBIMgmt"
     )
 
     Intune = @(
-        "Microsoft.Graph.DeviceManagement",
-        "Microsoft.Graph.DeviceManagement.Enrolment"
+        "Microsoft.Graph.DeviceManagement"
     )
 
     Analytics = @(
@@ -117,6 +122,9 @@ function Install-M365Module {
         [Parameter(Mandatory=$true)]
         [string]$ModuleName,
 
+        [Parameter(Mandatory=$true)]
+        [string]$RequiredVersion,
+
         [Parameter(Mandatory=$false)]
         [bool]$UpdateIfExists = $false
     )
@@ -129,50 +137,52 @@ function Install-M365Module {
         if ($existingModule) {
             Write-Host "  Found existing version: $($existingModule.Version)" -ForegroundColor Yellow
 
-            if ($UpdateIfExists) {
-                Write-Host "  Updating module..." -ForegroundColor Cyan
-                try {
-                    Update-Module -Name $ModuleName -Force -ErrorAction Stop
-                    $newVersion = (Get-Module -ListAvailable -Name $ModuleName -ErrorAction Stop |
-                        Sort-Object Version -Descending |
-                        Select-Object -First 1).Version
-                    Write-Host "  ✓ Updated successfully to version $newVersion" -ForegroundColor Green
-                    $script:UpdatedCount++
+            # Sabit surum kuruluysa (baska surumlerle yan yana olsa bile) yapacak is yok.
+            $hasPinned = @(Get-Module -ListAvailable -Name $ModuleName | Where-Object { $_.Version -eq [version]$RequiredVersion }).Count -gt 0
+            if ($existingModule.Version -gt [version]$RequiredVersion) {
+                Write-Host "  ⚠ A newer version is installed; PowerShell loads it instead of $RequiredVersion (nothing is removed)" -ForegroundColor Yellow
+            }
 
-                    return [PSCustomObject]@{
-                        Module = $ModuleName
-                        Status = "Updated"
-                        Version = $newVersion
-                        Result = "Success"
-                    }
-                }
-                catch {
-                    Write-Host "  ⚠ Update failed, keeping existing version" -ForegroundColor Yellow
-                    $script:SkippedCount++
+            if ($UpdateIfExists -and -not $hasPinned) {
+                Write-Host "  Installing pinned version $RequiredVersion..." -ForegroundColor Cyan
+                Install-Module -Name $ModuleName -RequiredVersion $RequiredVersion -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
+                Write-Host "  ✓ Installed version $RequiredVersion" -ForegroundColor Green
+                $script:UpdatedCount++
 
-                    return [PSCustomObject]@{
-                        Module = $ModuleName
-                        Status = "Skipped"
-                        Version = $existingModule.Version
-                        Result = "Update Failed: $($_.Exception.Message)"
-                    }
+                return [PSCustomObject]@{
+                    Module = $ModuleName
+                    Status = "Updated"
+                    Version = $RequiredVersion
+                    Result = "Success"
                 }
             }
-            else {
-                Write-Host "  ✓ Already installed (use -UpdateExisting to update)" -ForegroundColor Green
+            elseif (-not $hasPinned) {
+                Write-Host "  ⚠ Pinned version is $RequiredVersion (use -UpdateExisting to install it)" -ForegroundColor Yellow
                 $script:SkippedCount++
 
                 return [PSCustomObject]@{
                     Module = $ModuleName
                     Status = "Skipped"
                     Version = $existingModule.Version
+                    Result = "Different version (pinned: $RequiredVersion)"
+                }
+            }
+            else {
+                Write-Host "  ✓ Pinned version already installed" -ForegroundColor Green
+                $script:SkippedCount++
+
+                return [PSCustomObject]@{
+                    Module = $ModuleName
+                    Status = "Skipped"
+                    Version = $RequiredVersion
                     Result = "Already Installed"
                 }
             }
         }
         else {
-            Write-Host "  Installing module..." -ForegroundColor Cyan
-            Install-Module -Name $ModuleName -Scope CurrentUser -Repository PSGallery -Force -AllowClobber -ErrorAction Stop
+            Write-Host "  Installing version $RequiredVersion..." -ForegroundColor Cyan
+            # -AllowClobber bilerek yok: komut adi cakisirsa kurulum hatayla durur.
+            Install-Module -Name $ModuleName -RequiredVersion $RequiredVersion -Scope CurrentUser -Repository PSGallery -Force -ErrorAction Stop
 
             $installedVersion = (Get-Module -ListAvailable -Name $ModuleName -ErrorAction Stop |
                 Sort-Object Version -Descending |
@@ -220,12 +230,19 @@ else {
     }
 }
 
+# Graph alt modulleri Authentication'in birebir ayni surumunu ister; her zaman once o kurulur.
+$graphAuth = 'Microsoft.Graph.Authentication'
+if (@($modulesToInstall | Where-Object { $_ -like 'Microsoft.Graph.*' }).Count -gt 0) {
+    $modulesToInstall = @($graphAuth) + @($modulesToInstall | Where-Object { $_ -ne $graphAuth })
+}
+$modulesToInstall = @($modulesToInstall)
+
 Write-Host "Installation Category: $Category" -ForegroundColor Cyan
 Write-Host "Total Modules to Process: $($modulesToInstall.Count)`n" -ForegroundColor White
 
 if (-not $SkipPrompts -and -not $Force) {
     Write-Host "This will install the following modules:" -ForegroundColor Yellow
-    $modulesToInstall | ForEach-Object { Write-Host "  - $_" -ForegroundColor White }
+    $modulesToInstall | ForEach-Object { Write-Host "  - $_ $($pinnedVersions[$_])" -ForegroundColor White }
     Write-Host ""
 
     $confirm = Read-Host "Do you want to continue? (Y/N)"
@@ -248,7 +265,7 @@ try {
 
         Write-Host "Processing: $moduleName" -ForegroundColor Cyan
 
-        $result = Install-M365Module -ModuleName $moduleName -UpdateIfExists $UpdateExisting.IsPresent
+        $result = Install-M365Module -ModuleName $moduleName -RequiredVersion $pinnedVersions[$moduleName] -UpdateIfExists $UpdateExisting.IsPresent
         $script:InstallResults += $result
 
         Write-Host ""
@@ -257,6 +274,7 @@ try {
     Write-Progress -Activity "Installing M365 Modules" -Completed
 }
 catch {
+    $script:FailureCount++
     Write-Host "`nCRITICAL ERROR during installation: $($_.Exception.Message)" -ForegroundColor Red
     Write-Progress -Activity "Installing M365 Modules" -Completed
 }
@@ -291,7 +309,7 @@ finally {
     Write-Host "Next Steps:" -ForegroundColor Green
     Write-Host "  1. Modules are now installed and ready to use" -ForegroundColor White
     Write-Host "  2. Run any M365 scripts without module installation prompts" -ForegroundColor White
-    Write-Host "  3. To update modules later, run with -UpdateExisting switch" -ForegroundColor White
+    Write-Host "  3. To move existing modules to the pinned versions, run with -UpdateExisting" -ForegroundColor White
     Write-Host "`n  Example: .\00-Install-M365Modules.ps1 -UpdateExisting" -ForegroundColor Cyan
 
     # Module categories reference
@@ -303,7 +321,7 @@ finally {
     Write-Host "  Compliance   - Compliance and governance" -ForegroundColor White
     Write-Host "  Teams        - Microsoft Teams" -ForegroundColor White
     Write-Host "  Exchange     - Exchange Online" -ForegroundColor White
-    Write-Host "  SharePoint   - SharePoint Online and PnP" -ForegroundColor White
+    Write-Host "  SharePoint   - SharePoint Online" -ForegroundColor White
     Write-Host "  PowerPlatform- Power Apps, Power Automate, Power BI" -ForegroundColor White
     Write-Host "  Intune       - Intune device management" -ForegroundColor White
     Write-Host "  Analytics    - Usage analytics and reporting" -ForegroundColor White
@@ -312,7 +330,7 @@ finally {
     # Troubleshooting tips
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Troubleshooting:" -ForegroundColor Yellow
-    Write-Host "  • If installation fails, run PowerShell as Administrator" -ForegroundColor White
+    Write-Host "  • If a command name conflict is reported, remove the conflicting module or install it manually" -ForegroundColor White
     Write-Host "  • Ensure you have internet connectivity" -ForegroundColor White
     Write-Host "  • Check PowerShell execution policy: Get-ExecutionPolicy" -ForegroundColor White
     Write-Host "  • Set execution policy if needed: Set-ExecutionPolicy RemoteSigned -Scope CurrentUser" -ForegroundColor White

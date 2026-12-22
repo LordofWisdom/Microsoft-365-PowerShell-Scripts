@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 33-Get-IntuneAppProtectionPoliciesReport.ps1
 Description: Intune app protection policies (MAM) configuration report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -56,19 +56,17 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Connect
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
 try {
-    $null = Connect-M365GraphService -Scopes @('DeviceAppManagement.Read.All')
+    $null = Connect-M365GraphService -Scopes @('DeviceManagementApps.Read.All')
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 $graphBase = 'https://graph.microsoft.com/v1.0/deviceAppManagement'
@@ -96,7 +94,8 @@ function Get-M365AppProtectionAssignments {
         return "None"
     }
     catch {
-        return "Error"
+        Add-M365ReadError -Source 'Uygulama koruma ilkesi atamaları' -Message $_.Exception.Message
+        return 'Okunamadı'
     }
 }
 
@@ -105,7 +104,6 @@ Write-Host "Retrieving app protection policies..." -ForegroundColor Cyan
 $script:Results = @()
 $iosCount = 0
 $androidCount = 0
-$windowsCount = 0
 
 try {
     # Get iOS policies
@@ -160,47 +158,40 @@ try {
         }
     }
 
-    # Get Windows policies
+    # Windows ilkeleri (windowsManagedAppProtections) yalnizca Graph beta'da (Learn ve SDK metadata'si).
+    # v1.0 cagrisi hata verir ve onceden tum raporu durduruyordu. Beta kullanilmaz (D-018, D-023);
+    # raporda "okunamadi" olarak gorunur.
     if ($Platform -eq "All" -or $Platform -eq "Windows") {
-        $windowsPolicies = @(Get-M365PlatformPolicies -Kind 'windowsManagedAppProtections')
-        $windowsCount = $windowsPolicies.Count
-        foreach ($policy in $windowsPolicies) {
-            $assignments = "Not Retrieved"
-            if ($IncludeAssignments) {
-                $assignments = Get-M365AppProtectionAssignments -Kind 'windowsManagedAppProtections' -PolicyId ([string](Get-M365PropValue $policy 'id'))
-            }
-
-            $script:Results += [PSCustomObject]@{
-                PolicyName = Get-M365PropValue $policy 'displayName'
-                Platform = "Windows"
-                CreatedDateTime = Get-M365PropValue $policy 'createdDateTime'
-                LastModifiedDateTime = Get-M365PropValue $policy 'lastModifiedDateTime'
-                DataBackup = Get-M365PropValue $policy 'dataRecoverBlocked'
-                DeviceCompliance = "N/A"
-                PINRequired = Get-M365PropValue $policy 'pinRequired'
-                ManagedBrowser = "N/A"
-                SaveAsBlocked = "N/A"
-                Assignments = $assignments
-                PolicyId = Get-M365PropValue $policy 'id'
-            }
+        Write-Host "Windows app protection policies are beta-only in Microsoft Graph; not read." -ForegroundColor Yellow
+        $script:Results += [PSCustomObject]@{
+            PolicyName = 'Okunamadı (yalnızca Graph beta)'
+            Platform = "Windows"
+            CreatedDateTime = $null
+            LastModifiedDateTime = $null
+            DataBackup = "N/A"
+            DeviceCompliance = "N/A"
+            PINRequired = "N/A"
+            ManagedBrowser = "N/A"
+            SaveAsBlocked = "N/A"
+            Assignments = 'Okunamadı'
+            PolicyId = $null
         }
     }
 
-    Write-Host "Found $($script:Results.Count) app protection policy/policies.`n" -ForegroundColor Green
+    Write-Host "Found $($iosCount + $androidCount) app protection policy/policies.`n" -ForegroundColor Green
 }
 catch {
-    Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Export
 if ($script:Results.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "App Protection Policy Summary:" -ForegroundColor Green
-    Write-Host "  Total Policies: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Policies: $($iosCount + $androidCount)" -ForegroundColor White
     Write-Host "  iOS Policies: $iosCount" -ForegroundColor Cyan
     Write-Host "  Android Policies: $androidCount" -ForegroundColor Cyan
-    Write-Host "  Windows Policies: $windowsCount" -ForegroundColor Cyan
+    Write-Host "  Windows Policies: okunamadi (yalnizca Graph beta)" -ForegroundColor Cyan
 
     $mamCols = @(
         @{ Name='PolicyName'; Label='İlke adı' },
@@ -216,12 +207,15 @@ if ($script:Results.Count -gt 0) {
         @{ Name='PolicyId'; Label='İlke kimliği' }
     )
     $mamSummary = @(
-        @{ Label='Toplam ilke'; Value=$script:Results.Count },
+        @{ Label='Toplam ilke'; Value=($iosCount + $androidCount) },
         @{ Label='iOS'; Value=$iosCount; Tone='info' },
         @{ Label='Android'; Value=$androidCount; Tone='info' },
-        @{ Label='Windows'; Value=$windowsCount; Tone='info' }
+        @{ Label='Windows'; Value='Okunamadı'; Tone='warn' }
     )
-    $mamNotes = @('Uygulama koruma ilkelerinin atamalarını düzenli kontrol edin; atanmamış ilkeler koruma sağlamaz.')
+    $mamNotes = @(
+        'Uygulama koruma ilkelerinin atamalarını düzenli kontrol edin; atanmamış ilkeler koruma sağlamaz.',
+        'Windows uygulama koruma ilkeleri yalnızca Graph beta''da bulunduğu için okunmaz; Intune yönetim merkezi > Uygulamalar > Uygulama koruma ilkeleri bölümünden denetleyin.'
+    )
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Intune Uygulama Koruma İlkeleri Raporu' `
@@ -235,5 +229,5 @@ else {
     Write-Host "No app protection policies found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

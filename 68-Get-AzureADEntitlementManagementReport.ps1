@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 68-Get-AzureADEntitlementManagementReport.ps1
 Description: Entra ID Yetkilendirme Yönetimi (Entitlement Management) erişim paketleri
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -50,8 +50,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -60,54 +59,28 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Retrieving access packages..." -ForegroundColor Cyan
-$script:Results = @()
 
 try {
-    $packages = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/beta/identityGovernance/entitlementManagement/accessPackages')
-    Write-Host "Found $($packages.Count) access package(s).`n" -ForegroundColor Green
-
-    $progressCounter = 0
-    foreach ($p in $packages) {
-        $progressCounter++
-        if ($packages.Count -gt 0) {
-            Write-Progress -Activity "Processing Access Packages" -Status "Package $progressCounter of $($packages.Count)" -PercentComplete (($progressCounter / $packages.Count) * 100)
-        }
-
-        $hidden = [bool](Get-M365PropValue $p 'isHidden')
-        if ($hidden -and -not $IncludeHidden) { continue }
-
-        $script:Results += [PSCustomObject]@{
-            DisplayName = Get-M365PropValue $p 'displayName'
-            Description = Get-M365PropValue $p 'description'
-            IsHidden = $hidden
-            CatalogId = Get-M365PropValue $p 'catalogId'
-            CreatedDateTime = Get-M365PropValue $p 'createdDateTime'
-            ModifiedDateTime = Get-M365PropValue $p 'modifiedDateTime'
-            PackageId = Get-M365PropValue $p 'id'
-        }
-    }
-
-    Write-Progress -Activity "Processing Access Packages" -Completed
+    $report = Get-M365AccessPackage -IncludeHidden:$IncludeHidden
 }
 catch {
     Write-Host "Error retrieving access packages: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving access packages: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $hiddenCount = @($script:Results | Where-Object { $_.IsHidden }).Count
-    $visibleCount = $script:Results.Count - $hiddenCount
-    $catalogCount = @($script:Results | Select-Object -ExpandProperty CatalogId -Unique).Count
+$hiddenCount = $report.Summary.HiddenCount
+$visibleCount = $report.Summary.VisibleCount
+$catalogCount = $report.Summary.CatalogCount
 
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Entitlement Management Summary:" -ForegroundColor Green
-    Write-Host "  Total access packages: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total access packages: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Visible: $visibleCount" -ForegroundColor White
     Write-Host "  Hidden: $hiddenCount" -ForegroundColor Yellow
     Write-Host "  Catalogs used: $catalogCount" -ForegroundColor White
@@ -116,27 +89,24 @@ if ($script:Results.Count -gt 0) {
         @{ Name='DisplayName'; Label='Paket adı' },
         @{ Name='Description'; Label='Açıklama' },
         @{ Name='IsHidden'; Label='Gizli' },
+        @{ Name='CatalogName'; Label='Katalog' },
         @{ Name='CatalogId'; Label='Katalog kimliği' },
         @{ Name='CreatedDateTime'; Label='Oluşturulma' },
         @{ Name='ModifiedDateTime'; Label='Son değişiklik' },
         @{ Name='PackageId'; Label='Paket kimliği' }
     )
     $emSummary = @(
-        @{ Label='Paket'; Value=$script:Results.Count },
+        @{ Label='Paket'; Value=$report.Rows.Count },
         @{ Label='Görünür'; Value=$visibleCount; Tone='ok' },
         @{ Label='Gizli'; Value=$hiddenCount; Tone='warn' },
         @{ Label='Katalog'; Value=$catalogCount; Tone='info' }
     )
-    $emNotes = @(
-        'Erişim paketleri, onay akışları ve süre sınırlarıyla misafir/çalışan erişimini yönetir; paket sahiplerini güncel tutun.',
-        'Gizli paketler yalnızca doğrudan bağlantıyla erişilebilir; kullanım amaçlarını belgeleyin.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Entra ID Erişim Paketleri Raporu' `
         -Subtitle 'Yetkilendirme yönetimi paketleri, kataloglar ve görünürlük' `
         -BaseName 'Entra_Erisim_Paketleri' `
-        -Columns $emCols -Summary $emSummary -Notes $emNotes `
+        -Columns $emCols -Summary $emSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
         -BadgeRules @{ IsHidden = @{ 'True' = 'warn'; 'False' = 'ok' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
@@ -144,5 +114,5 @@ else {
     Write-Host "No access packages found." -ForegroundColor Yellow
 }
 
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

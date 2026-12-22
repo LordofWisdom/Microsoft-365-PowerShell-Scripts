@@ -1,0 +1,53 @@
+﻿@{
+    RootModule           = 'M365Reports.psm1'
+    ModuleVersion        = '0.7.0'
+    GUID                 = '988d6df8-a91e-4df8-801c-04195d29dd5d'
+    Author               = 'LordofWisdom'
+    Copyright            = '(c) 2026 Ryan Adams; (c) 2026 Mustafa Gültekin (değişiklik ve eklemeler). MIT License.'
+    Description          = 'Microsoft 365 için salt okunur rapor fonksiyonları (ön sürüm; canlı kiracıda doğrulanmadı).'
+    PowerShellVersion    = '5.1'
+    CompatiblePSEditions = @('Desktop', 'Core')
+
+    # RequiredModules bilerek yok (D-031): tek bir Entra raporu icin 14 modulun hepsi gerekirdi.
+    # Surumler requirements.psd1 dosyasinda.
+
+    # Genel API. Degisiklik statik testte de guncellenmelidir.
+    FunctionsToExport    = @(
+        'Close-M365Session'
+        'Connect-M365GraphService'
+        'Export-M365Report'
+        'Get-M365AccessPackage'
+        'Get-M365AccessReview'
+        'Get-M365AppRegistration'
+        'Get-M365AuthenticationRegistration'
+        'Get-M365ConditionalAccessPolicy'
+        'Get-M365ConditionalAccessSignIn'
+        'Get-M365ExternalCollaboration'
+        'Get-M365GroupExpiration'
+        'Get-M365GroupMembership'
+        'Get-M365GuestUser'
+        'Get-M365HybridIdentity'
+        'Get-M365IdentityRisk'
+        'Get-M365InactiveUser'
+        'Get-M365LicenseUsage'
+        'Get-M365MfaStatus'
+        'Get-M365PimAssignment'
+        'Get-M365PrivilegedRoleAssignment'
+        'Get-M365RiskySignIn'
+        'Get-M365ServicePrincipalPermission'
+        'Get-M365UnusedLicense'
+        'Get-M365UserLicense'
+    )
+    CmdletsToExport      = @()
+    VariablesToExport    = @()
+    AliasesToExport      = @()
+
+    PrivateData          = @{
+        PSData = @{
+            Prerelease = 'preview'
+            Tags       = @('Microsoft365', 'EntraID', 'Reporting')
+            LicenseUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/blob/main/LICENSE'
+            ProjectUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts'
+        }
+    }
+}

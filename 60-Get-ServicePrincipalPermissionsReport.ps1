@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 60-Get-ServicePrincipalPermissionsReport.ps1
 Description: Service principal inventory and delegated/application permissions report
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -50,8 +50,7 @@ try {
     Assert-M365Modules -Modules @("Microsoft.Graph.Authentication")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 Write-Host "Connecting to Microsoft Graph..." -ForegroundColor Cyan
@@ -60,111 +59,33 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed: $($_.Exception.Message)" -ErrorRecord $_
 }
 
-$script:Results = @()
-$microsoftOwned = 0
-$customOwned = 0
-$disabledCount = 0
-
-Write-Host "Retrieving service principals..." -ForegroundColor Cyan
-
 try {
-    $spUri = 'https://graph.microsoft.com/v1.0/servicePrincipals?$select=id,appId,displayName,servicePrincipalType,accountEnabled,appOwnerOrganizationId'
-    $servicePrincipals = @(Get-M365GraphAll -Uri $spUri)
-    $spTotal = $servicePrincipals.Count
-    Write-Host "Found $spTotal service principal(s). Processing...`n" -ForegroundColor Green
-
-    Write-Host "Retrieving delegated permission grants..." -ForegroundColor Cyan
-    $grants = @(Get-M365GraphAll -Uri 'https://graph.microsoft.com/v1.0/oauth2PermissionGrants')
-
-    # Map grants by clientId
-    $grantMap = @{}
-    foreach ($grant in $grants) {
-        $clientId = [string](Get-M365PropValue $grant 'clientId')
-        if (-not $clientId) { continue }
-        if (-not $grantMap.ContainsKey($clientId)) {
-            $grantMap[$clientId] = New-Object System.Collections.ArrayList
-        }
-        $null = $grantMap[$clientId].Add($grant)
-    }
-
-    $progressCounter = 0
-
-    foreach ($sp in $servicePrincipals) {
-        $progressCounter++
-        if ($spTotal -gt 0) {
-            Write-Progress -Activity "Processing Service Principals" -Status "SP $progressCounter of $spTotal" -PercentComplete (($progressCounter / $spTotal) * 100)
-        }
-
-        $spType = [string](Get-M365PropValue $sp 'servicePrincipalType')
-        $ownerTenant = [string](Get-M365PropValue $sp 'appOwnerOrganizationId')
-        $isMicrosoft = ($ownerTenant -eq '72f988bf-86f1-41af-91ab-2d7cd011db47')
-        if ($isMicrosoft) { $microsoftOwned++ } else { $customOwned++ }
-
-        $isEnabled = Get-M365PropValue $sp 'accountEnabled'
-        if ($isEnabled -eq $false) { $disabledCount++ }
-
-        $spObjectId = [string](Get-M365PropValue $sp 'id')
-        $delegatedScopes = @()
-        $grantCount = 0
-        if ($grantMap.ContainsKey($spObjectId)) {
-            $spGrants = @($grantMap[$spObjectId])
-            $grantCount = $spGrants.Count
-            foreach ($g in $spGrants) {
-                $scope = [string](Get-M365PropValue $g 'scope')
-                if ($scope) {
-                    foreach ($s in ($scope -split '\s+')) {
-                        if ($s -and -not ($delegatedScopes -contains $s)) { $delegatedScopes += $s }
-                    }
-                }
-            }
-        }
-
-        $appRoleCount = 0
-        if ($IncludeAppRoles) {
-            try {
-                $roleUri = "https://graph.microsoft.com/v1.0/servicePrincipals/$spObjectId/appRoleAssignments"
-                $appRoles = @(Get-M365GraphAll -Uri $roleUri)
-                $appRoleCount = $appRoles.Count
-            }
-            catch {
-                $appRoleCount = 0
-            }
-        }
-
-        $script:Results += [PSCustomObject]@{
-            DisplayName = Get-M365PropValue $sp 'displayName'
-            AppId = Get-M365PropValue $sp 'appId'
-            ServicePrincipalType = $spType
-            AccountEnabled = $isEnabled
-            OwnerType = if ($isMicrosoft) { "Microsoft" } else { "Kurum" }
-            DelegatedGrantCount = $grantCount
-            DelegatedScopes = if ($delegatedScopes.Count -gt 0) { $delegatedScopes -join ', ' } else { 'None' }
-            AppRoleCount = $appRoleCount
-            AppOwnerTenantId = $ownerTenant
-            ObjectId = $spObjectId
-        }
-    }
-
-    Write-Progress -Activity "Processing Service Principals" -Completed
+    $report = Get-M365ServicePrincipalPermission -IncludeAppRoles:$IncludeAppRoles
 }
 catch {
     Write-Host "Error retrieving service principals: $($_.Exception.Message)" -ForegroundColor Red
     Close-M365Session -Disconnect:$Disconnect
-    exit 1
+    Stop-M365Script -Message "Error retrieving service principals: $($_.Exception.Message)" -Quiet -ErrorRecord $_
 }
 
-if ($script:Results.Count -gt 0) {
-    $withGrants = @($script:Results | Where-Object { $_.DelegatedGrantCount -gt 0 }).Count
+$microsoftOwned = $report.Summary.MicrosoftOwned
+$customOwned = $report.Summary.CustomOwned
+$thirdPartyOwned = $report.Summary.ThirdPartyOwned
+$unknownOwned = $report.Summary.UnknownOwned
+$disabledCount = $report.Summary.DisabledCount
+$withGrants = $report.Summary.WithGrants
 
+if ($report.Rows.Count -gt 0) {
     Write-Host "`n====================================================================================`n" -ForegroundColor Cyan
     Write-Host "Service Principal Summary:" -ForegroundColor Green
-    Write-Host "  Total Service Principals: $($script:Results.Count)" -ForegroundColor White
+    Write-Host "  Total Service Principals: $($report.Rows.Count)" -ForegroundColor White
     Write-Host "  Microsoft-owned: $microsoftOwned" -ForegroundColor White
-    Write-Host "  Custom apps: $customOwned" -ForegroundColor White
+    Write-Host "  Own tenant apps: $customOwned" -ForegroundColor White
+    Write-Host "  Third-party apps: $thirdPartyOwned" -ForegroundColor Yellow
+    Write-Host "  Owner not reported: $unknownOwned" -ForegroundColor White
     Write-Host "  With delegated grants: $withGrants" -ForegroundColor Yellow
     Write-Host "  Disabled: $disabledCount" -ForegroundColor Red
 
@@ -181,22 +102,20 @@ if ($script:Results.Count -gt 0) {
         @{ Name='ObjectId'; Label='Nesne kimliği' }
     )
     $spSummary = @(
-        @{ Label='Servis sorumlusu'; Value=$script:Results.Count },
+        @{ Label='Servis sorumlusu'; Value=$report.Rows.Count },
         @{ Label='Kurum uygulaması'; Value=$customOwned; Tone='info' },
+        @{ Label='Üçüncü taraf uygulama'; Value=$thirdPartyOwned; Tone=$(if ($thirdPartyOwned -gt 0) { 'warn' } else { 'ok' }) },
+        @{ Label='Sahibi bilinmiyor'; Value=$unknownOwned; Tone='info' },
         @{ Label='İzinli'; Value=$withGrants; Tone=$(if ($withGrants -gt 0) { 'warn' } else { 'ok' }) },
         @{ Label='Devre dışı'; Value=$disabledCount; Tone=$(if ($disabledCount -gt 0) { 'warn' } else { 'ok' }) }
     )
-    $spNotes = @(
-        'Geniş temsili izinlere (ör. Mail.ReadWrite, Directory.ReadWrite.All) sahip uygulamaları düzenli gözden geçirin.',
-        'Uygulama rolleri yalnızca -IncludeAppRoles ile toplanır ve servis sorumlusu başına ek çağrı yapar.'
-    )
 
-    $null = Export-M365Report -Data $script:Results `
+    $null = Export-M365Report -Data $report.Rows `
         -Title 'Servis Sorumlusu İzinleri Raporu' `
         -Subtitle 'Uygulama kimlikleri, temsili izinler ve uygulama rolleri' `
         -BaseName 'Servis_Sorumlusu_Izinleri' `
-        -Columns $spCols -Summary $spSummary -Notes $spNotes `
-        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' }; OwnerType = @{ 'Microsoft' = 'info'; 'Kurum' = 'warn' } } `
+        -Columns $spCols -Summary $spSummary -Notes $report.Notes -ReadErrors $report.ReadErrors `
+        -BadgeRules @{ AccountEnabled = @{ 'True' = 'ok'; 'False' = 'bad' }; OwnerType = @{ 'Microsoft' = 'info'; 'Kurum' = 'ok'; 'Üçüncü taraf' = 'warn'; 'Bilinmiyor' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
 else {
@@ -204,5 +123,5 @@ else {
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Completed.`n" -ForegroundColor Green

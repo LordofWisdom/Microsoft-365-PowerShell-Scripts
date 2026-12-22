@@ -2,7 +2,7 @@
 ====================================================================================
 Script Name: 26-Get-M365DefenderThreatProtectionReport.ps1
 Description: Microsoft Defender for Office 365 threat protection analytics
-Version: 2.0 - Production Ready
+Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
 Last Updated: 2026-07-15
 ====================================================================================
 
@@ -63,14 +63,12 @@ try {
     Assert-M365Modules -Modules @("ExchangeOnlineManagement")
 }
 catch {
-    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "ERROR: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Validate date range
 if ($StartDate -gt $EndDate) {
-    Write-Host "ERROR: Start date cannot be after end date." -ForegroundColor Red
-    exit
+    Stop-M365Script -Message "ERROR: Start date cannot be after end date."
 }
 
 $dateRange = (New-TimeSpan -Start $StartDate -End $EndDate).Days
@@ -92,8 +90,7 @@ try {
     Write-Host ""
 }
 catch {
-    Write-Host "Failed to connect to Exchange Online: $($_.Exception.Message)" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Failed to connect to Exchange Online: $($_.Exception.Message)" -ErrorRecord $_
 }
 
 # Retrieve threat protection data
@@ -109,9 +106,10 @@ try {
     # Get ATP policy information
     Write-Host "Checking ATP policies..." -ForegroundColor Cyan
     
-    $safeLinksPolicy = Get-SafeLinksPolicy -ErrorAction SilentlyContinue
-    $safeAttachmentPolicy = Get-SafeAttachmentPolicy -ErrorAction SilentlyContinue
-    $antiPhishPolicy = Get-AntiPhishPolicy -ErrorAction SilentlyContinue
+    # Okunamayan ilke/kayit raporda gorunur (Faz 3.5); "ilke yok" sanilmasin.
+    $safeLinksPolicy = @(Invoke-M365Read -Source 'Safe Links ilkeleri' -ScriptBlock { Get-SafeLinksPolicy } -Default @())
+    $safeAttachmentPolicy = @(Invoke-M365Read -Source 'Safe Attachments ilkeleri' -ScriptBlock { Get-SafeAttachmentPolicy } -Default @())
+    $antiPhishPolicy = @(Invoke-M365Read -Source 'Anti-Phish ilkeleri' -ScriptBlock { Get-AntiPhishPolicy } -Default @())
     
     Write-Host "Found $(@($safeLinksPolicy).Count) Safe Links policy/policies" -ForegroundColor Green
     Write-Host "Found $(@($safeAttachmentPolicy).Count) Safe Attachments policy/policies" -ForegroundColor Green
@@ -120,97 +118,123 @@ try {
     # Get threat detections from audit log
     Write-Host "Searching for threat detections in audit log..." -ForegroundColor Cyan
     
-    $searchParams = @{
-        StartDate = $StartDate
-        EndDate = $EndDate
-        Operations = "AdvancedThreatProtection"
-        ResultSize = 5000
-    }
-    
-    if ($RecipientAddress) {
-        $searchParams.Add("UserIds", $RecipientAddress)
-    }
-    
-    $auditRecords = Search-UnifiedAuditLog @searchParams -ErrorAction SilentlyContinue
-    
-    if ($auditRecords) {
-        Write-Host "Found $(@($auditRecords).Count) ATP detection record(s). Processing...`n" -ForegroundColor Green
-        
-        $progressCounter = 0
-        
-        foreach ($record in $auditRecords) {
-            $progressCounter++
-            Write-Progress -Activity "Processing ATP Detections" -Status "Record $progressCounter of $(@($auditRecords).Count)" -PercentComplete (($progressCounter / @($auditRecords).Count) * 100)
-            
+    # Defender for Office 365 olaylari denetim gunlugunde ayri kayit turleridir (Learn: Management
+    # Activity API schema, AuditLogRecordType 28/41/47). Onceden "Operations = AdvancedThreatProtection"
+    # araniyordu; boyle bir islem adi yok, sonuc her zaman bos donerdi.
+    #   AntiPhish       -> ThreatIntelligence          (e-posta: kimlik avi ve kotu amacli yazilim)
+    #   SafeLinks       -> ThreatIntelligenceUrl       (Safe Links tiklama/engelleme)
+    #   SafeAttachments -> ThreatIntelligenceAtpContent (SharePoint/OneDrive/Teams dosyalari)
+    $recordTypeMap = [ordered]@{ AntiPhish = 'ThreatIntelligence'; SafeLinks = 'ThreatIntelligenceUrl'; SafeAttachments = 'ThreatIntelligenceAtpContent' }
+    $urlClickActions = @{ '2' = 'Blockpage'; '3' = 'PendingDetonationPage'; '4' = 'BlockPageOverride'; '5' = 'PendingDetonationPageOverride' }
+    $sourceWorkloads = @{ '0' = 'SharePoint Online'; '1' = 'OneDrive for Business'; '2' = 'Microsoft Teams' }
+    $auditUnreadable = $false
+    $auditRecordCount = 0
+
+    foreach ($protection in @($recordTypeMap.Keys)) {
+        if ($ProtectionType -ne 'All' -and $ProtectionType -ne $protection) { continue }
+        $recordType = $recordTypeMap[$protection]
+        $searchParams = @{ StartDate = $StartDate; EndDate = $EndDate; RecordType = $recordType }
+        $src = "Birleşik denetim günlüğü ($recordType)"
+        $errorsBefore = @(Get-M365ReadError).Count
+        $records = @(Invoke-M365Read -Source $src -ScriptBlock { (Invoke-M365AuditLogSearch -Parameters $searchParams -Source $src).Records } -Default @())
+        if (@(Get-M365ReadError).Count -gt $errorsBefore) { $auditUnreadable = $true }
+        $auditRecordCount += $records.Count
+
+        foreach ($record in $records) {
             try {
                 $auditData = $record.AuditData | ConvertFrom-Json
-                
-                $auditWorkload = [string](Get-M365PropValue $auditData 'Workload')
-                $detectionType = "Unknown"
-                if ($auditWorkload -like "*SafeLinks*") {
-                    $detectionType = "SafeLinks"
-                    $safeLinksCount++
-                }
-                elseif ($auditWorkload -like "*SafeAttachments*") {
-                    $detectionType = "SafeAttachments"
-                    $safeAttachmentsCount++
-                }
-                elseif ($auditWorkload -like "*AntiPhish*") {
-                    $detectionType = "AntiPhish"
-                    $antiPhishCount++
-                }
-                
-                # Filter by protection type
-                if ($ProtectionType -ne "All" -and $detectionType -ne $ProtectionType) {
-                    continue
-                }
-                
-                $obj = [PSCustomObject]@{
-                    DetectionTime = $record.CreationDate
-                    ProtectionType = $detectionType
-                    RecipientAddress = Get-M365PropValue $auditData 'RecipientAddress'
-                    SenderAddress = Get-M365PropValue $auditData 'SenderAddress'
-                    Subject = Get-M365PropValue $auditData 'Subject'
-                    ThreatType = Get-M365PropValue $auditData 'ThreatType'
-                    Action = Get-M365PropValue $auditData 'Action'
-                    FileName = Get-M365PropValue $auditData 'FileName'
-                    URL = Get-M365PropValue $auditData 'Url'
+                $row = [ordered]@{
+                    DetectionTime = ConvertFrom-M365ServiceTime $record.CreationDate; ProtectionType = $protection
+                    RecipientAddress = $null; SenderAddress = $null; Subject = $null; ThreatType = $null
+                    Action = $null; FileName = $null; URL = $null
                     DetectionMethod = Get-M365PropValue $auditData 'DetectionMethod'
-                    Verdict = Get-M365PropValue $auditData 'Verdict'
-                    ClientIP = Get-M365PropValue $auditData 'ClientIP'
+                    Verdict = $null; ClientIP = $null
                 }
-                
-                $script:Results += $obj
+                switch ($protection) {
+                    'AntiPhish' {
+                        $row.RecipientAddress = (@(Get-M365PropValue $auditData 'Recipients') -join '; ')
+                        $p2 = Get-M365PropValue $auditData 'P2Sender'
+                        $row.SenderAddress = if ($p2) { $p2 } else { Get-M365PropValue $auditData 'P1Sender' }
+                        $row.Subject = Get-M365PropValue $auditData 'Subject'
+                        $row.ThreatType = Get-M365PropValue $auditData 'ThreatsAndDetectionTech'
+                        $row.Action = Get-M365PropValue $auditData 'Delivery Action'
+                        $row.Verdict = Get-M365PropValue $auditData 'Verdict'
+                        $row.ClientIP = Get-M365PropValue $auditData 'SenderIp'
+                        $mt = Get-M365PropValue $auditData 'MessageTime'
+                        if ($mt) { $row.DetectionTime = ConvertFrom-M365ServiceTime $mt }
+                    }
+                    'SafeLinks' {
+                        $row.RecipientAddress = Get-M365PropValue $auditData 'UserId'
+                        $row.URL = Get-M365PropValue $auditData 'URL'
+                        $act = [string](Get-M365PropValue $auditData 'URLClickAction')
+                        $row.Action = if ($urlClickActions.ContainsKey($act)) { $urlClickActions[$act] } else { $act }
+                        $row.ClientIP = Get-M365PropValue $auditData 'UserIp'
+                        $toc = Get-M365PropValue $auditData 'TimeOfClick'
+                        if ($toc) { $row.DetectionTime = ConvertFrom-M365ServiceTime $toc }
+                    }
+                    'SafeAttachments' {
+                        $row.RecipientAddress = Get-M365PropValue $auditData 'LastModifiedBy'
+                        $fd = Get-M365PropValue $auditData 'FileData'
+                        # FileData alt alanlari semada listelenmiyor; ham icerik gosterilir (alan adi uydurulmaz)
+                        $row.FileName = if ($null -ne $fd) { $fd | ConvertTo-Json -Compress -Depth 4 } else { $null }
+                        $wl = [string](Get-M365PropValue $auditData 'SourceWorkload')
+                        $row.ThreatType = if ($sourceWorkloads.ContainsKey($wl)) { $sourceWorkloads[$wl] } else { $wl }
+                    }
+                }
+
+                # -RecipientAddress istemci tarafinda: e-posta olaylarinda alicilar, digerlerinde kullanici
+                if ($RecipientAddress -and ([string]$row.RecipientAddress) -notlike "*$RecipientAddress*") { continue }
+
+                switch ($protection) {
+                    'SafeLinks' { $safeLinksCount++ }
+                    'SafeAttachments' { $safeAttachmentsCount++ }
+                    'AntiPhish' { $antiPhishCount++ }
+                }
+                $script:Results += [PSCustomObject]$row
             }
             catch {
                 Write-Warning "Error parsing ATP record: $_"
             }
         }
-        
+    }
+    $auditRecords = @($script:Results)
+
+    if ($auditRecords) {
+        Write-Host "Found $auditRecordCount Defender audit record(s)." -ForegroundColor Green
         Write-Progress -Activity "Processing ATP Detections" -Completed
     }
     else {
-        Write-Host "No ATP detections found in audit log for the specified date range." -ForegroundColor Yellow
+        if ($auditUnreadable) {
+            Write-Host "Audit log could not be read; ATP detections are unknown (not 'none')." -ForegroundColor Yellow
+        } else {
+            Write-Host "No ATP detections found in audit log for the specified date range." -ForegroundColor Yellow
+        }
         Write-Host "Generating policy configuration report instead...`n" -ForegroundColor Cyan
         
         # Create policy configuration report
+        $slRulesFailed = $false
+        $slRules = @(Invoke-M365Read -Source 'Safe Links kuralları (Get-SafeLinksRule)' -Failed ([ref]$slRulesFailed) -ScriptBlock { Get-SafeLinksRule })
         foreach ($policy in $safeLinksPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $slRules -PolicyProperty 'SafeLinksPolicy' -RulesFailed $slRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "SafeLinks"
                 PolicyName = Get-M365PropValue $policy 'Name'
-                Enabled = Get-M365PropValue $policy 'IsEnabled'
+                Enabled = Get-M365PropValue $policy 'EnableSafeLinksForEmail'
                 TrackClicks = Get-M365PropValue $policy 'TrackClicks'
                 AllowClickThrough = Get-M365PropValue $policy 'AllowClickThrough'
                 ScanUrls = Get-M365PropValue $policy 'ScanUrls'
                 EnableForInternalSenders = Get-M365PropValue $policy 'EnableForInternalSenders'
-                Priority = Get-M365PropValue $policy 'Priority'
-                AppliedTo = (@(Get-M365PropValue $policy 'AppliedTo') -join "; ")
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
         
+        $saRulesFailed = $false
+        $saRules = @(Invoke-M365Read -Source 'Safe Attachments kuralları (Get-SafeAttachmentRule)' -Failed ([ref]$saRulesFailed) -ScriptBlock { Get-SafeAttachmentRule })
         foreach ($policy in $safeAttachmentPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $saRules -PolicyProperty 'SafeAttachmentPolicy' -RulesFailed $saRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "SafeAttachments"
                 PolicyName = Get-M365PropValue $policy 'Name'
@@ -218,14 +242,17 @@ try {
                 Action = Get-M365PropValue $policy 'Action'
                 Redirect = Get-M365PropValue $policy 'Redirect'
                 RedirectAddress = Get-M365PropValue $policy 'RedirectAddress'
-                Priority = Get-M365PropValue $policy 'Priority'
-                AppliedTo = (@(Get-M365PropValue $policy 'AppliedTo') -join "; ")
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
         
+        $apRulesFailed = $false
+        $apRules = @(Invoke-M365Read -Source 'Anti-Phish kuralları (Get-AntiPhishRule)' -Failed ([ref]$apRulesFailed) -ScriptBlock { Get-AntiPhishRule })
         foreach ($policy in $antiPhishPolicy) {
+            $scope = Get-M365PolicyScope -Policy $policy -Rules $apRules -PolicyProperty 'AntiPhishPolicy' -RulesFailed $apRulesFailed
             $obj = [PSCustomObject]@{
                 PolicyType = "AntiPhish"
                 PolicyName = Get-M365PropValue $policy 'Name'
@@ -234,16 +261,16 @@ try {
                 EnableSpoofIntelligence = Get-M365PropValue $policy 'EnableSpoofIntelligence'
                 PhishThresholdLevel = Get-M365PropValue $policy 'PhishThresholdLevel'
                 TargetedUserProtectionAction = Get-M365PropValue $policy 'TargetedUserProtectionAction'
-                Priority = Get-M365PropValue $policy 'Priority'
-                Configuration = "Policy Active"
+                Priority = $scope.Priority
+                AppliedTo = $scope.AppliedTo
+                RuleState = $scope.RuleState
             }
             $script:Results += $obj
         }
     }
 }
 catch {
-    Write-Host "Error retrieving threat protection data: $_" -ForegroundColor Red
-    exit 1
+    Stop-M365Script -Message "Error retrieving threat protection data: $_" -ErrorRecord $_
 }
 
 # Export and display results
@@ -286,7 +313,7 @@ if ($script:Results.Count -gt 0) {
         @{ Name='EnableSpoofIntelligence'; Label='Spoof zekası' },
         @{ Name='PhishThresholdLevel'; Label='Kimlik avı eşiği' },
         @{ Name='TargetedUserProtectionAction'; Label='Hedefli koruma eylemi' },
-        @{ Name='Configuration'; Label='Yapılandırma' }
+        @{ Name='RuleState'; Label='Kural durumu' }
     )
     $defSummary = @(
         @{ Label='Toplam kayıt'; Value=$script:Results.Count },
@@ -294,7 +321,8 @@ if ($script:Results.Count -gt 0) {
         @{ Label='Safe Attachments'; Value=$safeAttachmentsCount; Tone='warn' },
         @{ Label='Anti-Phish'; Value=$antiPhishCount; Tone='warn' }
     )
-    $defNotes = @('Defender algılamalarını düzenli inceleyin ve ilkeleri ihtiyaca göre ayarlayın.')
+    $defNotes = @('Defender algılamalarını düzenli inceleyin ve ilkeleri ihtiyaca göre ayarlayın.',
+        'İlke satırlarında öncelik ve kapsam, ilkeye bağlı kuraldan okunur. Hazır (preset) güvenlik ilkelerinin kuralları bu raporda okunmaz.')
 
     $null = Export-M365Report -Data $script:Results `
         -Title 'Microsoft Defender for Office 365 Tehdit Koruması Raporu' `
@@ -304,11 +332,15 @@ if ($script:Results.Count -gt 0) {
         -BadgeRules @{ ProtectionType = @{ 'SafeLinks' = 'info'; 'SafeAttachments' = 'warn'; 'AntiPhish' = 'warn' } } `
         -OutputDirectory $OutputDirectory -NoPrompt:$NoPrompt
 }
+elseif (@(Get-M365ReadError).Count -gt 0) {
+    # Hicbir veri okunamadi: bos bir "temiz" rapor yerine hata ile dur.
+    Stop-M365Script -Message "No threat protection data could be read: $((@(Get-M365ReadError) | ForEach-Object { $_.Source }) -join ', ')"
+}
 else {
     Write-Host "No threat protection data found for the specified criteria." -ForegroundColor Yellow
     Write-Host "Note: Requires Microsoft Defender for Office 365 Plan 1 or 2." -ForegroundColor Cyan
 }
 
 # Cleanup (varsayilan: bagli birak; -Disconnect verilirse kapat)
-Close-M365Session -Disconnect:$Disconnect
+Close-M365Session -Disconnect:$Disconnect -FailIfUnread
 Write-Host "Script completed successfully.`n" -ForegroundColor Green
