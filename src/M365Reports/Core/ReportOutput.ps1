@@ -1544,13 +1544,23 @@ function Connect-M365GraphService {
     return (Get-MgContext)
 }
 
+# Get-ConnectionInformation, Exchange Online ve Purview (Security & Compliance) oturumlarini birlikte dondurur.
+# Ayirt eden alan IsEopSession'dir; alan yoksa baglanti adresine bakilir.
+function Test-M365ComplianceSession {
+    param([object]$Connection)
+    $eop = Get-M365PropValue $Connection 'IsEopSession'
+    if ($null -ne $eop) { return [bool]$eop }
+    return "$(Get-M365PropValue $Connection 'ConnectionUri')" -like '*compliance*'
+}
+
 function Connect-M365ExchangeOnline {
     [CmdletBinding()]
     param()
     $existing = @()
     try {
         if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
-            $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Connected' })
+            $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue |
+                Where-Object { $_.State -eq 'Connected' -and -not (Test-M365ComplianceSession $_) })
         }
     } catch { Write-Verbose "Connect-M365ExchangeOnline: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($existing.Count -gt 0) {
@@ -1600,7 +1610,7 @@ function Connect-M365Compliance {
     try {
         if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
             $existing = @(Get-ConnectionInformation -ErrorAction SilentlyContinue |
-                Where-Object { $_.State -eq 'Connected' -and "$($_.ConnectionUri)" -like '*compliance*' })
+                Where-Object { $_.State -eq 'Connected' -and (Test-M365ComplianceSession $_) })
         }
     } catch { Write-Verbose "Connect-M365Compliance: yoksayilan hata (en iyi caba): $($_.Exception.Message)" }
     if ($existing.Count -gt 0) {

@@ -4,6 +4,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+### Düzeltmeler
+- Exchange raporları: aynı PowerShell oturumunda önce bir Purview raporu çalıştırıldıysa script açık Purview oturumunu Exchange Online oturumu sayıyor ve Exchange'e bağlanmıyordu. İki oturum artık ayrı ayrı tanınır.
+
 ## [0.3.0-alpha] — 2026-12-22
 
 Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.

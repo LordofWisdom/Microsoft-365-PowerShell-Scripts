@@ -492,6 +492,7 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 38 | Rapor notu saatlerin UTC olduğunu söylüyordu; tablo yerel saati gösteriyordu. | Not düzeltildi. |
 | 73 | İzin listesi `null` dönen hub site için izin sayısı 1 görünüyordu. | Sayı 0, izin "None" yazar. |
 | 17 | Alınma ve sona erme saatlerinin saat dilimi belirtilmiyordu. Microsoft belgelerinde de yazmıyor. | Değer olduğu gibi gösterilir; rapor notu UTC olabileceğini söyler. Gerçek kiracıda doğrulanmadı. |
+| Exchange raporları | Aynı PowerShell oturumunda önce bir Purview raporu (27, 35, 36, 37, 46, 48) çalıştırıldıysa açık Purview oturumu Exchange Online oturumu sayılıyor, Exchange'e bağlanılmıyordu. | İki oturum ayrı ayrı tanınır. Gerçek kiracıda denenmedi. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 
