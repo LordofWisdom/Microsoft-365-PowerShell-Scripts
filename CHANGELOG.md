@@ -4,6 +4,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+## [0.4.0-alpha] — 2026-12-24
+
+Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.
+
+### Yükseltmeden önce
+- Scriptleri, `_Common` ve `src` klasörlerini birlikte yenileyin.
+- Raporları PowerShell 7 ile çalıştırıyorsanız önce `docs/compatibility.md` tablosuna bakın: bazı raporlar artık uygun olmayan sürümde 1 koduyla durur. Zamanlanmış görevlerde `powershell.exe` (5.1) kullanın.
+- Script adları ve parametreler değişmedi.
+
 ### Belgeler
 - Bütün scriptlere Türkçe yardım metni eklendi: `Get-Help .\NN-....ps1 -Full`. Eski başlıklar scriptlerde olmayan özellikleri anlatıyordu (CSV çıktısı, `-UseRPSSession`, maliyet tahmini). Yeni metinler koddan yazıldı; statik test parametreleri, örnekleri, modülleri ve izinleri kodla karşılaştırır.
 - 47, 71: `-Days` açıklaması "bu günden eski uyarıları getir" diyordu; script son N günün uyarılarını okur. Açıklama düzeltildi, davranış aynıdır.
