@@ -468,6 +468,25 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
             $script:Manifest.Copyright | Should -Match $owner
         }
     }
+    It 'paket bilgileri PowerShell Gallery kurallarina uyar' {
+        $script:Manifest.ModuleVersion | Should -Match '^\d+\.\d+\.\d+$'
+        $ps = $script:Manifest.PrivateData.PSData
+        if ($ps.ContainsKey('Prerelease')) { $ps.Prerelease | Should -Match '^-?[0-9A-Za-z]+$' }   # nokta ve + kabul edilmez
+        foreach ($k in 'LicenseUri', 'ProjectUri', 'ReleaseNotes') { $ps[$k] | Should -Match '^https://github\.com/LordofWisdom/' }
+        @($ps.Tags | Where-Object { $_ -match '\s' }).Count | Should -Be 0
+        $script:Manifest.Author | Should -Not -BeNullOrEmpty
+        $script:Manifest.Description | Should -Not -BeNullOrEmpty
+        # Klasor oldugu gibi paketlenir: beklenmeyen dosya galeriye gitmemeli.
+        @(Get-ChildItem -LiteralPath $script:ModRoot | ForEach-Object { $_.Name } | Sort-Object) -join ',' |
+            Should -Be 'Collectors,Core,LICENSE,M365Reports.psd1,M365Reports.psm1,README.md,reports.json,requirements.psd1'
+        @(Get-ChildItem -LiteralPath $script:ModRoot -Recurse -File | Where-Object { $_.Extension -notin '.ps1', '.psm1', '.psd1', '.json', '.md', '' }).Count | Should -Be 0
+    }
+    It 'modul belgesindeki komutlar genel API''dedir' {
+        $doc = [IO.File]::ReadAllText((Join-Path $script:ModRoot 'README.md'))
+        $names = @([regex]::Matches($doc, '\b(?:Get|Connect|Close|Export)-M365\w+') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        $names.Count | Should -BeGreaterThan 3
+        foreach ($n in $names) { $script:Manifest.FunctionsToExport | Should -Contain $n }
+    }
     It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
         @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
             'Close-M365Session',

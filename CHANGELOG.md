@@ -15,6 +15,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 - 06, 07, 20, 65, 73: PowerShell 7'de script artık veri okumadan durur, Windows PowerShell 5.1 ile çalıştırılması gerektiğini yazar ve 1 koduyla biter. SharePoint modülü PowerShell 7'de `-UseWindowsPowerShell` ile yüklenmelidir; scriptler modülü böyle yüklemez.
 - Power Platform (28, 29, 30, 62), Exchange, Purview ve Teams raporları: PowerShell 7 sürümü modülün şartına uymuyorsa script aynı şekilde durur. Power Platform 5.1, Exchange ve Purview en az 7.6 (modül 3.10.0 ve sonrası), Teams en az 7.2 ister. Uygun sürümlerde davranış değişmedi.
 
+### Modül
+- `src/M365Reports` klasörüne modülün kendi belgesi (`README.md`), etiketler ve sürüm notu bağlantısı eklendi. Modül PowerShell Gallery'de henüz yayımlanmadı.
+
 ### Testler ve CI
 - CI, Windows PowerShell 5.1 testlerini dört paralel işte çalıştırır ve GitHub makinesinde zaten kurulu olan test araçlarını yeniden kurmaz. Çalışan testler aynıdır; statik test hiçbir test dosyasının dışarıda kalmadığını denetler.
 - `tests/Invoke-Tests.ps1 -Part 2/3` test dosyalarının yalnızca bir bölümünü çalıştırır.

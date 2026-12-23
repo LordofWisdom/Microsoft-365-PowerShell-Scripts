@@ -274,6 +274,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 ├── src/M365Reports/            # PowerShell modülü (ön sürüm)
 │   ├── M365Reports.psd1  .psm1
 │   ├── requirements.psd1       # Gerekli modüller ve sabit sürümleri
+│   ├── README.md               # Modül belgesi (pakete girer)
 │   ├── reports.json            # Rapor kataloğu: script, fonksiyon, modül, izin
 │   ├── Core/                   # Bağlantı, okuma, HTML/XLSX üretimi
 │   └── Collectors/             # Nesne döndüren veri toplama fonksiyonları
