@@ -1,17 +1,34 @@
 ﻿<#
-====================================================================================
-Script Name: 62-Get-PowerPlatformDLPPoliciesReport.ps1
-Description: Power Platform data loss prevention (DLP) policy report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Power Platform DLP ilkelerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    İlkelerin kapsadığı ortamları ve bağlayıcı gruplarını yazar. Purview DLP ilkeleri için 27
+    numaralı scripti kullanın.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\62-Get-PowerPlatformDLPPoliciesReport.ps1
+
+    DLP ilkelerini raporlar.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1
+    Modüller: Microsoft.PowerApps.Administration.PowerShell
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

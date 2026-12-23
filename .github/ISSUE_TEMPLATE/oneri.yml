@@ -1,0 +1,21 @@
+name: Öneri
+description: Yeni bir rapor veya var olan bir rapora ekleme önerin
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Neye ihtiyacınız var?
+      description: Raporla hangi soruyu yanıtlamak istiyorsunuz?
+    validations:
+      required: true
+  - type: input
+    id: script
+    attributes:
+      label: İlgili script
+      description: Var olan bir raporla ilgiliyse numarası
+  - type: textarea
+    id: source
+    attributes:
+      label: Veri kaynağı
+      description: Biliyorsanız ilgili PowerShell komutu veya Microsoft Learn bağlantısı

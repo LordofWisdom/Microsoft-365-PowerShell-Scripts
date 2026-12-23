@@ -1,17 +1,41 @@
 ﻿<#
-====================================================================================
-Script Name: 58-Get-NetworkConnectivityReport.ps1
-Description: Microsoft 365 uç noktalarına IP çözümleme ve TCP bağlantı testi
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Bu bilgisayardan Microsoft 365 adreslerine erişimi sınar.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• İnternet erişimi (445/443 dışa çıkış)
-• Yönetici izni gerekmez
+.DESCRIPTION
+    Her adres için DNS çözümlemesi ve TCP bağlantısı dener. Oturum açmaz. Proxy üzerinden erişimi
+    sınamaz; yalnızca doğrudan bağlantıyı gösterir.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir.
 
-====================================================================================
+.PARAMETER Endpoints
+    Sınanacak adresler (sunucu:port). Verilmezse sık kullanılan Microsoft 365 adresleri sınanır.
+
+.PARAMETER TimeoutMs
+    Bağlantı için beklenecek süre, milisaniye (500-30000). Varsayılan: 3000.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.EXAMPLE
+    .\58-Get-NetworkConnectivityReport.ps1
+
+    Varsayılan adresleri sınar.
+
+.EXAMPLE
+    .\58-Get-NetworkConnectivityReport.ps1 -Endpoints 'outlook.office365.com:443','graph.microsoft.com:443' -TimeoutMs 5000
+
+    Yalnızca verilen iki adresi sınar.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: gerekmez
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

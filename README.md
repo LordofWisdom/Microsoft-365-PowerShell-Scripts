@@ -37,7 +37,7 @@ Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya be
 
 ## Ön Koşullar
 
-- **PowerShell 5.1** veya **PowerShell 7+** (7+ önerilir).
+- **Windows PowerShell 5.1**: bütün raporlar için uygundur. **PowerShell 7** bazı raporlar için uygun değildir: Power Platform desteklenmez, SharePoint için 5.1 gerekir, Exchange ve Purview en az 7.6 ister. Tablo: [docs/compatibility.md](docs/compatibility.md).
 - Çalıştırılacak scriptlere göre ilgili Microsoft modülleri:
   - **Microsoft Graph PowerShell SDK** (`Microsoft.Graph.*`): scriptlerin büyük bölümü.
   - **Exchange Online Management** (`ExchangeOnlineManagement`): Exchange ve bazı uyumluluk scriptleri; `Connect-IPPSSession` bu modülle gelir.
@@ -60,7 +60,11 @@ Microsoft Graph scriptlerinin istediği izinler ve gerekçeleri [docs/permission
 - **Kurumun kendi uygulama kaydı:** `M365_GRAPH_CLIENT_ID` (uygulama kimliği, GUID) ve isteğe bağlı `M365_GRAPH_TENANT_ID` (kiracı GUID'i veya alan adı) ortam değişkenleri ayarlanırsa tüm Graph scriptleri bu uygulamayla bağlanır. Script parametreleri değişmez.
 - **Uygulama kimliğiyle oturum (gözetimsiz çalıştırma, denenmedi):** `M365_GRAPH_CERT_THUMBPRINT` (istemci ve kiracı kimliğiyle birlikte) sertifikayla, `M365_GRAPH_MANAGED_IDENTITY=1` yönetilen kimlikle bağlanır. Yalnızca Graph scriptleri içindir; ayrıntılar [docs/permissions.md](docs/permissions.md) belgesinde. Bu yol gerçek bir kiracıda sınanmamıştır.
 
-Diğer hizmetlerin (Exchange Online, Purview, Teams, SharePoint, Power Platform) izinleri scriptin kaynağında tanımlıdır. Yorum tabanlı yardım (comment-based help) henüz tüm scriptlerde bulunmadığından, çalıştırmadan önce scriptin başındaki parametre ve bağlantı bloklarını okumak yerinde olur.
+Diğer hizmetlerin (Exchange Online, Purview, Teams, SharePoint, Power Platform) izinleri scriptlerde yazmaz; o hizmetteki veriyi okuyabilen bir yönetici rolü gerekir. Her scriptin ne yaptığını, parametrelerini, modüllerini ve Graph izinlerini yardım metninde görebilirsiniz:
+
+```powershell
+Get-Help .\11-Get-M365MFAStatusReport.ps1 -Full
+```
 
 ## Kurulum
 
@@ -277,10 +281,13 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 │   ├── Invoke-Tests.ps1
 │   ├── TestHelpers.psm1
 │   ├── Unit/  Contract/  Static/
-├── .github/workflows/ci.yml    # GitHub Actions (Windows, PS 5.1 + 7)
+├── .github/                    # CI (Windows, PS 5.1 + 7), issue ve PR şablonları
 ├── PSScriptAnalyzerSettings.psd1
-├── docs/permissions.md         # Graph izin matrisi
+├── docs/
+│   ├── permissions.md          # Graph izin matrisi
+│   └── compatibility.md        # PowerShell 5.1 / 7 uyumluluğu
 ├── CHANGELOG.md
+├── CONTRIBUTING.md             # Katkı rehberi
 ├── HANDOVER.md
 ├── README.md
 ├── SECURITY.md                 # Güvenlik açığı bildirme politikası
@@ -342,7 +349,7 @@ catch { Write-Warning "Rapor alınamadı: $($_.Exception.Message)" }
 - **Masaüstü senaryoları:** Normal kullanıcı senaryosu Windows PowerShell 5.1 üzerinde doğrulanmıştır. "Yönetici olarak çalıştır", "farklı kullanıcı olarak çalıştır", OneDrive'a taşınmış Masaüstü ve Entra ID'ye katılmış cihaz senaryoları elle denenmelidir.
 - **NAS/UNC:** Kimlik doğrulaması gerektiren paylaşımlar için kimlik bilgisi desteği (`net use`) henüz yoktur.
 - **Modül kurulumu:** `00` ve `M365_AUTO_INSTALL_MODULES=1` yolu gerçek PowerShell Galerisi'ne karşı denenmemiştir; internet erişimi ve uygun yürütme ilkeleri gerekir. Komut adı başka bir modülle çakışırsa kurulum bilerek hatayla durur (`-AllowClobber` kullanılmaz).
-- **Yardım metinleri:** Yorum tabanlı yardım henüz tüm scriptlerde mevcut değildir. Kullanmadan önce script kaynağını inceleyin.
+- **PowerShell 7:** Hangi raporun hangi sürümde çalıştığı Microsoft belgelerine göre yazılmıştır, denenmemiştir ([docs/compatibility.md](docs/compatibility.md)).
 - **Kod imzalama:** Scriptler henüz dijital olarak imzalı değildir; `AllSigned` yürütme ilkesinde çalışmaz. İmzalama için sertifika gerekir (planlanıyor).
 - **Üretim kullanımı:** Her scripti üretim dışı bir kiracıda test etmeden üretimde kullanmayın.
 
@@ -501,11 +508,11 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 
 ## Katkıda Bulunma
 
-Hata bildirimi, script talebi ve iyileştirme önerileri için **issue** açabilirsiniz. Bildirime script adını ve varsa hata çıktısını ekleyin; gerçek kiracı verisi paylaşmayın.
+Hata bildirimi ve öneriler için **issue** açabilirsiniz. Gerçek kiracı verisi paylaşmayın.
 
 **Güvenlik açıklarını issue olarak açmayın.** Gizli bildirim yolu ve kapsam [SECURITY.md](SECURITY.md) belgesindedir.
 
-Düzeltme veya geliştirme için **pull request** gönderebilirsiniz. Değişiklikleri tek bir konuyla sınırlı tutun; scriptin gerektirdiği yeni izinleri açıklamaya ekleyin.
+Kod göndermeden önce [CONTRIBUTING.md](CONTRIBUTING.md) belgesini okuyun; kurallar ve test komutları oradadır.
 
 ## Teşekkür
 

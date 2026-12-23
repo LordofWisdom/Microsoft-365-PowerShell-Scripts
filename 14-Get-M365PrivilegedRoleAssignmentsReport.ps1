@@ -1,17 +1,52 @@
 ﻿<#
-====================================================================================
-Script Name: 14-Get-M365PrivilegedRoleAssignmentsReport.ps1
-Description: M365 reporting script (pre-release)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Entra ID yönetici rolü atamalarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+.DESCRIPTION
+    Varsayılan olarak yalnızca etkin atamaları okur. PIM ile "uygun" atanmış kişiler
+    -IncludePIMEligible verilmezse raporda görünmez.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER RoleName
+    Yalnızca bu rol. İngilizce rol adı tam yazılmalıdır (ör. 'Exchange Administrator').
+
+.PARAMETER GlobalAdminsOnly
+    Yalnızca Global Administrator rolü. -RoleName verilirse etkin atamalarda -RoleName kullanılır.
+
+.PARAMETER IncludePIMEligible
+    PIM uygun (eligible) atamaları da ekler. Entra ID P2 gerekir.
+
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com).
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\14-Get-M365PrivilegedRoleAssignmentsReport.ps1 -GlobalAdminsOnly -IncludePIMEligible
+
+    Etkin ve uygun Global Administrator atamalarını listeler.
+
+.EXAMPLE
+    .\14-Get-M365PrivilegedRoleAssignmentsReport.ps1 -RoleName 'Exchange Administrator'
+
+    Exchange yöneticilerini listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Groups, Microsoft.Graph.Identity.DirectoryManagement,
+        Microsoft.Graph.Identity.Governance, Microsoft.Graph.Users
+    Graph izinleri: Directory.Read.All, RoleManagement.Read.Directory, User.Read.All
 #>
 
 #Requires -Version 5.1

@@ -1,0 +1,66 @@
+name: Hata bildirimi
+description: Bir script hata veriyor veya raporda yanlış sonuç var
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Gerçek kiracı verisi paylaşmayın.** Kullanıcı adlarını, alan adlarını, kimlikleri ve IP adreslerini `contoso.com` gibi örneklerle değiştirin. Rapor dosyasını eklemeyin.
+  - type: input
+    id: script
+    attributes:
+      label: Script
+      description: Scriptin numarası veya adı
+      placeholder: 05-Get-M365GroupMembershipsReport.ps1
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Proje sürümü
+      description: Sürüm etiketi, commit numarası veya indirme tarihi
+      placeholder: v0.3.0-alpha
+    validations:
+      required: true
+  - type: dropdown
+    id: powershell
+    attributes:
+      label: PowerShell
+      options:
+        - Windows PowerShell 5.1
+        - PowerShell 7.6 veya üzeri
+        - PowerShell 7.5 veya altı
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Çalıştırdığınız komut
+      render: powershell
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Ne oldu?
+      description: Hata metnini veya yanlış olan değeri yazın.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ne olmasını bekliyordunuz?
+    validations:
+      required: true
+  - type: textarea
+    id: modules
+    attributes:
+      label: Modül sürümleri
+      description: Scriptin başında "ok" ile başlayan satırlar
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Gizlilik
+      options:
+        - label: Bu bildirimde gerçek kiracı verisi, parola veya erişim belirteci yok.
+          required: true

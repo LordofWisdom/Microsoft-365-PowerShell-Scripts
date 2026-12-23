@@ -1,17 +1,38 @@
 ﻿<#
-====================================================================================
-Script Name: 64-Get-TeamsAppPermissionsReport.ps1
-Description: Microsoft Teams uygulama kataloğu ve dağıtım kaynakları raporu
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Teams uygulama kataloğunu listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• MicrosoftTeams modülü
-• Uygun Teams yönetici izinleri (Get-TeamsApp)
+.DESCRIPTION
+    Uygulamaları dağıtım yöntemiyle yazar. Adındaki "Permissions" ifadesine rağmen uygulama
+    izinlerini okumaz.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER DistributionMethod
+    Yalnızca bu dağıtım yöntemi: mağaza (store), kurum (organization) veya elle yüklenen
+    (sideloaded). Varsayılan: All.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\64-Get-TeamsAppPermissionsReport.ps1 -DistributionMethod organization
+
+    Kurumun kendi yüklediği uygulamaları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.2+
+    Modüller: MicrosoftTeams
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

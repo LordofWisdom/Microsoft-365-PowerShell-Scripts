@@ -1,31 +1,51 @@
 ﻿<#
-====================================================================================
-Script Name: 1-Get-M365UserLicenseReport.ps1
-Description: Comprehensive Microsoft 365 user license assignment and usage report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Kullanıcılara atanmış lisansları listeler.
 
-SCRIPT HIGHLIGHTS:
-• Retrieves all licensed users across the Microsoft 365 tenant
-• Displays detailed license SKU assignments per user
-• Shows enabled/disabled service plans within each license
-• Exports friendly license names (E3, E5, F3, etc.)
-• Supports filtering by license type or user
-• Includes license cost estimation capabilities
-• Generates timestamped CSV reports
-• MFA-compatible authentication
-• NO API calls inside loops (uses hashtable lookups)
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long operations
+.DESCRIPTION
+    Her kullanıcının lisanslarını ürün adı ve SKU koduyla yazar. Devre dışı hesaplar varsayılan
+    olarak listelenmez.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-REQUIREMENTS:
-• Microsoft.Graph.Users module
-• Microsoft.Graph.Identity.DirectoryManagement module
-• User.Read.All permission
-• LicenseAssignment.Read.All permission
+.PARAMETER UserPrincipalName
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com).
 
-====================================================================================
+.PARAMETER LicenseSkuId
+    Yalnızca bu lisansı raporlar. SKU kimliği (GUID) veya SKU kodu (ör. SPE_E5) yazılabilir.
+
+.PARAMETER IncludeDisabledUsers
+    Devre dışı hesapları da ekler.
+
+.PARAMETER ShowServicePlans
+    Lisansların hizmet planlarını ayrı bir sütunda gösterir.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\01-Get-M365UserLicenseReport.ps1
+
+    Etkin kullanıcıların lisanslarını raporlar.
+
+.EXAMPLE
+    .\01-Get-M365UserLicenseReport.ps1 -LicenseSkuId SPE_E5 -IncludeDisabledUsers
+
+    Devre dışı hesaplar dahil, Microsoft 365 E5 lisansı olanları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.DirectoryManagement, Microsoft.Graph.Users
+    Graph izinleri: LicenseAssignment.Read.All, User.Read.All
 #>
 
 #Requires -Version 5.1

@@ -1,17 +1,43 @@
 ﻿<#
-====================================================================================
-Script Name: 45-Get-MobileDeviceManagementReport.ps1
-Description: Intune/MDM cihaz sahipliği, kayıt türü ve yönetim aracısı raporu
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Yönetilen cihazların sahiplik ve kayıt bilgilerini listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Microsoft.Graph.DeviceManagement modülü
-• Graph izni: DeviceManagementManagedDevices.Read.All
+.DESCRIPTION
+    Cihazların sahipliğini, yönetim türünü ve son eşitleme tarihini yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER OwnerType
+    Kurum (company) veya kişisel (personal) cihazlar. Varsayılan: All.
+
+.PARAMETER ManagementAgent
+    Yalnızca bu yönetim türü. Varsayılan: All.
+
+.PARAMETER StaleDays
+    Bu kadar gündür eşitlenmeyen cihaz hareketsiz olarak işaretlenir (1-365). Cihazları süzmez.
+    Varsayılan: 30.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\45-Get-MobileDeviceManagementReport.ps1 -OwnerType personal
+
+    Kişisel cihazları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.DeviceManagement
+    Graph izinleri: DeviceManagementManagedDevices.Read.All
 #>
 
 #Requires -Version 5.1

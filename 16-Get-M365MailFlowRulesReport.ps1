@@ -1,17 +1,49 @@
 ﻿<#
-====================================================================================
-Script Name: 16-Get-M365MailFlowRulesReport.ps1
-Description: M365 reporting script (pre-release)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Exchange posta akışı kurallarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+.DESCRIPTION
+    Kuralların koşullarını, istisnalarını ve eylemlerini yazar. Kategori, kuralın adındaki
+    sözcüklerden çıkarılır; kuralın ne yaptığını görmek için eylem sütununa bakın.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER EnabledOnly
+    Yalnızca etkin kuralları listeler.
+
+.PARAMETER RuleName
+    Adında bu metin geçen kurallar.
+
+.PARAMETER SecurityRulesOnly
+    Yalnızca adında güvenlikle ilgili bir sözcük (ör. spam, phish, dlp, block) geçen kuralları
+    listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\16-Get-M365MailFlowRulesReport.ps1 -EnabledOnly
+
+    Etkin kuralları listeler.
+
+.EXAMPLE
+    .\16-Get-M365MailFlowRulesReport.ps1 -RuleName Disclaimer
+
+    Adında Disclaimer geçen kuralları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

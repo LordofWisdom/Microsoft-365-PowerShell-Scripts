@@ -1,17 +1,51 @@
 ﻿<#
-====================================================================================
-Script Name: 21-Audit-M365LicenseAssignmentChanges.ps1
-Description: License Assignment Change Tracking and Audit Report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Lisans ve rol atama değişikliklerini denetim günlüğünden listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kimin, kime, ne zaman lisans veya rol atadığını ya da kaldırdığını yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER StartDate
+    Aralığın başlangıcı. Varsayılan: 30 gün önce. Audit (Standard) kayıtları 180 gün saklar; daha
+    eski bir başlangıçta konsolda uyarı, raporda not yer alır.
+
+.PARAMETER EndDate
+    Aralığın sonu. Varsayılan: şu an.
+
+.PARAMETER UserPrincipalName
+    Lisansı veya rolü değiştirilen kullanıcı.
+
+.PARAMETER AdminUser
+    Değişikliği yapan yönetici.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\21-Audit-M365LicenseAssignmentChanges.ps1
+
+    Son 30 günün değişikliklerini listeler.
+
+.EXAMPLE
+    .\21-Audit-M365LicenseAssignmentChanges.ps1 -AdminUser yonetici@contoso.com
+
+    Bir yöneticinin yaptığı değişiklikleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

@@ -1,69 +1,58 @@
 ﻿<#
 .SYNOPSIS
-    Reports on risky sign-ins from Microsoft Entra ID (Azure AD) Identity Protection.
+    Riskli oturum açmaları listeler.
 
 .DESCRIPTION
-    Connects to Microsoft Graph and retrieves sign-ins from the Entra ID sign-in
-    log (GET /auditLogs/signIns, v1.0) whose riskLevelDuringSignIn is low, medium
-    or high, for a given date range. Filtering by risk level, date range and user
-    is done server-side. Results are exported as HTML + XLSX via the common output
-    layer. The report includes risk level (during sign-in and aggregated), risk
-    state, risk detail, risk event types, sign-in time, IP address and location.
-
-    Uses Get-MgAuditLogSignIn from the Microsoft.Graph.Reports module. (Earlier
-    versions called Get-MgRiskySignIn, which does not exist in the Graph SDK.)
-    Risk properties are only populated for Microsoft Entra ID P2 tenants; other
-    tenants receive the value 'hidden'. The script detects this and stops with an
-    explicit error instead of reporting "no risky sign-ins".
-    The v1.0 signIns list contains interactive user sign-ins only.
+    Entra ID oturum açma günlüğündeki düşük, orta ve yüksek riskli girişleri okur. Yalnızca
+    etkileşimli kullanıcı girişlerini kapsar.
+    Risk bilgisi Entra ID P2 lisansı ister. Lisans yoksa Microsoft risk alanlarını gizler; script bu
+    durumda "riskli giriş yok" demez, hatayla durur.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
 .PARAMETER StartDate
-    Start of the date range to query. Defaults to 7 days ago.
+    Aralığın başlangıcı. Varsayılan: 7 gün önce.
 
 .PARAMETER EndDate
-    End of the date range to query. Defaults to the current date and time.
+    Aralığın sonu. Varsayılan: şu an.
 
 .PARAMETER RiskLevel
-    Filters results by risk level. Valid values: low, medium, high, All. Defaults to All.
+    Yalnızca bu risk düzeyi. Varsayılan: All.
 
 .PARAMETER UserPrincipalName
-    Limits the report to a single user's sign-ins (e.g. user@contoso.com).
+    Yalnızca bu kullanıcıyı raporlar (ör. ad.soyad@contoso.com). Biçimi bağlanmadan önce denetlenir.
 
 .PARAMETER OutputDirectory
-    Folder for the HTML/XLSX report. If omitted, the folder is asked interactively.
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
 
 .PARAMETER NoPrompt
-    Do not ask for a folder; save to the default location.
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
 
 .PARAMETER Disconnect
-    Close the Microsoft Graph session when the script ends.
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
 
 .EXAMPLE
     .\12-Get-M365RiskySignInsReport.ps1
-    Generates a report of all risky sign-ins from the last 7 days.
+
+    Son 7 günün riskli girişlerini listeler.
 
 .EXAMPLE
     .\12-Get-M365RiskySignInsReport.ps1 -RiskLevel high -StartDate (Get-Date).AddDays(-30)
-    Reports only high-risk sign-ins from the last 30 days.
+
+    Son 30 günün yüksek riskli girişlerini listeler.
 
 .EXAMPLE
-    .\12-Get-M365RiskySignInsReport.ps1 -UserPrincipalName user@contoso.com
-    Reports risky sign-ins for a single user.
+    .\12-Get-M365RiskySignInsReport.ps1 -UserPrincipalName ad.soyad@contoso.com
 
-.OUTPUTS
-    None. The script writes an HTML and an XLSX report and status information
-    to the console.
+    Tek kullanıcının riskli girişlerini listeler.
 
 .NOTES
-    Script Name : 12-Get-M365RiskySignInsReport.ps1
-    Status      : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-    Requires    : PowerShell 5.1+, Microsoft.Graph.Reports module
-    Permissions : AuditLog.Read.All (delegated). Signed-in user needs e.g.
-                  Global Reader, Reports Reader or Security Reader.
-    Licensing   : Sign-in logs need Entra ID P1/P2; risk details need P2.
-
-.LINK
-    https://learn.microsoft.com/graph/api/signin-list?view=graph-rest-1.0
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Reports
+    Graph izinleri: AuditLog.Read.All
 #>
 
 #Requires -Version 5.1

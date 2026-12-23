@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 29-Get-PowerAutomateFlowsInventory.ps1
-Description: Power Automate cloud flows inventory and usage report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Power Automate akışlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Bütün ortamlardaki akışları durumlarıyla yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER EnvironmentName
+    Yalnızca bu ortam. Görünen ad değil, ortam kimliği yazılır (28 numaralı rapora bakın).
+
+.PARAMETER FlowState
+    Yalnızca bu durumdaki akışlar. Varsayılan: All.
+
+.PARAMETER EnabledOnly
+    Yalnızca etkin akışları listeler.
+
+.PARAMETER IncludeConnections
+    Akışın bağlantılarını ve tetikleyicisini de okur. Akış başına ayrı sorgu yapıldığı için süre
+    uzar.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\29-Get-PowerAutomateFlowsInventory.ps1 -EnabledOnly -IncludeConnections
+
+    Etkin akışları bağlantılarıyla listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1
+    Modüller: Microsoft.PowerApps.Administration.PowerShell
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

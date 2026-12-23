@@ -1,17 +1,63 @@
 ﻿<#
-====================================================================================
-Script Name: 8-Search-M365UnifiedAuditLog.ps1
-Description: M365 reporting script (pre-release)
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Birleşik denetim günlüğünde arama yapar.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (will be validated at runtime)
+.DESCRIPTION
+    Verilen tarih aralığındaki denetim kayıtlarını listeler. Bir aramadan en fazla 50.000 kayıt
+    gelir; sınıra ulaşılırsa rapor eksik olarak işaretlenir.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER StartDate
+    Aralığın başlangıcı. Varsayılan: 7 gün önce. Audit (Standard) kayıtları 180 gün saklar; daha
+    eski bir başlangıçta konsolda uyarı, raporda not yer alır.
+
+.PARAMETER EndDate
+    Aralığın sonu. Varsayılan: şu an.
+
+.PARAMETER UserIds
+    Yalnızca bu kullanıcının yaptığı işlemler.
+
+.PARAMETER Workload
+    Sonuçları hizmete göre süzer. Süzme aramadan sonra yapılır; arama sınırını etkilemez.
+    Varsayılan: All.
+
+.PARAMETER Operations
+    Yalnızca bu işlem (ör. FileDeleted).
+
+.PARAMETER RecordType
+    Yalnızca bu kayıt türü. Exchange ve Skype birden fazla türe karşılık gelir; her tür ayrı aranır.
+    Yammer için kabul edilen ad doğrulanamadığından script hatayla durur.
+
+.PARAMETER ResultSize
+    Tek sayfada istenen kayıt sayısı (en fazla 5000). Toplam sonucu sınırlamaz. Varsayılan: 5000.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\08-Search-M365UnifiedAuditLog.ps1 -UserIds ad.soyad@contoso.com
+
+    Bir kullanıcının son 7 gündeki işlemlerini listeler.
+
+.EXAMPLE
+    .\08-Search-M365UnifiedAuditLog.ps1 -Operations FileDeleted -StartDate (Get-Date).AddDays(-30)
+
+    Son 30 gündeki dosya silme kayıtlarını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

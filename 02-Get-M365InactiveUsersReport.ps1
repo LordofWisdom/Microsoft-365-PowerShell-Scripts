@@ -1,33 +1,52 @@
 ﻿<#
-====================================================================================
-Script Name: 2-Get-M365InactiveUsersReport.ps1
-Description: Identifies inactive Microsoft 365 users based on last sign-in activity
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Uzun süredir oturum açmayan etkin hesapları listeler.
 
-SCRIPT HIGHLIGHTS:
-• Identifies users inactive for specified number of days (default 90)
-• Includes last interactive and non-interactive sign-in dates
-• Shows license assignment for inactive users
-• Calculates potential license cost savings
-• Supports filtering by department or license type
-• Generates actionable recommendations
-• Exports detailed CSV reports
-• MFA-compatible authentication
-• NO API calls inside loops (uses hashtable for SKU lookups)
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for long operations
+.DESCRIPTION
+    Son oturum açma tarihini eşik gün sayısıyla karşılaştırır. Devre dışı hesaplar incelenmez. Hiç
+    oturum açmamış hesaplar yalnızca -IncludeNeverSignedIn ile listelenir.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-REQUIREMENTS:
-• Microsoft.Graph.Users module
-• Microsoft.Graph.Reports module
-• Microsoft.Graph.Identity.DirectoryManagement module
-• User.Read.All permission
-• AuditLog.Read.All permission
-• LicenseAssignment.Read.All permission
+.PARAMETER InactiveDays
+    Bu kadar gündür oturum açmayan hesap pasif sayılır (1-365). Varsayılan: 90.
 
-====================================================================================
+.PARAMETER Department
+    Yalnızca bu departmandaki kullanıcılar. Departman adı tam eşleşmelidir.
+
+.PARAMETER LicensedOnly
+    Yalnızca lisansı olan kullanıcıları inceler.
+
+.PARAMETER IncludeNeverSignedIn
+    Hiç oturum açmamış hesapları da listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\02-Get-M365InactiveUsersReport.ps1
+
+    90 gündür oturum açmayan hesapları listeler.
+
+.EXAMPLE
+    .\02-Get-M365InactiveUsersReport.ps1 -InactiveDays 180 -LicensedOnly -IncludeNeverSignedIn
+
+    Lisansı olduğu halde 180 gündür veya hiç oturum açmamış hesapları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.DirectoryManagement, Microsoft.Graph.Reports,
+        Microsoft.Graph.Users
+    Graph izinleri: AuditLog.Read.All, LicenseAssignment.Read.All, User.Read.All
 #>
 
 #Requires -Version 5.1

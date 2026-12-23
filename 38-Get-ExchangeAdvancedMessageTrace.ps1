@@ -1,23 +1,53 @@
-﻿# ====================================================================================
-# M365 POWERSHELL REPORTING SCRIPT - PRE-RELEASE (v0.x)
-# This script provides comprehensive reporting capabilities for Microsoft 365
-# Designed for enterprise environments with proper error handling
-# ====================================================================================
-#
-<#
-====================================================================================
-Script Name: 38-Get-ExchangeAdvancedMessageTrace.ps1
-Description: Exchange Online advanced message trace and delivery report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+﻿<#
+.SYNOPSIS
+    Exchange Online ileti izleme kayıtlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    İletinin göndericisini, alıcısını ve teslim durumunu yazar. Microsoft bu veriyi 90 gün tutar;
+    daha eski başlangıç tarihi 90 güne çekilir ve rapora yazılır.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER StartDate
+    Aralığın başlangıcı. Varsayılan: 7 gün önce.
+
+.PARAMETER EndDate
+    Aralığın sonu. Varsayılan: şu an.
+
+.PARAMETER SenderAddress
+    Yalnızca bu göndericinin iletileri.
+
+.PARAMETER RecipientAddress
+    Yalnızca bu alıcıya giden iletiler.
+
+.PARAMETER Status
+    Yalnızca bu teslim durumu. Varsayılan: All.
+
+.PARAMETER MaxResults
+    Alınacak en fazla kayıt (1-1000000). Sınıra ulaşılırsa rapor eksik olarak işaretlenir.
+    Varsayılan: 50000.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\38-Get-ExchangeAdvancedMessageTrace.ps1 -SenderAddress ad.soyad@contoso.com -Status Failed
+
+    Bir göndericinin teslim edilemeyen iletilerini listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

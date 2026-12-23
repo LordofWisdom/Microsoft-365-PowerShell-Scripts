@@ -1,17 +1,46 @@
 ﻿<#
-====================================================================================
-Script Name: 39-Get-ExchangeJournalingArchivingReport.ps1
-Description: Exchange Online journaling rules and in-place archiving configuration
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Exchange günlükleme kurallarını ve arşiv posta kutularını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Parametre verilmezse yalnızca günlükleme (journal) kurallarını listeler.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER IncludeArchiveMailboxes
+    Posta kutularının arşiv durumunu listeler. Günlükleme kuralları da isteniyorsa
+    -ShowJournalingRules ile birlikte verin.
+
+.PARAMETER ShowJournalingRules
+    Günlükleme kurallarını listeler.
+
+.PARAMETER ArchiveEnabledOnly
+    -IncludeArchiveMailboxes ile yalnızca arşivi açık posta kutularını listeler.
+
+.PARAMETER JournalScope
+    -ShowJournalingRules ile yalnızca bu kapsamdaki kuralları listeler. Varsayılan: All.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\39-Get-ExchangeJournalingArchivingReport.ps1 -ShowJournalingRules -IncludeArchiveMailboxes -ArchiveEnabledOnly
+
+    Günlükleme kurallarını ve arşivi açık posta kutularını listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7.6+
+    Modüller: ExchangeOnlineManagement
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1

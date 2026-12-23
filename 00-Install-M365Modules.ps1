@@ -1,29 +1,40 @@
 ﻿<#
-====================================================================================
-Script Name: 00-Install-M365Modules.ps1
-Description: Master module installer for all M365 PowerShell scripts
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Rapor scriptlerinin kullandığı PowerShell modüllerini kurar.
 
-SCRIPT HIGHLIGHTS:
-• Installs the modules the report scripts need, at the exact versions in requirements.psd1
-• Checks for existing modules and versions
-• Leaves other installed versions alone; -UpdateExisting adds the pinned version
-• Supports selective installation by category
-• Validates successful installation
-• Provides installation summary and troubleshooting tips
-• One-time setup for entire script collection
-• Comprehensive error handling with try/catch/finally
-• Progress indicators for all operations
-• No API calls in loops (optimized module checking)
+.DESCRIPTION
+    Modülleri src\M365Reports\requirements.psd1 dosyasında yazan sürümlerle PowerShell Galerisi'nden
+    kurar. Bilgisayardaki başka sürümleri kaldırmaz.
+    Modüller her PowerShell için ayrı kurulur: raporları hangi PowerShell ile çalıştıracaksanız bu
+    scripti de onunla çalıştırın. İnternet erişimi gerekir. Microsoft 365'e bağlanmaz.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Internet connectivity
-• Administrator rights (recommended) or CurrentUser scope
+.PARAMETER Category
+    Kurulacak modül grubu. All hepsini kurar (varsayılan). Microsoft Graph modülü içeren gruplarda
+    Microsoft.Graph.Authentication da kurulur.
 
-====================================================================================
+.PARAMETER UpdateExisting
+    Modülün başka bir sürümü kuruluysa beklenen sürümü de yanına kurar. Verilmezse kurulu modüle
+    dokunulmaz.
+
+.PARAMETER SkipPrompts
+    Kurulumdan önce onay sormaz.
+
+.PARAMETER Force
+    -SkipPrompts ile aynıdır: onay sormaz. Kurulu modülleri yeniden kurmaz.
+
+.EXAMPLE
+    .\00-Install-M365Modules.ps1
+
+    Bütün modülleri listeler, onay alır ve kurar.
+
+.EXAMPLE
+    .\00-Install-M365Modules.ps1 -Category Exchange -SkipPrompts
+
+    Yalnızca Exchange Online modülünü sormadan kurar.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
 #>
 
 #Requires -Version 5.1

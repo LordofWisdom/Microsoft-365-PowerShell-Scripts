@@ -1,17 +1,36 @@
 ﻿<#
-====================================================================================
-Script Name: 67-Get-DefenderAttackSimulationReport.ps1
-Description: Microsoft Defender saldırı simülasyonu (attack simulation) kampanyaları
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    Defender saldırı simülasyonlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Microsoft.Graph.Authentication modülü
-• Graph izni: AttackSimulation.Read.All (v1.0 security/attackSimulation/simulations)
+.DESCRIPTION
+    Saldırı simülasyonu eğitimlerini durum ve tarihleriyle yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER Status
+    Yalnızca bu durumdaki simülasyonlar. canceled ve cancelled aynıdır. Varsayılan: All.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\67-Get-DefenderAttackSimulationReport.ps1 -Status succeeded
+
+    Tamamlanan simülasyonları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Authentication
+    Graph izinleri: AttackSimulation.Read.All
 #>
 
 #Requires -Version 5.1

@@ -1,17 +1,48 @@
 ﻿<#
-====================================================================================
-Script Name: 40-Get-AzureADB2BCollaborationReport.ps1
-Description: Azure AD B2B external collaboration settings and guest governance
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    B2B iş birliği ve konuk erişimi ayarlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Kiracının konuk davet ve dış iş birliği ayarlarını yazar. Yalnızca Graph beta'da bulunan ayar
+    okunmaz; raporda "Okunamadı" görünür.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER IncludeGuestUsers
+    Konuk hesap sayılarını da okur.
+
+.PARAMETER ShowCrossTenantAccess
+    Kiracılar arası erişim ayarlarını da okur.
+
+.PARAMETER DetailedOutput
+    -IncludeGuestUsers ile konukları tek tek listeler.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\40-Get-AzureADB2BCollaborationReport.ps1 -ShowCrossTenantAccess
+
+    İş birliği ve kiracılar arası erişim ayarlarını listeler.
+
+.EXAMPLE
+    .\40-Get-AzureADB2BCollaborationReport.ps1 -IncludeGuestUsers -DetailedOutput
+
+    Ayarları ve bütün konukları listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1 veya PowerShell 7
+    Modüller: Microsoft.Graph.Identity.SignIns, Microsoft.Graph.Users
+    Graph izinleri: Policy.Read.All, User.Read.All
 #>
 
 #Requires -Version 5.1

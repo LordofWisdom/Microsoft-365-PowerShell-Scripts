@@ -1,17 +1,45 @@
 ﻿<#
-====================================================================================
-Script Name: 65-Get-SharePointSiteCollectionsReport.ps1
-Description: SharePoint Online site collections inventory report
-Status : Pre-release (v0.x) - not yet validated against a live tenant; see README "Bilinen sorunlar"
-Last Updated: 2026-07-15
-====================================================================================
+.SYNOPSIS
+    SharePoint site koleksiyonlarını listeler.
 
-REQUIREMENTS:
-• PowerShell 5.1 or higher
-• Appropriate M365 administrator permissions
-• Required modules (validated at runtime)
+.DESCRIPTION
+    Siteleri alan kullanımı ve paylaşım ayarıyla yazar.
+    Rapor HTML ve Excel (XLSX) olarak kaydedilir. Script yalnızca okur; kiracıda değişiklik yapmaz.
 
-====================================================================================
+.PARAMETER IncludeOneDrive
+    OneDrive alanlarını da listeler.
+
+.PARAMETER AdminUrl
+    SharePoint yönetim merkezi adresi (ör. https://contoso-admin.sharepoint.com). Verilmezse açık
+    oturum kullanılır; oturum yoksa adres Microsoft Graph'ten bulunur, bulunamazsa sorulur.
+
+.PARAMETER OutputDirectory
+    Raporun kaydedileceği klasör. Verilmezse M365_REPORT_DIR ortam değişkeni kullanılır; o da yoksa
+    klasör ekranda sorulur. Klasöre yazılamazsa rapor Masaüstüne kaydedilir.
+
+.PARAMETER NoPrompt
+    Klasör sormaz ve bitince raporu açmaz. -OutputDirectory ve M365_REPORT_DIR boşsa rapor
+    Masaüstüne kaydedilir.
+
+.PARAMETER Disconnect
+    Script bitince açık Microsoft 365 oturumlarını kapatır. Verilmezse oturum sonraki raporlar için
+    açık kalır.
+
+.EXAMPLE
+    .\65-Get-SharePointSiteCollectionsReport.ps1
+
+    OneDrive dışındaki siteleri listeler.
+
+.EXAMPLE
+    .\65-Get-SharePointSiteCollectionsReport.ps1 -AdminUrl https://contoso-admin.sharepoint.com -IncludeOneDrive
+
+    OneDrive dahil bütün siteleri listeler.
+
+.NOTES
+    Durum: Pre-release (v0.x). Gerçek bir kiracıda denenmedi; README "Bilinen Sorunlar" bölümüne bakın.
+    PowerShell: Windows PowerShell 5.1
+    Modüller: Microsoft.Graph.Authentication, Microsoft.Online.SharePoint.PowerShell
+    Graph izinleri: kullanılmaz
 #>
 
 #Requires -Version 5.1
