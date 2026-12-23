@@ -48,6 +48,25 @@ function ConvertFrom-M365HtmlTable {
     return @($rows)
 }
 
+function Get-M365TestFile {
+    <#
+    .SYNOPSIS
+        Test dosyalarini dondurur; Part verilirse yalnizca o parcayi (CI'da paralel isler icin).
+    .DESCRIPTION
+        Dosyalar yola gore siralanip sirayla dagitilir: her dosya tam olarak bir parcaya duser ve yeni
+        dosya kendiliginden bir parcaya girer.
+    .PARAMETER Part
+        'parca/toplam', or. '2/3'.
+    #>
+    param([string]$Part)
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $script:RepoRoot 'tests') -Filter '*.Tests.ps1' -Recurse -File | Sort-Object FullName)
+    if (-not $Part) { return $files }
+    if ($Part -notmatch '^([1-9]\d*)/([1-9]\d*)$') { throw "Gecersiz parca: '$Part'. Bicim: 2/3" }
+    $index = [int]$Matches[1]; $count = [int]$Matches[2]
+    if ($index -gt $count) { throw "Gecersiz parca: '$Part'. Parca numarasi toplamdan buyuk olamaz." }
+    return @(for ($i = $index - 1; $i -lt $files.Count; $i += $count) { $files[$i] })
+}
+
 function Invoke-M365MockScript {
     <#
     .SYNOPSIS
@@ -141,4 +160,4 @@ function Find-M365Row {
     return $null
 }
 
-Export-ModuleMember -Function Get-M365RepoRoot, Get-M365TestEngine, Get-M365ReportScript, ConvertFrom-M365HtmlTable, Invoke-M365MockScript, Find-M365Row
+Export-ModuleMember -Function Get-M365RepoRoot, Get-M365TestEngine, Get-M365ReportScript, Get-M365TestFile, ConvertFrom-M365HtmlTable, Invoke-M365MockScript, Find-M365Row
