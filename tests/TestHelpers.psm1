@@ -9,8 +9,8 @@
 
     Motor: varsayilan powershell.exe (Windows PowerShell 5.1; scriptlerin birincil hedefi).
     M365_TEST_ENGINE ortam degiskeni ile degistirilebilir (or. 'pwsh').
-    SharePoint raporlari PowerShell 7'de bilerek durur; onlar motor ne olursa olsun 5.1 ile calistirilir.
-    Tek bir calistirmanin motoru Run icindeki Engine ile secilir (SharePoint7.Tests.ps1).
+    SharePoint ve Power Platform raporlari PowerShell 7'de bilerek durur; onlar motor ne olursa olsun 5.1 ile calistirilir.
+    Tek bir calistirmanin motoru Run icindeki Engine ile secilir (PowerShell7.Tests.ps1).
 #>
 
 Set-StrictMode -Version Latest
@@ -20,7 +20,7 @@ $script:RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Pa
 function Get-M365RepoRoot { $script:RepoRoot }
 
 # Yalnizca Windows PowerShell 5.1 ile calisan raporlar (docs/compatibility.md)
-$script:DesktopOnly = @('06', '07', '20', '65', '73')
+$script:DesktopOnly = @('06', '07', '20', '28', '29', '30', '62', '65', '73')
 
 function Get-M365TestEngine {
     if ($env:M365_TEST_ENGINE) { return $env:M365_TEST_ENGINE }

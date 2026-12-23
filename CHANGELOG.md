@@ -13,6 +13,7 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 ### Düzeltmeler
 - Exchange raporları: aynı PowerShell oturumunda önce bir Purview raporu çalıştırıldıysa script açık Purview oturumunu Exchange Online oturumu sayıyor ve Exchange'e bağlanmıyordu. İki oturum artık ayrı ayrı tanınır.
 - 06, 07, 20, 65, 73: PowerShell 7'de script artık veri okumadan durur, Windows PowerShell 5.1 ile çalıştırılması gerektiğini yazar ve 1 koduyla biter. SharePoint modülü PowerShell 7'de `-UseWindowsPowerShell` ile yüklenmelidir; scriptler modülü böyle yüklemez.
+- Power Platform (28, 29, 30, 62), Exchange, Purview ve Teams raporları: PowerShell 7 sürümü modülün şartına uymuyorsa script aynı şekilde durur. Power Platform 5.1, Exchange ve Purview en az 7.6 (modül 3.10.0 ve sonrası), Teams en az 7.2 ister. Uygun sürümlerde davranış değişmedi.
 
 ## [0.3.0-alpha] — 2026-12-22
 

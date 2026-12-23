@@ -1291,18 +1291,46 @@ function Get-M365PinnedModule {
     return (Import-LocalizedData -BaseDirectory (Split-Path -Parent $path) -FileName (Split-Path -Leaf $path)).Modules
 }
 
-function Test-M365PowerShellCore {
-    # PowerShell 6 ve uzeri mi? Ayri fonksiyon: birim testleri iki durumu da ayni motorda sinar.
-    return ($PSVersionTable.PSVersion.Major -ge 6)
+function Get-M365PowerShellVersion {
+    # Ayri fonksiyon: birim testleri farkli surumleri ayni motorda sinar. Ana.alt surum yeter; 7'de deger SemanticVersion'dir.
+    return [version]"$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor)"
 }
 
-# Learn (connect-sharepoint-online): SharePoint modulu PowerShell 7'de -UseWindowsPowerShell ile yuklenmelidir.
-# Scriptler modulu boyle yuklemez ve bu yol denenmedi; belirsiz bir modul hatasi yerine 5.1'e yonlendirilir.
-function Assert-M365SharePointEdition {
-    if (-not (Test-M365PowerShellCore)) { return }
-    throw ("SharePoint raporları Windows PowerShell 5.1 ile çalıştırılmalıdır; bu oturum PowerShell $($PSVersionTable.PSVersion). " +
-        "Başlat menüsünden 'Windows PowerShell' açın ve scripti orada yeniden çalıştırın. " +
-        "Modüller 5.1'de kurulu değilse önce aynı pencerede .\00-Install-M365Modules.ps1 çalıştırın.")
+# Modulun PowerShell 7'deki sarti (docs/compatibility.md, kaynaklar Microsoft Learn). Bos doner: sinir yok.
+#   'Desktop' : yalnizca Windows PowerShell 5.1
+#   '7.x'     : PowerShell 7'de en dusuk surum
+function Get-M365PowerShellLimit {
+    param([Parameter(Mandatory = $true)][string]$Module)
+    switch ($Module) {
+        # Modul PowerShell 7'de -UseWindowsPowerShell ile yuklenmelidir; scriptler boyle yuklemez, bu yol denenmedi.
+        'Microsoft.Online.SharePoint.PowerShell' { return 'Desktop' }
+        # Modul .NET Framework kullanir; PowerShell 6 ve ustuyle uyumsuzdur.
+        'Microsoft.PowerApps.Administration.PowerShell' { return 'Desktop' }
+        'MicrosoftTeams' { return '7.2' }
+        'ExchangeOnlineManagement' {
+            # Sart modul surumune bagli: 3.10.0 ve ustu 7.6 ister. Oturumda yuklu olan surum gecerlidir;
+            # yoksa kurulu en yeni, o da yoksa kurulacak sabit surum.
+            $found = @(Get-Module -Name $Module) + @(Get-Module -ListAvailable -Name $Module | Sort-Object Version -Descending) | Select-Object -First 1
+            $version = if ($found) { $found.Version } else { (Get-M365PinnedModule)[$Module] }
+            if ($version -and [version]$version -ge [version]'3.10.0') { return '7.6' }
+        }
+    }
+}
+
+# Uygun olmayan surumde belirsiz bir modul hatasi yerine, veri okumadan ne yapilacagi soylenir.
+function Assert-M365PowerShellVersion {
+    param([Parameter(Mandatory = $true)][string[]]$Modules)
+    $current = Get-M365PowerShellVersion
+    if ($current.Major -lt 6) { return }
+    foreach ($m in $Modules) {
+        $limit = Get-M365PowerShellLimit -Module $m
+        if (-not $limit) { continue }
+        if ($limit -ne 'Desktop' -and $current -ge [version]$limit) { continue }
+        $need = if ($limit -eq 'Desktop') { 'Windows PowerShell 5.1 ile kullanılmalıdır' } else { "PowerShell 7'de en az $limit sürümünü ister" }
+        throw ("Bu oturum PowerShell $current; $m modülü $need. " +
+            "Başlat menüsünden 'Windows PowerShell' (Windows PowerShell 5.1) açın ve scripti orada yeniden çalıştırın. " +
+            "Modüller 5.1'de kurulu değilse önce aynı pencerede .\00-Install-M365Modules.ps1 çalıştırın.")
+    }
 }
 
 function Assert-M365Modules {
@@ -1312,7 +1340,7 @@ function Assert-M365Modules {
         [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
         [switch]$NoAutoInstall
     )
-    if ($Modules -contains 'Microsoft.Online.SharePoint.PowerShell') { Assert-M365SharePointEdition }
+    Assert-M365PowerShellVersion -Modules $Modules
     $pins = Get-M365PinnedModule
     $missing = New-Object System.Collections.ArrayList
     foreach ($m in @($Modules)) {
@@ -1571,6 +1599,7 @@ function Test-M365ComplianceSession {
 function Connect-M365ExchangeOnline {
     [CmdletBinding()]
     param()
+    Assert-M365PowerShellVersion -Modules 'ExchangeOnlineManagement'
     $existing = @()
     try {
         if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
@@ -1589,6 +1618,7 @@ function Connect-M365ExchangeOnline {
 function Connect-M365PowerPlatform {
     [CmdletBinding()]
     param()
+    Assert-M365PowerShellVersion -Modules 'Microsoft.PowerApps.Administration.PowerShell'
     $connected = $false
     try {
         $null = Get-AdminPowerAppEnvironment -ErrorAction Stop
@@ -1621,6 +1651,7 @@ function Connect-M365PowerBI {
 function Connect-M365Compliance {
     [CmdletBinding()]
     param()
+    Assert-M365PowerShellVersion -Modules 'ExchangeOnlineManagement'
     $existing = @()
     try {
         if (Get-Command Get-ConnectionInformation -ErrorAction SilentlyContinue) {
@@ -1639,7 +1670,7 @@ function Connect-M365Compliance {
 function Connect-M365SharePoint {
     [CmdletBinding()]
     param([string]$AdminUrl)
-    Assert-M365SharePointEdition   # modulden dogrudan kullanim icin; scriptlerde Assert-M365Modules once durur
+    Assert-M365PowerShellVersion -Modules 'Microsoft.Online.SharePoint.PowerShell'   # modulden dogrudan kullanim icin; scriptlerde Assert-M365Modules once durur
     if (-not $AdminUrl) {
         # Ayni oturumda zaten bagli mi?
         try {
