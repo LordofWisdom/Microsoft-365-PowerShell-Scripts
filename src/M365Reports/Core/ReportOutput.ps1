@@ -1291,6 +1291,20 @@ function Get-M365PinnedModule {
     return (Import-LocalizedData -BaseDirectory (Split-Path -Parent $path) -FileName (Split-Path -Leaf $path)).Modules
 }
 
+function Test-M365PowerShellCore {
+    # PowerShell 6 ve uzeri mi? Ayri fonksiyon: birim testleri iki durumu da ayni motorda sinar.
+    return ($PSVersionTable.PSVersion.Major -ge 6)
+}
+
+# Learn (connect-sharepoint-online): SharePoint modulu PowerShell 7'de -UseWindowsPowerShell ile yuklenmelidir.
+# Scriptler modulu boyle yuklemez ve bu yol denenmedi; belirsiz bir modul hatasi yerine 5.1'e yonlendirilir.
+function Assert-M365SharePointEdition {
+    if (-not (Test-M365PowerShellCore)) { return }
+    throw ("SharePoint raporları Windows PowerShell 5.1 ile çalıştırılmalıdır; bu oturum PowerShell $($PSVersionTable.PSVersion). " +
+        "Başlat menüsünden 'Windows PowerShell' açın ve scripti orada yeniden çalıştırın. " +
+        "Modüller 5.1'de kurulu değilse önce aynı pencerede .\00-Install-M365Modules.ps1 çalıştırın.")
+}
+
 function Assert-M365Modules {
     [CmdletBinding()]
     param(
@@ -1298,6 +1312,7 @@ function Assert-M365Modules {
         [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
         [switch]$NoAutoInstall
     )
+    if ($Modules -contains 'Microsoft.Online.SharePoint.PowerShell') { Assert-M365SharePointEdition }
     $pins = Get-M365PinnedModule
     $missing = New-Object System.Collections.ArrayList
     foreach ($m in @($Modules)) {
@@ -1624,6 +1639,7 @@ function Connect-M365Compliance {
 function Connect-M365SharePoint {
     [CmdletBinding()]
     param([string]$AdminUrl)
+    Assert-M365SharePointEdition   # modulden dogrudan kullanim icin; scriptlerde Assert-M365Modules once durur
     if (-not $AdminUrl) {
         # Ayni oturumda zaten bagli mi?
         try {

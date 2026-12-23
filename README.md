@@ -37,7 +37,7 @@ Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya be
 
 ## Ön Koşullar
 
-- **Windows PowerShell 5.1**: bütün raporlar için uygundur. **PowerShell 7** bazı raporlar için uygun değildir: Power Platform desteklenmez, SharePoint için 5.1 gerekir, Exchange ve Purview en az 7.6 ister. Tablo: [docs/compatibility.md](docs/compatibility.md).
+- **Windows PowerShell 5.1**: bütün raporlar için uygundur. **PowerShell 7** bazı raporlar için uygun değildir: Power Platform desteklenmez, SharePoint raporları 7'de durur ve 5.1'e yönlendirir, Exchange ve Purview en az 7.6 ister. Tablo: [docs/compatibility.md](docs/compatibility.md).
 - Çalıştırılacak scriptlere göre ilgili Microsoft modülleri:
   - **Microsoft Graph PowerShell SDK** (`Microsoft.Graph.*`): scriptlerin büyük bölümü.
   - **Exchange Online Management** (`ExchangeOnlineManagement`): Exchange ve bazı uyumluluk scriptleri; `Connect-IPPSSession` bu modülle gelir.
@@ -500,6 +500,7 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 73 | İzin listesi `null` dönen hub site için izin sayısı 1 görünüyordu. | Sayı 0, izin "None" yazar. |
 | 17 | Alınma ve sona erme saatlerinin saat dilimi belirtilmiyordu. Microsoft belgelerinde de yazmıyor. | Değer olduğu gibi gösterilir; rapor notu UTC olabileceğini söyler. Gerçek kiracıda doğrulanmadı. |
 | Exchange raporları | Aynı PowerShell oturumunda önce bir Purview raporu (27, 35, 36, 37, 46, 48) çalıştırıldıysa açık Purview oturumu Exchange Online oturumu sayılıyor, Exchange'e bağlanılmıyordu. | İki oturum ayrı ayrı tanınır. Gerçek kiracıda denenmedi. |
+| 06, 07, 20, 65, 73 | SharePoint modülü PowerShell 7'de özel bir parametreyle (`-UseWindowsPowerShell`) yüklenmelidir; scriptler bunu yapmıyor, kullanıcıyı da uyarmıyordu. | PowerShell 7'de script veri okumadan durur ve Windows PowerShell 5.1'e yönlendirir. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 

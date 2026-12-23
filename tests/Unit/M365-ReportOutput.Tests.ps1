@@ -619,6 +619,43 @@ Describe 'Exchange ve Purview oturumlari birbirinin yerine kullanilmaz' -Tag 'Un
     }
 }
 
+# Learn (connect-sharepoint-online): modul PowerShell 7'de -UseWindowsPowerShell ile yuklenmelidir; scriptler boyle yuklemez.
+Describe 'SharePoint raporlari yalnizca Windows PowerShell 5.1 ile calisir' -Tag 'Unit' {
+    BeforeAll {
+        # Gercek modul yuklenmesin: Mock komutun var olmasini ister.
+        function Connect-SPOService { param($Url, $ErrorAction) }
+        $script:Spo = 'Microsoft.Online.SharePoint.PowerShell'
+        $script:Admin = 'https://contoso-admin.sharepoint.com'
+    }
+    BeforeEach {
+        Mock Connect-SPOService { }
+        Mock Get-Module { [pscustomobject]@{ Name = $Name; Version = [version]'9.9.9' } }
+    }
+    It 'PowerShell 7: modul denetimi 5.1''e yonlendirerek durur, modul aramaz' {
+        Mock Test-M365PowerShellCore { $true }
+        { Assert-M365Modules -Modules @($script:Spo, 'Microsoft.Graph.Authentication') 6>$null } | Should -Throw -ExpectedMessage '*Windows PowerShell 5.1*00-Install-M365Modules.ps1*'
+        Should -Invoke Get-Module -Times 0 -Exactly
+    }
+    It 'PowerShell 7: modulden kullanimda da baglanmadan durur' {
+        Mock Test-M365PowerShellCore { $true }
+        { Connect-M365SharePoint -AdminUrl $script:Admin 6>$null } | Should -Throw -ExpectedMessage '*Windows PowerShell 5.1*'
+        Should -Invoke Connect-SPOService -Times 0 -Exactly
+    }
+    It 'PowerShell 7: SharePoint kullanmayan rapor etkilenmez' {
+        Mock Test-M365PowerShellCore { $true }
+        { Assert-M365Modules -Modules @('MicrosoftTeams') 6>$null } | Should -Not -Throw
+    }
+    It 'Windows PowerShell 5.1: denetim gecer ve baglanir' {
+        Mock Test-M365PowerShellCore { $false }
+        { Assert-M365Modules -Modules @($script:Spo) 6>$null } | Should -Not -Throw
+        Connect-M365SharePoint -AdminUrl $script:Admin 6>$null
+        Should -Invoke Connect-SPOService -Times 1 -Exactly
+    }
+    It 'surum bilgisi calisan motora uyar' {
+        Test-M365PowerShellCore | Should -Be ($PSVersionTable.PSVersion.Major -ge 6)
+    }
+}
+
 Describe 'SKU adlari ve CSV formul korumasi' -Tag 'Unit' {
     It '<Sku> = <Name> (Learn lisans basvurusu)' -ForEach @(
         @{ Sku = 'SPE_F1'; Name = 'Microsoft 365 F3' }

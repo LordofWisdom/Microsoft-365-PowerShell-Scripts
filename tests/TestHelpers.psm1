@@ -9,6 +9,8 @@
 
     Motor: varsayilan powershell.exe (Windows PowerShell 5.1; scriptlerin birincil hedefi).
     M365_TEST_ENGINE ortam degiskeni ile degistirilebilir (or. 'pwsh').
+    SharePoint raporlari PowerShell 7'de bilerek durur; onlar motor ne olursa olsun 5.1 ile calistirilir.
+    Tek bir calistirmanin motoru Run icindeki Engine ile secilir (SharePoint7.Tests.ps1).
 #>
 
 Set-StrictMode -Version Latest
@@ -16,6 +18,9 @@ Set-StrictMode -Version Latest
 $script:RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 
 function Get-M365RepoRoot { $script:RepoRoot }
+
+# Yalnizca Windows PowerShell 5.1 ile calisan raporlar (docs/compatibility.md)
+$script:DesktopOnly = @('06', '07', '20', '65', '73')
 
 function Get-M365TestEngine {
     if ($env:M365_TEST_ENGINE) { return $env:M365_TEST_ENGINE }
@@ -48,7 +53,7 @@ function Invoke-M365MockScript {
     .SYNOPSIS
         Bir veya daha fazla scripti mock'larla, paralel olarak calistirir.
     .PARAMETER Run
-        Her biri @{ Id = 'benzersiz-ad'; Script = '12'; ArgText = '-RiskLevel high'; MockEnv = @{ M365_MOCK_X = '1' } }
+        Her biri @{ Id = 'benzersiz-ad'; Script = '12'; ArgText = '-RiskLevel high'; MockEnv = @{ M365_MOCK_X = '1' }; Engine = 'pwsh' }
         ArgText ham PowerShell metnidir (test kodu guvenilir kabul edilir).
     .OUTPUTS
         Id -> @{ Id; Script; Exit; Files; Html; Rows; StdErr } sozlugu.
@@ -99,7 +104,8 @@ function Invoke-M365MockScript {
             $body.Add("& '.\$($file.Name)' -NoPrompt -OutputDirectory '$out' $argText")
             $body.Add('exit $LASTEXITCODE')
             [IO.File]::WriteAllLines($runner, $body, (New-Object Text.UTF8Encoding($true)))
-            $p = Start-Process -FilePath $engine `
+            $runEngine = if ($spec.ContainsKey('Engine')) { $spec.Engine } elseif ($script:DesktopOnly -contains $spec.Script) { 'powershell.exe' } else { $engine }
+            $p = Start-Process -FilePath $runEngine `
                 -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$runner`"") `
                 -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out.out" -RedirectStandardError "$out.err"
             $null = $p.Handle   # PS 5.1: handle onbellege alinmazsa ExitCode bos doner
