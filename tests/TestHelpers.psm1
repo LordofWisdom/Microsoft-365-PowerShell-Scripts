@@ -9,6 +9,8 @@
 
     Motor: varsayilan powershell.exe (Windows PowerShell 5.1; scriptlerin birincil hedefi).
     M365_TEST_ENGINE ortam degiskeni ile degistirilebilir (or. 'pwsh').
+    SharePoint ve Power Platform raporlari PowerShell 7'de bilerek durur; onlar motor ne olursa olsun 5.1 ile calistirilir.
+    Tek bir calistirmanin motoru Run icindeki Engine ile secilir (PowerShell7.Tests.ps1).
 #>
 
 Set-StrictMode -Version Latest
@@ -16,6 +18,9 @@ Set-StrictMode -Version Latest
 $script:RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 
 function Get-M365RepoRoot { $script:RepoRoot }
+
+# Yalnizca Windows PowerShell 5.1 ile calisan raporlar (docs/compatibility.md)
+$script:DesktopOnly = @('06', '07', '20', '28', '29', '30', '62', '65', '73')
 
 function Get-M365TestEngine {
     if ($env:M365_TEST_ENGINE) { return $env:M365_TEST_ENGINE }
@@ -43,12 +48,31 @@ function ConvertFrom-M365HtmlTable {
     return @($rows)
 }
 
+function Get-M365TestFile {
+    <#
+    .SYNOPSIS
+        Test dosyalarini dondurur; Part verilirse yalnizca o parcayi (CI'da paralel isler icin).
+    .DESCRIPTION
+        Dosyalar yola gore siralanip sirayla dagitilir: her dosya tam olarak bir parcaya duser ve yeni
+        dosya kendiliginden bir parcaya girer.
+    .PARAMETER Part
+        'parca/toplam', or. '2/3'.
+    #>
+    param([string]$Part)
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $script:RepoRoot 'tests') -Filter '*.Tests.ps1' -Recurse -File | Sort-Object FullName)
+    if (-not $Part) { return $files }
+    if ($Part -notmatch '^([1-9]\d*)/([1-9]\d*)$') { throw "Gecersiz parca: '$Part'. Bicim: 2/3" }
+    $index = [int]$Matches[1]; $count = [int]$Matches[2]
+    if ($index -gt $count) { throw "Gecersiz parca: '$Part'. Parca numarasi toplamdan buyuk olamaz." }
+    return @(for ($i = $index - 1; $i -lt $files.Count; $i += $count) { $files[$i] })
+}
+
 function Invoke-M365MockScript {
     <#
     .SYNOPSIS
         Bir veya daha fazla scripti mock'larla, paralel olarak calistirir.
     .PARAMETER Run
-        Her biri @{ Id = 'benzersiz-ad'; Script = '12'; ArgText = '-RiskLevel high'; MockEnv = @{ M365_MOCK_X = '1' } }
+        Her biri @{ Id = 'benzersiz-ad'; Script = '12'; ArgText = '-RiskLevel high'; MockEnv = @{ M365_MOCK_X = '1' }; Engine = 'pwsh' }
         ArgText ham PowerShell metnidir (test kodu guvenilir kabul edilir).
     .OUTPUTS
         Id -> @{ Id; Script; Exit; Files; Html; Rows; StdErr } sozlugu.
@@ -99,7 +123,8 @@ function Invoke-M365MockScript {
             $body.Add("& '.\$($file.Name)' -NoPrompt -OutputDirectory '$out' $argText")
             $body.Add('exit $LASTEXITCODE')
             [IO.File]::WriteAllLines($runner, $body, (New-Object Text.UTF8Encoding($true)))
-            $p = Start-Process -FilePath $engine `
+            $runEngine = if ($spec.ContainsKey('Engine')) { $spec.Engine } elseif ($script:DesktopOnly -contains $spec.Script) { 'powershell.exe' } else { $engine }
+            $p = Start-Process -FilePath $runEngine `
                 -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$runner`"") `
                 -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out.out" -RedirectStandardError "$out.err"
             $null = $p.Handle   # PS 5.1: handle onbellege alinmazsa ExitCode bos doner
@@ -135,4 +160,4 @@ function Find-M365Row {
     return $null
 }
 
-Export-ModuleMember -Function Get-M365RepoRoot, Get-M365TestEngine, Get-M365ReportScript, ConvertFrom-M365HtmlTable, Invoke-M365MockScript, Find-M365Row
+Export-ModuleMember -Function Get-M365RepoRoot, Get-M365TestEngine, Get-M365ReportScript, Get-M365TestFile, ConvertFrom-M365HtmlTable, Invoke-M365MockScript, Find-M365Row

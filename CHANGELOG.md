@@ -4,6 +4,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ## [Yayımlanmadı]
 
+## [0.4.0-alpha] — 2026-12-24
+
+Hiçbir script gerçek bir Microsoft 365 kiracısında denenmedi.
+
+### Yükseltmeden önce
+- Scriptleri, `_Common` ve `src` klasörlerini birlikte yenileyin.
+- Raporları PowerShell 7 ile çalıştırıyorsanız önce `docs/compatibility.md` tablosuna bakın: bazı raporlar artık uygun olmayan sürümde 1 koduyla durur. Zamanlanmış görevlerde `powershell.exe` (5.1) kullanın.
+- Script adları ve parametreler değişmedi.
+
 ### Belgeler
 - Bütün scriptlere Türkçe yardım metni eklendi: `Get-Help .\NN-....ps1 -Full`. Eski başlıklar scriptlerde olmayan özellikleri anlatıyordu (CSV çıktısı, `-UseRPSSession`, maliyet tahmini). Yeni metinler koddan yazıldı; statik test parametreleri, örnekleri, modülleri ve izinleri kodla karşılaştırır.
 - 47, 71: `-Days` açıklaması "bu günden eski uyarıları getir" diyordu; script son N günün uyarılarını okur. Açıklama düzeltildi, davranış aynıdır.
@@ -12,6 +21,15 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) esas alınır
 
 ### Düzeltmeler
 - Exchange raporları: aynı PowerShell oturumunda önce bir Purview raporu çalıştırıldıysa script açık Purview oturumunu Exchange Online oturumu sayıyor ve Exchange'e bağlanmıyordu. İki oturum artık ayrı ayrı tanınır.
+- 06, 07, 20, 65, 73: PowerShell 7'de script artık veri okumadan durur, Windows PowerShell 5.1 ile çalıştırılması gerektiğini yazar ve 1 koduyla biter. SharePoint modülü PowerShell 7'de `-UseWindowsPowerShell` ile yüklenmelidir; scriptler modülü böyle yüklemez.
+- Power Platform (28, 29, 30, 62), Exchange, Purview ve Teams raporları: PowerShell 7 sürümü modülün şartına uymuyorsa script aynı şekilde durur. Power Platform 5.1, Exchange ve Purview en az 7.6 (modül 3.10.0 ve sonrası), Teams en az 7.2 ister. Uygun sürümlerde davranış değişmedi.
+
+### Modül
+- `src/M365Reports` klasörüne modülün kendi belgesi (`README.md`), etiketler ve sürüm notu bağlantısı eklendi. Modül PowerShell Gallery'de henüz yayımlanmadı.
+
+### Testler ve CI
+- CI, Windows PowerShell 5.1 testlerini dört paralel işte çalıştırır ve GitHub makinesinde zaten kurulu olan test araçlarını yeniden kurmaz. Çalışan testler aynıdır; statik test hiçbir test dosyasının dışarıda kalmadığını denetler.
+- `tests/Invoke-Tests.ps1 -Part 2/3` test dosyalarının yalnızca bir bölümünü çalıştırır.
 
 ## [0.3.0-alpha] — 2026-12-22
 

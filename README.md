@@ -37,7 +37,7 @@ Ortak katman harici bir modül gerektirmez. Excel dosyaları ImportExcel veya be
 
 ## Ön Koşullar
 
-- **Windows PowerShell 5.1**: bütün raporlar için uygundur. **PowerShell 7** bazı raporlar için uygun değildir: Power Platform desteklenmez, SharePoint için 5.1 gerekir, Exchange ve Purview en az 7.6 ister. Tablo: [docs/compatibility.md](docs/compatibility.md).
+- **Windows PowerShell 5.1**: bütün raporlar için uygundur. **PowerShell 7** bazı raporlar için uygun değildir: SharePoint ve Power Platform 5.1 gerektirir, Exchange ve Purview en az 7.6, Teams en az 7.2 ister. Uygun olmayan sürümde script durur ve 5.1'e yönlendirir. Tablo: [docs/compatibility.md](docs/compatibility.md).
 - Çalıştırılacak scriptlere göre ilgili Microsoft modülleri:
   - **Microsoft Graph PowerShell SDK** (`Microsoft.Graph.*`): scriptlerin büyük bölümü.
   - **Exchange Online Management** (`ExchangeOnlineManagement`): Exchange ve bazı uyumluluk scriptleri; `Connect-IPPSSession` bu modülle gelir.
@@ -274,6 +274,7 @@ Scriptler doğru sıralanmaları için kökte `00`–`75` arası numaralandırı
 ├── src/M365Reports/            # PowerShell modülü (ön sürüm)
 │   ├── M365Reports.psd1  .psm1
 │   ├── requirements.psd1       # Gerekli modüller ve sabit sürümleri
+│   ├── README.md               # Modül belgesi (pakete girer)
 │   ├── reports.json            # Rapor kataloğu: script, fonksiyon, modül, izin
 │   ├── Core/                   # Bağlantı, okuma, HTML/XLSX üretimi
 │   └── Collectors/             # Nesne döndüren veri toplama fonksiyonları
@@ -500,6 +501,8 @@ Hiçbir parametre kaldırılmadı; mevcut otomasyonlar çalışmaya devam eder. 
 | 73 | İzin listesi `null` dönen hub site için izin sayısı 1 görünüyordu. | Sayı 0, izin "None" yazar. |
 | 17 | Alınma ve sona erme saatlerinin saat dilimi belirtilmiyordu. Microsoft belgelerinde de yazmıyor. | Değer olduğu gibi gösterilir; rapor notu UTC olabileceğini söyler. Gerçek kiracıda doğrulanmadı. |
 | Exchange raporları | Aynı PowerShell oturumunda önce bir Purview raporu (27, 35, 36, 37, 46, 48) çalıştırıldıysa açık Purview oturumu Exchange Online oturumu sayılıyor, Exchange'e bağlanılmıyordu. | İki oturum ayrı ayrı tanınır. Gerçek kiracıda denenmedi. |
+| 06, 07, 20, 65, 73 | SharePoint modülü PowerShell 7'de özel bir parametreyle (`-UseWindowsPowerShell`) yüklenmelidir; scriptler bunu yapmıyor, kullanıcıyı da uyarmıyordu. | PowerShell 7'de script veri okumadan durur ve Windows PowerShell 5.1'e yönlendirir. |
+| Power Platform, Exchange, Purview ve Teams raporları | Modüllerin PowerShell 7 şartları denetlenmiyordu; uygun olmayan sürümde anlaşılması zor modül hataları çıkabiliyordu. | Script veri okumadan durur ve gereken sürümü yazar: Power Platform 5.1, Exchange ve Purview 7.6 (modül 3.10.0 ve sonrası), Teams 7.2. |
 
 **Henüz düzeltilmeyenler (öncelikli):**
 
@@ -524,7 +527,7 @@ Kod göndermeden önce [CONTRIBUTING.md](CONTRIBUTING.md) belgesini okuyun; kura
 Bu proje yapay zekâ desteğiyle geliştirilmektedir. Kod, testler ve belgeler hazırlanırken aşağıdaki araçlardan yararlanılmıştır. Projenin sorumluluğu bakımcıya aittir.
 
 - **Yapay zekâ aracı:** Claude Code (Anthropic)
-- **Kullanılan modeller:** `deepseek-v4.1-flash` (`v0.1.0-alpha`), Claude Opus 5.6 (`v0.2.0-alpha`, `v0.3.0-alpha`)
+- **Kullanılan modeller:** `deepseek-v4.1-flash` (`v0.1.0-alpha`), Claude Opus 5.6 (`v0.2.0-alpha`, `v0.3.0-alpha`, `v0.4.0-alpha`)
 - **Çalışma ortamı:** Windows PowerShell 5.1 ve PowerShell 7+
 - **Kullanılan Microsoft modülleri:** `Microsoft.Graph.*` (Authentication, DeviceManagement), `MicrosoftTeams`, `ExchangeOnlineManagement`, Power Platform yönetim modülleri
 - **Sürüm kontrolü:** Git / GitHub

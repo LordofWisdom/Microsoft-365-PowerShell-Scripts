@@ -468,6 +468,25 @@ Describe 'Modul yapisi (Faz 6, D-031)' -Tag 'Static' {
             $script:Manifest.Copyright | Should -Match $owner
         }
     }
+    It 'paket bilgileri PowerShell Gallery kurallarina uyar' {
+        $script:Manifest.ModuleVersion | Should -Match '^\d+\.\d+\.\d+$'
+        $ps = $script:Manifest.PrivateData.PSData
+        if ($ps.ContainsKey('Prerelease')) { $ps.Prerelease | Should -Match '^-?[0-9A-Za-z]+$' }   # nokta ve + kabul edilmez
+        foreach ($k in 'LicenseUri', 'ProjectUri', 'ReleaseNotes') { $ps[$k] | Should -Match '^https://github\.com/LordofWisdom/' }
+        @($ps.Tags | Where-Object { $_ -match '\s' }).Count | Should -Be 0
+        $script:Manifest.Author | Should -Not -BeNullOrEmpty
+        $script:Manifest.Description | Should -Not -BeNullOrEmpty
+        # Klasor oldugu gibi paketlenir: beklenmeyen dosya galeriye gitmemeli.
+        @(Get-ChildItem -LiteralPath $script:ModRoot | ForEach-Object { $_.Name } | Sort-Object) -join ',' |
+            Should -Be 'Collectors,Core,LICENSE,M365Reports.psd1,M365Reports.psm1,README.md,reports.json,requirements.psd1'
+        @(Get-ChildItem -LiteralPath $script:ModRoot -Recurse -File | Where-Object { $_.Extension -notin '.ps1', '.psm1', '.psd1', '.json', '.md', '' }).Count | Should -Be 0
+    }
+    It 'modul belgesindeki komutlar genel API''dedir' {
+        $doc = [IO.File]::ReadAllText((Join-Path $script:ModRoot 'README.md'))
+        $names = @([regex]::Matches($doc, '\b(?:Get|Connect|Close|Export)-M365\w+') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        $names.Count | Should -BeGreaterThan 3
+        foreach ($n in $names) { $script:Manifest.FunctionsToExport | Should -Contain $n }
+    }
     It 'genel API sabittir: yeni ya da kaldirilan fonksiyon bilerek degistirilmeli' {
         @($script:Manifest.FunctionsToExport | Sort-Object) | Should -Be @(
             'Close-M365Session',
@@ -677,5 +696,37 @@ Describe 'Rapor katalogu (Faz 6.8)' -Tag 'Static' {
         @($diff) | Should -BeNullOrEmpty
         $pins = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:CatRoot 'src\M365Reports\requirements.psd1')).Modules
         @($script:Catalog | ForEach-Object { $_.Modules } | Sort-Object -Unique) | Should -Be @($pins.Keys | Sort-Object)
+    }
+}
+
+Describe 'CI butun testleri calistirir' -Tag 'Static' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..\TestHelpers.psm1') -Force
+        $script:All = @((Get-M365TestFile).FullName)
+        $yml = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\..\.github\workflows\ci.yml'))
+        $script:Jobs = @([regex]::Matches($yml, "shell: (\w+), suite: ([\w-]+), tags: '([^']*)', part: '([^']*)'") | ForEach-Object {
+                [pscustomobject]@{ Shell = $_.Groups[1].Value; Suite = $_.Groups[2].Value; Tags = $_.Groups[3].Value; Part = $_.Groups[4].Value }
+            })
+    }
+    It 'her test dosyasi <Count> parcanin tam olarak birindedir' -ForEach @(@{ Count = 2 }, @{ Count = 3 }, @{ Count = 5 }) {
+        $seen = @(foreach ($i in 1..$Count) { (Get-M365TestFile -Part "$i/$Count").FullName })
+        ($seen | Sort-Object) -join '|' | Should -Be (($script:All | Sort-Object) -join '|')
+    }
+    It 'gecersiz parca reddedilir: <_>' -ForEach @('0/3', '4/3', '3', 'a/b') {
+        { Get-M365TestFile -Part $_ } | Should -Throw
+    }
+    It '5.1 isleri Unit, Static ve Contract etiketlerinin tamamini calistirir' {
+        $ps5 = @($script:Jobs | Where-Object { $_.Shell -eq 'powershell' })
+        @($ps5 | Where-Object { $_.Tags -eq 'Unit,Static' -and -not $_.Part }).Count | Should -Be 1
+        $parts = @($ps5 | Where-Object { $_.Tags -eq 'Contract' } | ForEach-Object { $_.Part })
+        $total = [int]($parts[0] -split '/')[1]
+        ($parts | Sort-Object) -join ',' | Should -Be ((1..$total | ForEach-Object { "$_/$total" }) -join ',')
+    }
+    It 'her test blogu CI''da calisan bir etiket tasir' {
+        foreach ($f in $script:All) {
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f), '(?m)^Describe .+$')) {
+                $m.Value | Should -Match "-Tag .*'(Unit|Static|Contract)'" -Because $f
+            }
+        }
     }
 }

@@ -619,6 +619,73 @@ Describe 'Exchange ve Purview oturumlari birbirinin yerine kullanilmaz' -Tag 'Un
     }
 }
 
+# Sartlar Microsoft Learn'den (docs/compatibility.md). SharePoint: modul PowerShell 7'de -UseWindowsPowerShell ister.
+Describe 'PowerShell surumu modulun sartina uymuyorsa rapor durur' -Tag 'Unit' {
+    BeforeAll {
+        # Gercek moduller yuklenmesin: Mock komutun var olmasini ister.
+        function Connect-SPOService { param($Url, $ErrorAction) }
+        function Connect-ExchangeOnline { param([switch]$ShowBanner, $ErrorAction) }
+        function Connect-IPPSSession { param([switch]$ShowBanner, $ErrorAction) }
+        function Get-ConnectionInformation { param($ErrorAction) }
+        function Get-AdminPowerAppEnvironment { param($ErrorAction) throw 'oturum yok' }
+        function Add-PowerAppsAccount { param($ErrorAction) }
+        $script:ModuleName = @{
+            SPO = 'Microsoft.Online.SharePoint.PowerShell'; PowerApps = 'Microsoft.PowerApps.Administration.PowerShell'
+            Teams = 'MicrosoftTeams'; EXO = 'ExchangeOnlineManagement'; Graph = 'Microsoft.Graph.Users'; PowerBI = 'MicrosoftPowerBIMgmt'
+        }
+    }
+    BeforeEach {
+        Mock Write-Host { }
+        foreach ($c in 'Connect-SPOService', 'Connect-ExchangeOnline', 'Connect-IPPSSession', 'Get-ConnectionInformation', 'Add-PowerAppsAccount') { Mock $c { } }
+        $script:Installed = '99.0.0'; $script:Loaded = $null
+        Mock Get-Module { if ($script:Installed) { [pscustomobject]@{ Name = $Name; Version = [version]$script:Installed } } } -ParameterFilter { $ListAvailable }
+        Mock Get-Module { if ($script:Loaded) { [pscustomobject]@{ Name = $Name; Version = [version]$script:Loaded } } } -ParameterFilter { -not $ListAvailable }
+    }
+    It '<Module> <Installed> (yuklu: <Loaded>), PowerShell <Ps>: durur = <Stops>' -ForEach @(
+        @{ Module = 'SPO'; Installed = '16.0'; Loaded = ''; Ps = '5.1'; Stops = $false }
+        @{ Module = 'SPO'; Installed = '16.0'; Loaded = ''; Ps = '7.7'; Stops = $true }
+        @{ Module = 'PowerApps'; Installed = '2.0'; Loaded = ''; Ps = '5.1'; Stops = $false }
+        @{ Module = 'PowerApps'; Installed = '2.0'; Loaded = ''; Ps = '7.7'; Stops = $true }
+        @{ Module = 'Teams'; Installed = '8.1.0'; Loaded = ''; Ps = '7.1'; Stops = $true }
+        @{ Module = 'Teams'; Installed = '8.1.0'; Loaded = ''; Ps = '7.2'; Stops = $false }
+        @{ Module = 'EXO'; Installed = '3.11.1'; Loaded = ''; Ps = '5.1'; Stops = $false }
+        @{ Module = 'EXO'; Installed = '3.11.1'; Loaded = ''; Ps = '7.5'; Stops = $true }
+        @{ Module = 'EXO'; Installed = '3.10.0'; Loaded = ''; Ps = '7.5'; Stops = $true }
+        @{ Module = 'EXO'; Installed = '3.11.1'; Loaded = ''; Ps = '7.6'; Stops = $false }
+        @{ Module = 'EXO'; Installed = '3.9.2'; Loaded = ''; Ps = '7.5'; Stops = $false }      # eski modul 7.4 ve 7.5'te calisir
+        @{ Module = 'EXO'; Installed = '3.11.1'; Loaded = '3.9.2'; Ps = '7.5'; Stops = $false } # oturumda yuklu olan gecerlidir
+        @{ Module = 'Graph'; Installed = '2.42.0'; Loaded = ''; Ps = '7.0'; Stops = $false }
+        @{ Module = 'PowerBI'; Installed = '1.3.84'; Loaded = ''; Ps = '7.0'; Stops = $false }
+    ) {
+        $script:Installed = $Installed; $script:Loaded = $Loaded; $script:Ps = $Ps
+        Mock Get-M365PowerShellVersion { [version]$script:Ps }
+        $run = { Assert-M365Modules -Modules @($script:ModuleName[$Module]) }
+        if ($Stops) { $run | Should -Throw -ExpectedMessage "*PowerShell $Ps*Windows PowerShell 5.1*00-Install-M365Modules.ps1*" }
+        else { $run | Should -Not -Throw }
+    }
+    It 'Exchange modulu kurulu degilse sabit surumun sarti gecerlidir; once kurdurup sonra durmaz' {
+        $script:Installed = $null
+        Mock Get-M365PowerShellVersion { [version]'7.5' }
+        { Assert-M365Modules -Modules @('ExchangeOnlineManagement') } | Should -Throw -ExpectedMessage '*7.6*'
+    }
+    It 'modulden kullanimda <Command> da baglanmadan durur' -ForEach @(
+        @{ Command = 'Connect-M365SharePoint'; Splat = @{ AdminUrl = 'https://contoso-admin.sharepoint.com' }; Inner = 'Connect-SPOService' }
+        @{ Command = 'Connect-M365PowerPlatform'; Splat = @{}; Inner = 'Add-PowerAppsAccount' }
+        @{ Command = 'Connect-M365ExchangeOnline'; Splat = @{}; Inner = 'Connect-ExchangeOnline' }
+        @{ Command = 'Connect-M365Compliance'; Splat = @{}; Inner = 'Connect-IPPSSession' }
+    ) {
+        Mock Get-M365PowerShellVersion { [version]'7.5' }
+        { & $Command @Splat } | Should -Throw -ExpectedMessage '*Windows PowerShell 5.1*'
+        Should -Invoke $Inner -Times 0 -Exactly
+        Mock Get-M365PowerShellVersion { [version]'5.1' }
+        & $Command @Splat
+        Should -Invoke $Inner -Times 1 -Exactly
+    }
+    It 'surum bilgisi calisan motordan gelir' {
+        (Get-M365PowerShellVersion).Major | Should -Be $PSVersionTable.PSVersion.Major
+    }
+}
+
 Describe 'SKU adlari ve CSV formul korumasi' -Tag 'Unit' {
     It '<Sku> = <Name> (Learn lisans basvurusu)' -ForEach @(
         @{ Sku = 'SPE_F1'; Name = 'Microsoft 365 F3' }

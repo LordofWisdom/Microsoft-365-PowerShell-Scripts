@@ -53,6 +53,34 @@ Describe 'M365Reports modulu (Faz 6.1)' -Tag 'Contract' {
     }
 }
 
+# Galeriden kuruldugunda depo yoktur: yalnizca modul klasoru, PSModulePath uzerinden adla yuklenir.
+Describe 'Modul depo olmadan calisir (paket)' -Tag 'Contract' {
+    BeforeAll {
+        $modules = Join-Path $TestDrive 'Modules'
+        $manifest = Import-LocalizedData -BaseDirectory (Join-Path $script:Root 'src\M365Reports') -FileName 'M365Reports.psd1'
+        $target = Join-Path $modules "M365Reports\$($manifest.ModuleVersion)"
+        $null = New-Item -ItemType Directory -Force -Path $target
+        Copy-Item -Path (Join-Path $script:Root 'src\M365Reports\*') -Destination $target -Recurse
+        $rep = (Join-Path $TestDrive 'paket-rapor').Replace("'", "''")
+        $script:Pkg = Invoke-TestChild -Name 'paket' -Body @(
+            "Set-Location -LiteralPath '$($TestDrive.ToString().Replace("'", "''"))'"
+            ". '$($script:Root.Replace("'", "''"))\_Common\dev\mocks.ps1'"
+            "`$env:PSModulePath = '$($modules.Replace("'", "''"));' + `$env:PSModulePath"
+            'Import-Module M365Reports -ErrorAction Stop'
+            '"YER=" + (Split-Path -Leaf (Split-Path -Parent (Get-Command Get-M365GuestUser).Module.Path))'
+            '$null = Connect-M365GraphService -Scopes ''User.Read.All'''
+            '$g = Get-M365GuestUser'
+            "`$f = Export-M365Report -Data `$g.Rows -Title 'T' -BaseName 'T' -Notes `$g.Notes -ReadErrors `$g.ReadErrors -OutputDirectory '$rep' -NoPrompt"
+            '"DOSYA=$($g.Rows.Count)/" + ((Test-Path $f.Html) -and (Test-Path $f.Xlsx))'
+        )
+        $script:Version = $manifest.ModuleVersion
+    }
+    It 'adla yuklenir ve rapor uretir' {
+        $script:Pkg.Text | Should -Match "YER=$([regex]::Escape($script:Version))"
+        $script:Pkg.Text | Should -Match 'DOSYA=[1-9]\d*/True'
+    }
+}
+
 BeforeDiscovery {
     $collectorDir = Join-Path $PSScriptRoot '..\..\src\M365Reports\Collectors'
     $script:Services = @(Get-ChildItem -LiteralPath $collectorDir -Directory | ForEach-Object { @{ Service = $_.Name } })

@@ -1,10 +1,10 @@
 ﻿@{
     RootModule           = 'M365Reports.psm1'
-    ModuleVersion        = '0.3.0'
+    ModuleVersion        = '0.4.0'
     GUID                 = '988d6df8-a91e-4df8-801c-04195d29dd5d'
     Author               = 'LordofWisdom'
     Copyright            = '(c) 2026 Ryan Adams; (c) 2026 Mustafa Gültekin (değişiklik ve eklemeler). MIT License.'
-    Description          = 'Microsoft 365 için salt okunur rapor fonksiyonları (ön sürüm; canlı kiracıda doğrulanmadı).'
+    Description          = 'Microsoft 365 için salt okunur rapor fonksiyonları (ön sürüm; canlı kiracıda doğrulanmadı). Read-only Microsoft 365 reporting functions; pre-release, not verified against a live tenant.'
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
 
@@ -102,10 +102,11 @@
 
     PrivateData          = @{
         PSData = @{
-            Prerelease = 'alpha'
-            Tags       = @('Microsoft365', 'EntraID', 'Reporting')
-            LicenseUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/blob/main/LICENSE'
-            ProjectUri = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts'
+            Prerelease   = 'alpha'
+            Tags         = @('Microsoft365', 'EntraID', 'ExchangeOnline', 'SharePointOnline', 'MicrosoftTeams', 'Intune', 'Purview', 'Reporting', 'Audit', 'Windows', 'PSEdition_Desktop', 'PSEdition_Core')
+            LicenseUri   = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/blob/main/LICENSE'
+            ProjectUri   = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts'
+            ReleaseNotes = 'https://github.com/LordofWisdom/Microsoft-365-PowerShell-Scripts/blob/main/CHANGELOG.md'
         }
     }
 }
